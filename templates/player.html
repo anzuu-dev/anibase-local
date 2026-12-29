@@ -37,7 +37,7 @@
     <script src="{{ url_for('static', filename='js/page-transitions.js', v='6') }}"></script>
     <meta name="theme-color" content="#141414">
 
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+    {% include "_app_icons.html" %}
     <link rel="preload" href="{{ url_for('static', filename='fonts/neue-montreal/NeueMontreal-Regular.otf') }}" as="font" type="font/otf" crossorigin>
     <link rel="preload" href="{{ url_for('static', filename='fonts/neue-montreal/NeueMontreal-Bold.otf') }}" as="font" type="font/otf" crossorigin>
     <link rel="expect" href="#v2RenderReady" blocking="render">

@@ -1,8 +1,11 @@
 <div align="center">
 
-<img src="static/favicon.ico" alt="AniBase logo" width="112">
-
-# AniBase
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-white.svg">
+    <img src="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-black.svg" alt="AniBase" width="288">
+  </picture>
+</h1>
 
 ### Local anime library manager and player
 
@@ -25,7 +28,7 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 ## Preview
 
-![AniBase Home](static/assets/v2/Home.png)
+![AniBase Home](docs/screenshots/Home.png)
 
 <details>
 <summary><strong>Inside the library: movies, series, player & profile</strong></summary>
@@ -36,11 +39,11 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 |                Anime Detail                 |                      Movies                       |
 | :-----------------------------------------: | :-----------------------------------------------: |
-| ![Anime detail](static/assets/v2/Anime.png) | ![Anime Movies](static/assets/v2/AnimeMovies.png) |
+| ![Anime detail](static/assets/v2/Anime.png) | ![Anime Movies](docs/screenshots/AnimeMovies.png) |
 
 |                     Movie Detail                     |           MyAnimeList Profile            |
 | :--------------------------------------------------: | :--------------------------------------: |
-| ![Movie Detail](static/assets/v2/AnimeMovieDetail.png) | ![Profile](static/assets/v2/Profile.png) |
+| ![Movie Detail](static/assets/v2/AnimeMovieDetail.png) | ![Profile](docs/screenshots/Profile.png) |
 
 </details>
 
@@ -200,7 +203,10 @@ Every coffee counts.
 
 <div align="center">
 
-AniBase is [MIT licensed](LICENSE). Bundled software retains its own licenses.<br>
+The source code is licensed under the [MIT License](LICENSE).<br>
+The Neko symbol, Maru wordmark and app icons have a separate [logo license](static/assets/AniBase-Neko-Maru/LOGO-LICENSE.txt).<br>
+Original AniBase distributions and reviews may use the logo. Rebranded forks must use their own artwork.<br>
+Bundled software retains its own licenses.<br>
 [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 
 </div>

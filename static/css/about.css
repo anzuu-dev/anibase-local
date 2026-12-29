@@ -454,25 +454,14 @@ body.about-body {
 
 .about-wordmark {
     margin: 0;
-    font-family: var(--font-sans);
-    font-size: clamp(64px, 9vw, 136px);
-    font-weight: 700;
-    line-height: 0.94;
-    letter-spacing: -0.045em;
-    color: var(--v2-ink);
-}
-
-.about-char-mask {
-    display: inline-block;
+    width: min(100%, clamp(232px, 32vw, 490px));
     overflow: hidden;
-    vertical-align: bottom;
-    padding: 0.04em 0.08em 0.08em;
-    margin: -0.04em -0.08em -0.08em;
 }
 
-.about-char {
-    display: inline-block;
-    will-change: transform, opacity;
+.about-wordmark img {
+    display: block;
+    width: 100%;
+    height: auto;
 }
 
 .about-lead {
@@ -1154,6 +1143,12 @@ body.about-body {
 .about-colophon-brand {
     font-size: 13px;
     color: var(--v2-muted);
+}
+
+.about-colophon-brand a {
+    color: var(--v2-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 
 .about-colophon-brand .about-sep {

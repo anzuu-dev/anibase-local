@@ -1,0 +1,39 @@
+AniBase Logo License
+Neko + Maru (B1)
+Copyright (c) 2026 Fajar Adillah
+
+Scope
+
+This license covers the Neko symbol, the Maru lettering for AniBase, their
+combined designs, and all color, size and file format variants, including
+app icons and favicons. It applies wherever the artwork is copied.
+
+The AniBase source code remains under the MIT License. This logo license
+does not restrict the use, modification or distribution of that code.
+Third-party materials, including Inter, retain their own licenses.
+
+Permitted uses
+
+You may use the logo without charge to identify the original AniBase
+application. You may redistribute it as part of an unmodified copy of
+AniBase if you keep this notice with the distribution.
+
+You may show the logo in reviews, articles, tutorials and screenshots
+about AniBase. You may also keep the assets in a development checkout
+when testing AniBase or preparing contributions to the project.
+
+Use a supplied variant. You may resize it proportionally or convert the
+file format while preserving the design. Do not imply sponsorship,
+endorsement or official status for an independent project.
+
+Forks and other uses
+
+A fork released under a different name or identity must use its own
+branding. Replace the Neko symbol, Maru wordmark, app icons and favicons
+before distribution. You may still identify AniBase as the original
+project in plain text.
+
+Other uses, including branding a separate product, distributing modified
+artwork or selling merchandise with the logo, require prior written
+permission from Fajar Adillah. This license does not limit uses already
+permitted by applicable law.

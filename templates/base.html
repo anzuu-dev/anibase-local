@@ -11,7 +11,7 @@
     <meta property="og:title" content="{% block og_title %}{{ self.title() }}{% endblock %}">
     <meta property="og:description" content="{% block og_description %}{{ self.meta_description() }}{% endblock %}">
     <meta property="og:type" content="{% block og_type %}website{% endblock %}">
-    <meta property="og:image" content="{% block og_image %}{{ url_for('static', filename='img/arcana.jpg') }}{% endblock %}">
+    <meta property="og:image" content="{% block og_image %}{{ url_for('static', filename='assets/AniBase-Neko-Maru/Web/icon-512.png') }}{% endblock %}">
 
     <!-- Twitter Card Meta -->
     <meta name="twitter:card" content="{% block twitter_card %}summary_large_image{% endblock %}">
@@ -49,14 +49,13 @@
     <script src="{{ url_for('static', filename='js/page-transitions.js', v='6') }}"></script>
     <meta name="theme-color" content="#141414">
     <meta name="action-token" content="{{ action_token }}">
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
-    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    {% include "_app_icons.html" %}
     <link rel="preload" href="{{ url_for('static', filename='fonts/neue-montreal/NeueMontreal-Regular.otf') }}" as="font" type="font/otf" crossorigin>
     <link rel="preload" href="{{ url_for('static', filename='fonts/neue-montreal/NeueMontreal-Bold.otf') }}" as="font" type="font/otf" crossorigin>
     <link rel="expect" href="#v2RenderReady" blocking="render">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/core.css', v='28') }}">
     {% block extra_head %}{% endblock %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/topbar.css', v='31') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/topbar.css', v='32') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/spotlight.css', v='11') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/global-mini-player.css', v='8') }}">
 </head>
@@ -65,12 +64,7 @@
     <header class="home-micro-nav" id="anibaseTopbar" aria-label="Primary navigation">
         {% block topbar_brand %}
         <a href="{{ url_for('index') }}" class="home-micro-brand" aria-label="AniBase home">
-            <svg class="home-brand-mark" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="2.25" y="3.25" width="19.5" height="17.5" rx="4.5" stroke="currentColor" stroke-opacity="0.3" stroke-width="1.5"></rect>
-                <circle class="home-brand-dot" cx="6.4" cy="7.5" r="1.4" fill="var(--topbar-accent)"></circle>
-                <path d="M10.1 9.15C10.1 8.53 10.77 8.15 11.3 8.47L15.95 11.32C16.46 11.63 16.46 12.37 15.95 12.68L11.3 15.53C10.77 15.85 10.1 15.47 10.1 14.85V9.15Z" fill="currentColor"></path>
-            </svg>
-            <span class="home-brand-word">Ani<b>Base</b></span>
+            {% include "_brand.html" %}
         </a>
         {% endblock %}
         <div class="home-micro-pill">

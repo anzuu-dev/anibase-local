@@ -5,7 +5,7 @@
 {% block meta_description %}Local anime library manager and player with AniList metadata, subtitle support, MyAnimeList sync, and optional LAN streaming.{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/about.css', v='36') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/about.css', v='37') }}">
 {% endblock %}
 
 {% block content %}
@@ -60,7 +60,10 @@
                 <header class="about-masthead" data-curtain-item="0">
                     <p class="about-eyebrow">About</p>
                     <div class="about-wordmark-row">
-                        <h1 id="about-title" class="about-wordmark">AniBase</h1>
+                        <h1 id="about-title" class="about-wordmark">
+                            <img src="{{ url_for('static', filename='assets/AniBase-Neko-Maru/Logo/wordmark/anibase-wordmark-white.svg') }}"
+                                 width="1152" height="256" alt="AniBase">
+                        </h1>
                     </div>
                     <p class="about-lead">
                         Local anime library manager and player for desktop, tablet, and phone. Scans your folders, fetches metadata from AniList, and optionally syncs progress to MyAnimeList.
@@ -344,7 +347,11 @@
                 {% endif %}
 
                 <div class="about-curtain-bar">
-                    <span class="about-colophon-brand">&copy; 2026<span class="about-sep" aria-hidden="true">&middot;</span><span class="about-tabular">v{{ app_version }}</span><span class="about-sep" aria-hidden="true">&middot;</span>MIT License</span>
+                    <span class="about-colophon-brand">
+                        &copy; 2026<span class="about-sep" aria-hidden="true">&middot;</span><span class="about-tabular">v{{ app_version }}</span>
+                        <span class="about-sep" aria-hidden="true">&middot;</span>Code under the MIT License
+                        <span class="about-sep" aria-hidden="true">&middot;</span><a href="{{ url_for('static', filename='assets/AniBase-Neko-Maru/LOGO-LICENSE.txt') }}">Logo license</a>
+                    </span>
 
                     <a href="#aboutTop" class="about-back-top">
                         <span>Back to top</span>
@@ -358,5 +365,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/about.js', v='16') }}" defer></script>
+<script src="{{ url_for('static', filename='js/about.js', v='17') }}" defer></script>
 {% endblock %}

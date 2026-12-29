@@ -1084,8 +1084,8 @@ def favicon():
     if os.path.isfile(ico_path):
         return send_file(ico_path, mimetype="image/x-icon")
     return send_file(
-        os.path.join(RESOURCE_DIR, "static", "img/arcana.jpg"),
-        mimetype="image/jpeg"
+        os.path.join(RESOURCE_DIR, "static", "assets/AniBase-Neko-Maru/Web/icon-512.png"),
+        mimetype="image/png"
     )
 
 

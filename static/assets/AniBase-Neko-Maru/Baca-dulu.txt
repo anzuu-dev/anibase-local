@@ -1,0 +1,36 @@
+AniBase  /  Neko + Maru
+Logo final B1
+
+Mulai dari Pratinjau.png untuk melihat pilihan warna dan Panduan.png untuk ukuran serta jarak aman.
+
+PILIH BERKAS
+
+Logo/symbol       Simbol Neko dengan latar transparan, hingga 2048 px.
+Logo/horizontal   Simbol dan nama dalam satu baris.
+Logo/stacked      Simbol di atas nama, mengikuti susunan konsep B1.
+Logo/wordmark     Nama AniBase saja.
+Logo/small        Simbol untuk tray dan penggunaan pada 16, 20, 24, dan 32 px.
+Windows           Ikon ICO berisi 10 ukuran dari 16 sampai 256 px per tema.
+Linux             Ikon SVG dan PNG dari 16 sampai 1024 px per tema.
+Web               Favicon, ikon sentuh, ikon PWA biasa dan maskable, serta contoh manifest.
+
+SVG dapat diperbesar tanpa kehilangan ketajaman. PNG siap pakai. Angka di akhir nama PNG menandakan lebar dalam piksel. Logo putih paling mudah dilihat di atas latar gelap. Jika gambar terlihat kosong, periksa warna latar penampil.
+
+WARNA
+
+cobalt    Cobalt Blue    #3B82F6    dark-blue
+emerald   Emerald Jade   #10B981    dark-green
+amber     Amber Gold     #F59E0B    dark-orange
+rose      Crimson Rose   #E11D48    dark-rose
+white     Putih          #FFFFFF
+black     Hitam          #000000
+
+Ikon desktop memakai simbol putih pada cobalt dan rose, serta warna tinta #09090B pada emerald dan amber. Warna web bawaan adalah cobalt. Untuk versi kecil, mata dan jambul diperlebar sedikit. Simbol utama mempertahankan bentuk asli.
+
+WEB
+
+Web/head.html berisi potongan tag untuk bagian head. Contoh memakai jalur /static/neko/ untuk berkas Web. Pertahankan posisi relatif gambar terhadap site.webmanifest. Sesuaikan jalur bila aset ditempatkan di direktori lain. Paket ini terpisah dari aplikasi.
+
+TIPOGRAFI
+
+Maru adalah gambar vektor khusus untuk nama AniBase. Titik huruf i mengikuti jambul Neko. Semua versi logo sudah berupa kurva dan tidak membutuhkan font tambahan. Inter hanya dipakai untuk teks pendukung pada panduan dan contoh penggunaan. Lisensi Inter tersedia di Inter-OFL.txt.

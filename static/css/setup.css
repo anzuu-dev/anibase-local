@@ -59,27 +59,6 @@ body.setup-onboarding {
     text-decoration: none;
 }
 
-.setup-brand-mark {
-    display: block;
-    flex-shrink: 0;
-}
-
-.setup-brand-dot {
-    fill: var(--v2-accent);
-}
-
-.setup-wordmark {
-    font-size: 16px;
-    font-weight: 500;
-    letter-spacing: -0.02em;
-    color: color-mix(in srgb, var(--v2-ink) 80%, transparent);
-}
-
-.setup-wordmark b {
-    font-weight: 700;
-    color: var(--v2-ink);
-}
-
 .setup-header-label {
     font-size: 11px;
     font-weight: 600;

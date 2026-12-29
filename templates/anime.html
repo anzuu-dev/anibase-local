@@ -57,8 +57,7 @@
     <script src="{{ url_for('static', filename='js/page-transitions.js', v='6') }}"></script>
     <meta name="theme-color" content="#141414">
 
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
-    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    {% include "_app_icons.html" %}
     <link rel="preload" href="{{ url_for('static', filename='fonts/neue-montreal/NeueMontreal-Regular.otf') }}" as="font" type="font/otf" crossorigin>
     <link rel="preload" href="{{ url_for('static', filename='fonts/neue-montreal/NeueMontreal-Bold.otf') }}" as="font" type="font/otf" crossorigin>
     {% if is_movie or not episodes %}
@@ -66,7 +65,7 @@
     {% endif %}
     <link rel="expect" href="#v2RenderReady" blocking="render">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/core.css', v='28') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/topbar.css', v='31') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/topbar.css', v='32') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/anime-redesign.css', v='154') }}">
     {% if is_movie %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/movie-detail.css', v='40') }}">

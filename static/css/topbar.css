@@ -38,7 +38,7 @@
     opacity: 0;
 }
 
-/* Left Brand Pill (Cinema Frame Mark + AniBase Wordmark) */
+/* Left Brand Pill (Neko + Maru) */
 #anibaseTopbar .home-micro-brand {
     display: inline-flex;
     align-items: center;
@@ -62,19 +62,6 @@
 #anibaseTopbar .home-micro-brand:hover {
     border-color: color-mix(in srgb, var(--v2-ink) 24%, transparent);
     background: var(--v2-glass-bg-strong);
-}
-
-#anibaseTopbar .home-brand-mark {
-    display: block;
-    width: 20px;
-    height: 20px;
-    flex-shrink: 0;
-    color: var(--topbar-ink);
-}
-
-#anibaseTopbar .home-brand-dot {
-    fill: var(--topbar-accent);
-    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--topbar-accent) 85%, transparent));
 }
 
 #anibaseTopbar .home-brand-word {

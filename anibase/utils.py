@@ -118,6 +118,20 @@ def get_resource_dir():
         return os.path.abspath(sys._MEIPASS)
     return get_application_dir()
 
+
+def get_linux_png_icon_path(resource_dir=None) -> str:
+    """Prefer the bundled PNG for desktop notifications and the GTK tray."""
+    bundled = os.path.join(
+        resource_dir or get_resource_dir(), "static", "assets", "AniBase-Neko-Maru",
+        "Linux", "cobalt", "anibase-512.png",
+    )
+    if os.path.isfile(bundled):
+        return bundled
+
+    installed = os.path.expanduser("~/.local/share/icons/hicolor/512x512/apps/anibase.png")
+    return installed if os.path.isfile(installed) else "anibase"
+
+
 _BUNDLED_MEDIA_TOOL_PROBE_CACHE = {}
 
 

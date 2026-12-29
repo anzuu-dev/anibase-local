@@ -383,7 +383,7 @@ def verify_windows_webview_renderer(gui_engine):
 
 
 def get_icon_path():
-    for candidate in ("favicon.ico", "img/arcana.jpg"):
+    for candidate in ("favicon.ico", "assets/AniBase-Neko-Maru/Linux/cobalt/anibase-512.png"):
         candidate_path = os.path.join(RESOURCE_DIR, "static", candidate)
         if os.path.exists(candidate_path):
             return candidate_path
@@ -699,6 +699,13 @@ def run_qt_tray(helper_mode=False):
             title_row.setSpacing(6)
             title = QLabel("AniBase")
             title.setObjectName("Title")
+            wordmark = QPixmap(os.path.join(
+                RESOURCE_DIR, "static", "assets", "AniBase-Neko-Maru",
+                "Logo", "wordmark", "anibase-wordmark-white-576.png",
+            ))
+            if not wordmark.isNull():
+                title.setAccessibleName("AniBase")
+                title.setPixmap(wordmark.scaledToHeight(18, Qt.SmoothTransformation))
             from anibase.constants import APP_VERSION
             version_badge = QLabel(f"v{APP_VERSION}")
             version_badge.setObjectName("VersionBadge")
@@ -1129,35 +1136,9 @@ def _load_appindicator_module():
 
 
 def _get_tray_png_icon_path():
-    """Return a PNG icon path exported from favicon.ico for Linux AppIndicator3 trays."""
-    home = os.path.expanduser("~")
-    installed_icon = os.path.join(home, ".local", "share", "icons", "hicolor", "512x512", "apps", "anibase.png")
-    if os.path.isfile(installed_icon):
-        return installed_icon
+    from anibase.utils import get_linux_png_icon_path
 
-    res_dir = RESOURCE_DIR
-    if not res_dir:
-        try:
-            from anibase.utils import get_resource_dir
-            res_dir = get_resource_dir()
-        except Exception:
-            res_dir = ""
-
-    if res_dir:
-        ico_path = os.path.join(res_dir, "static", "favicon.ico")
-        if os.path.isfile(ico_path):
-            try:
-                from anibase.utils import export_ico_to_png, get_user_data_dir
-                cached_png = os.path.join(get_user_data_dir(), "anibase-tray.png")
-                if os.path.isfile(cached_png) or export_ico_to_png(ico_path, cached_png):
-                    return cached_png
-            except Exception:
-                pass
-        for candidate in ("img/arcana.jpg",):
-            candidate_path = os.path.join(res_dir, "static", candidate)
-            if os.path.isfile(candidate_path):
-                return candidate_path
-    return "anibase"
+    return get_linux_png_icon_path(RESOURCE_DIR)
 
 
 def _notify_tray_message(title, message):

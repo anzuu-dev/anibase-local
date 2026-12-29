@@ -22,48 +22,21 @@
     const chapters = Array.from(document.querySelectorAll('.about-chapter[data-chapter]'));
     const totalChapters = Math.max(chapters.length, 4);
 
-    // One-shot split-char intro reveal on AniBase wordmark (WAAPI, no pinned fill: forwards)
+    // Reveal the custom Maru lettering as one image.
     function runHeroIntro() {
         const titleEl = document.getElementById('about-title');
         if (!titleEl || titleEl.dataset.introDone === '1') return;
         titleEl.dataset.introDone = '1';
-        if (reducedMotion.matches || typeof titleEl.animate !== 'function') return;
+        const wordmark = titleEl.querySelector('img');
+        if (reducedMotion.matches || !wordmark || typeof wordmark.animate !== 'function') return;
 
-        const rawText = (titleEl.textContent || '').trim();
-        if (!rawText) return;
-
-        titleEl.setAttribute('aria-label', rawText);
-        titleEl.textContent = '';
-
-        const chars = [];
-        for (let i = 0; i < rawText.length; i++) {
-            const mask = document.createElement('span');
-            mask.className = 'about-char-mask';
-            mask.setAttribute('aria-hidden', 'true');
-
-            const span = document.createElement('span');
-            span.className = 'about-char';
-            span.textContent = rawText[i] === ' ' ? '\u00A0' : rawText[i];
-
-            mask.appendChild(span);
-            titleEl.appendChild(mask);
-            chars.push(span);
-        }
-
-        chars.forEach(function (span, idx) {
-            span.animate(
-                [
-                    { transform: 'translate3d(0, 108%, 0)', opacity: 0 },
-                    { transform: 'translate3d(0, 0, 0)', opacity: 1 },
-                ],
-                {
-                    duration: 720,
-                    delay: 40 + idx * 42,
-                    easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-                    fill: 'backwards',
-                }
-            );
-        });
+        wordmark.animate(
+            [
+                { transform: 'translate3d(0, 100%, 0)', opacity: 0 },
+                { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+            ],
+            { duration: 720, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+        );
 
         const masthead = titleEl.closest('.about-masthead');
         if (masthead) {

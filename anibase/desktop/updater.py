@@ -370,19 +370,10 @@ def get_cached_update_status(repo: str = GITHUB_REPO) -> Dict[str, Any]:
 
 
 def get_default_icon_path() -> str:
-    """Finds best available application icon path for notifications."""
-    try:
-        from anibase.desktop.shell import _get_linux_icon_path
-        icon = _get_linux_icon_path()
-        if icon and os.path.isfile(icon):
-            return icon
-    except Exception:
-        pass
-    home = os.path.expanduser("~")
-    std_icon = os.path.join(home, ".local", "share", "icons", "hicolor", "512x512", "apps", "anibase.png")
-    if os.path.isfile(std_icon):
-        return std_icon
-    return "anibase"
+    """Use a single-resolution PNG so Linux never selects the 16px ICO frame."""
+    from anibase.utils import get_linux_png_icon_path
+
+    return get_linux_png_icon_path()
 
 
 _DESKTOP_NOTIFICATION_HANDLER_LOCK = threading.Lock()
