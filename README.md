@@ -1,10 +1,7 @@
 <div align="center">
 
 <h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-white.svg">
-    <img src="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-black.svg" alt="AniBase" width="288">
-  </picture>
+  <img src="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-rose.svg" alt="AniBase" width="288">
 </h1>
 
 ### Local anime library manager and player
