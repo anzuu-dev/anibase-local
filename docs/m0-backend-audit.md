@@ -159,7 +159,7 @@ Legenda Guard: `H` = `@host_only` (loopback only), `T` = `@require_action_token`
 | **MyAnimeList v2** | `https://api.myanimelist.net/v2`, `myanimelist.net/v1/oauth2/*` | OAuth2 PKCE (`plain`) + refresh token | 10–15s | Hanya `scrobble_episode_to_mal` retry 3x (`5xx`/network) + queue SQLite (`408/429/5xx`) | Stale disk cache (`mal_profile_cache.json`, `mal_animelist_*.json`) |
 | **AniSkip v2** | `https://api.aniskip.com/v2` | Tidak | 10s | 2 percobaan (sleep 1s hanya pada exception; 0s pada non-200/404) | Disk cache -> `{"found": False}` |
 | **Discord RPC** | Local IPC (`pypresence`) | `DISCORD_CLIENT_ID` | Default pypresence | Exponential backoff `2s -> 60s`; throttle payload `>=30s` | Tidak ada (retry via monitor) |
-| **GitHub Releases** | `https://api.github.com/repos/anzutm/anibase-local/releases/latest` | Tidak | 5s API / 30s ZIP | Tidak ada retry; cek otomatis tiap 4 jam | Cache `version_state.json` |
+| **GitHub Releases** | `https://api.github.com/repos/anzuu-dev/anibase-local/releases/latest` | Tidak | 5s API / 30s ZIP | Tidak ada retry; cek otomatis tiap 4 jam | Cache `version_state.json` |
 
 ### 1.4 Proses Latar Belakang (Background Workers & Threads)
 

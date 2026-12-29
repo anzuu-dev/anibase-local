@@ -47,6 +47,37 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(loaded.get("last_run_version"), "1.5.5")
         self.assertEqual(loaded.get("test_key"), "val")
 
+    @patch("urllib.request.urlopen")
+    def test_release_cache_is_scoped_to_repository(self, mock_urlopen):
+        repo = "anzuu-dev/anibase-local"
+        self.assertEqual(updater.GITHUB_REPO, repo)
+        response = mock_urlopen.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"tag_name": "v9.9.9"}'
+
+        for previous in ({}, {"github_repo": "other/anibase"}):
+            with self.subTest(previous=previous):
+                mock_urlopen.reset_mock()
+                updater.save_version_state({
+                    **previous,
+                    "last_run_version": "1.0.0",
+                    "last_check_timestamp": 4102444800,
+                    "latest_known_release": "99.0.0",
+                    "latest_release_url": "https://github.com/other/anibase/releases",
+                    "latest_asset_url": "https://github.com/other/anibase/releases/download/v99/app.zip",
+                })
+                stale = updater.get_cached_update_status()
+                self.assertFalse(stale["has_checked"])
+                self.assertFalse(stale["download_asset_url"])
+                self.assertEqual(stale["release_url"], f"https://github.com/{repo}/releases")
+                result = updater.check_github_release(notify=False)
+                self.assertTrue(result["ok"])
+                self.assertEqual(mock_urlopen.call_args.args[0].full_url,
+                                 f"https://api.github.com/repos/{repo}/releases/latest")
+                self.assertTrue(updater.check_github_release(notify=False)["cached"])
+                self.assertEqual(mock_urlopen.call_count, 1)
+                self.assertEqual(updater.load_version_state()["last_run_version"], "1.0.0")
+
     @patch.object(updater, "send_desktop_notification")
     def test_check_post_update_notification_first_run(self, mock_notify):
         with patch("os.name", "posix"):
@@ -81,7 +112,7 @@ class TestUpdater(unittest.TestCase):
         payload = json.dumps({
             "tag_name": "v9.9.9",
             "name": "AniBase v9.9.9",
-            "html_url": "https://github.com/anzutm/anibase-local/releases/tag/v9.9.9",
+            "html_url": "https://github.com/anzuu-dev/anibase-local/releases/tag/v9.9.9",
             "body": "New features and fixes"
         }).encode("utf-8")
 
@@ -109,7 +140,7 @@ class TestUpdater(unittest.TestCase):
         payload = json.dumps({
             "tag_name": "v1.5.5",
             "name": "AniBase v1.5.5",
-            "html_url": "https://github.com/anzutm/anibase-local/releases/tag/v1.5.5",
+            "html_url": "https://github.com/anzuu-dev/anibase-local/releases/tag/v1.5.5",
             "body": "Current release"
         }).encode("utf-8")
 
@@ -208,7 +239,7 @@ class TestUpdaterHardening(unittest.TestCase):
     def test_check_github_release_404_returns_clear_error(self, mock_urlopen):
         import urllib.error
         mock_urlopen.side_effect = urllib.error.HTTPError(
-            url="https://api.github.com/repos/anzutm/anibase-local/releases/latest",
+            url="https://api.github.com/repos/anzuu-dev/anibase-local/releases/latest",
             code=404,
             msg="Not Found",
             hdrs=None,
@@ -237,17 +268,17 @@ class TestOneClickAutoUpdater(unittest.TestCase):
         assets = [
             {
                 "name": "AniBase-v1.6.0-win64-source.zip",
-                "browser_download_url": "https://github.com/anzutm/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-win64-source.zip",
+                "browser_download_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-win64-source.zip",
                 "size": 3_500_000,
             },
             {
                 "name": "AniBase-v1.6.0-win64.zip",
-                "browser_download_url": "https://github.com/anzutm/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-win64.zip",
+                "browser_download_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-win64.zip",
                 "size": 190_000_000,
             },
             {
                 "name": "AniBase-v1.6.0-arch-linux-x86_64.zip",
-                "browser_download_url": "https://github.com/anzutm/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-arch-linux-x86_64.zip",
+                "browser_download_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-arch-linux-x86_64.zip",
                 "size": 152_000_000,
             },
             {

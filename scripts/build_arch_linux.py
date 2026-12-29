@@ -1427,7 +1427,7 @@ def extract_zip_safely(archive_path, dest_dir):
         cleanup_output(temp_dir)
 
 
-def build_local_windows_zip(version):
+def build_local_windows_zip(version, *, edition="standard", companion_manifest=None, companion_source=None):
     """Build the standalone Windows Release ZIP 100% locally via scripts/build_windows.py."""
     if os.name == "nt":
         raise RuntimeError(
@@ -1439,7 +1439,11 @@ def build_local_windows_zip(version):
     except ImportError:
         import build_windows as win_builder
 
-    return win_builder.build_windows_portable(version)
+    if edition == "standard":
+        return win_builder.build_windows_portable(version)
+    return win_builder.build_windows_portable(
+        version, edition=edition, companion_manifest=companion_manifest, companion_source=companion_source
+    )
 
 
 def main():
@@ -1486,6 +1490,11 @@ def main():
         action="store_true",
         help="Allow running the build on current Python series without raising version check error.",
     )
+    parser.add_argument("--edition", choices=("standard", "complete"), default="standard")
+    parser.add_argument("--companion-manifest", type=Path,
+                        help="Pinned local manifest for the Complete edition.")
+    parser.add_argument("--companion-source", type=Path,
+                        help="Directory of files listed in the companion manifest.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--source-only",
@@ -1502,10 +1511,20 @@ def main():
     parser.add_argument('--check', action='store_true',
                         help='Validate build prerequisites and assets only; do not create or delete outputs.')
     args = parser.parse_args()
+    if args.edition == "complete":
+        if args.source_only or not args.exe_only:
+            parser.error("Complete requires an executable build with --exe-only.")
+        if not args.companion_manifest or not args.companion_source:
+            parser.error("Complete requires --companion-manifest and --companion-source.")
+        from scripts.m15_companions import validate_sources
+        validate_sources(args.companion_manifest, args.companion_source,
+                         "linux-x64" if os.name != "nt" else "win-x64")
+        if args.all_platforms:
+            parser.error("Build Complete Windows with build_windows.py and its win-x64 manifest.")
 
     ensure_supported_build_python(allow_current=args.allow_python)
     version = normalize_version(args.version)
-    release_dir = RELEASES_DIR / f"{APP_NAME} {version}"
+    release_dir = RELEASES_DIR / f"{APP_NAME} {version}{' Complete' if args.edition == 'complete' else ''}"
 
     def _run_preflight(source_only=False):
         if args.allow_python:
@@ -1558,6 +1577,10 @@ def main():
                 print("Creating source release as fallback...")
                 create_source_release(staged_release)
         validate_packaged_assets(staged_release, executable=built_exe)
+        if args.edition == "complete":
+            from scripts.m15_companions import stage
+            stage(args.companion_manifest, args.companion_source, staged_release,
+                  "linux-x64" if os.name != "nt" else "win-x64")
         publish_release(staged_release, release_dir)
     except Exception as error:
         print(f'Packaging failed: {error}', file=sys.stderr)
@@ -1575,7 +1598,8 @@ def main():
     if args.all_platforms and args.exe_only and built_exe:
         local_tag = platform_tag()
         local_archive = create_release_archive(
-            release_dir, version, archive_format="zip", platform_name=local_tag
+            release_dir, version, archive_format="zip",
+            platform_name=f"complete-{local_tag}" if args.edition == "complete" else local_tag
         )
         print(f"Local Zip Archive complete: {local_archive}")
         outputs.append(("Local ZIP", local_archive))
@@ -1607,13 +1631,17 @@ def main():
         should_archive = built_exe or args.tar or args.zip
         if should_archive:
             if args.zip and args.tar:
-                zip_path = create_release_archive(release_dir, version, archive_format="zip")
-                tar_path = create_release_archive(release_dir, version, archive_format="gztar")
+                tag = f"complete-{platform_tag()}" if args.edition == "complete" else None
+                zip_path = create_release_archive(release_dir, version, archive_format="zip", platform_name=tag)
+                tar_path = create_release_archive(release_dir, version, archive_format="gztar", platform_name=tag)
                 print(f"Archive complete: {zip_path}, {tar_path}")
                 outputs.append(("Host ZIP", zip_path))
             else:
                 archive_format = "gztar" if args.tar else "zip"
-                archive_path = create_release_archive(release_dir, version, archive_format=archive_format)
+                archive_path = create_release_archive(
+                    release_dir, version, archive_format=archive_format,
+                    platform_name=f"complete-{platform_tag()}" if args.edition == "complete" else None,
+                )
                 print(f"Archive complete: {archive_path}")
                 outputs.append(("Host Archive", archive_path))
     else:
@@ -1622,7 +1650,8 @@ def main():
         # 2. Arch Linux ZIP (releases/AniBase-v<ver>-arch-linux-x86_64.zip)
         # Windows standalone AniBase.exe builds are handled separately by build_windows.py.
         arch_archive = create_release_archive(
-            release_dir, version, archive_format="zip", platform_name=arch_linux_tag
+            release_dir, version, archive_format="zip",
+            platform_name=f"complete-{arch_linux_tag}" if args.edition == "complete" else arch_linux_tag
         )
         print(f"Arch Linux Zip Archive complete: {arch_archive}")
         outputs.append(("Arch Linux ZIP", arch_archive))

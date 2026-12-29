@@ -64,11 +64,11 @@ class TestUpdaterHardeningB7(unittest.TestCase):
         assets = [
             {
                 "name": "SHA256SUMS.txt",
-                "browser_download_url": "https://github.com/anzutm/anibase-local/releases/download/v1.6.0/SHA256SUMS.txt",
+                "browser_download_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v1.6.0/SHA256SUMS.txt",
             },
             {
                 "name": "AniBase-v1.6.0-win64.zip.sha256",
-                "browser_download_url": "https://github.com/anzutm/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-win64.zip.sha256",
+                "browser_download_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v1.6.0/AniBase-v1.6.0-win64.zip.sha256",
             },
             {
                 "name": "AniBase-v1.6.0-arch-linux-x86_64.zip.sha256",
@@ -85,7 +85,7 @@ class TestUpdaterHardeningB7(unittest.TestCase):
         assets = [
             {
                 "name": "AniBase-v1.7.0-arch-linux-x86_64.zip",
-                "browser_download_url": "https://github.com/anzutm/anibase-local/releases/download/v1.7.0/AniBase-v1.7.0-arch-linux-x86_64.zip",
+                "browser_download_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v1.7.0/AniBase-v1.7.0-arch-linux-x86_64.zip",
                 "size": 1000,
                 "digest": f"sha256:{digest}",
             }
@@ -114,7 +114,7 @@ class TestUpdaterHardeningB7(unittest.TestCase):
         dest = self.root / "out.zip"
         with self.assertRaises(ValueError):
             updater._download_release_archive(
-                "https://github.com/anzutm/anibase-local/releases/download/v1.7.0/AniBase-v1.7.0-arch-linux-x86_64.zip",
+                "https://github.com/anzuu-dev/anibase-local/releases/download/v1.7.0/AniBase-v1.7.0-arch-linux-x86_64.zip",
                 dest,
             )
         self.assertFalse(dest.exists())
@@ -143,7 +143,7 @@ class TestUpdaterHardeningB7(unittest.TestCase):
             (True, u, "") if any(h in u for h in (allowed_hosts or ())) else (False, "", "blocked")
         )):
             updater._download_release_archive(
-                "https://github.com/anzutm/anibase-local/releases/download/v1.7.0/pkg.zip",
+                "https://github.com/anzuu-dev/anibase-local/releases/download/v1.7.0/pkg.zip",
                 dest_ok,
                 expected_size=len(payload),
                 expected_sha256=good_digest,
@@ -156,7 +156,7 @@ class TestUpdaterHardeningB7(unittest.TestCase):
         with patch("anibase.desktop.updater.validate_external_provider_url", return_value=(True, "https://objects.githubusercontent.com/pkg.zip", "")):
             with self.assertRaisesRegex(RuntimeError, "size mismatch"):
                 updater._download_release_archive(
-                    "https://github.com/anzutm/anibase-local/releases/download/v1.7.0/pkg.zip",
+                    "https://github.com/anzuu-dev/anibase-local/releases/download/v1.7.0/pkg.zip",
                     dest_bad_size,
                     expected_size=len(payload) + 99,
                     expected_sha256=good_digest,
@@ -170,7 +170,7 @@ class TestUpdaterHardeningB7(unittest.TestCase):
         with patch("anibase.desktop.updater.validate_external_provider_url", return_value=(True, "https://objects.githubusercontent.com/pkg.zip", "")):
             with self.assertRaisesRegex(ValueError, "SHA-256 checksum mismatch"):
                 updater._download_release_archive(
-                    "https://github.com/anzutm/anibase-local/releases/download/v1.7.0/pkg.zip",
+                    "https://github.com/anzuu-dev/anibase-local/releases/download/v1.7.0/pkg.zip",
                     dest_bad_hash,
                     expected_size=len(payload),
                     expected_sha256="f" * 64,
@@ -275,7 +275,7 @@ class TestUpdaterHardeningB7(unittest.TestCase):
             "update_available": True,
             "latest_version": "99.0.0",
             "download_asset_name": "AniBase-v99.0.0-arch-linux-x86_64.zip",
-            "download_asset_url": "https://github.com/anzutm/anibase-local/releases/download/v99.0.0/AniBase-v99.0.0-arch-linux-x86_64.zip",
+            "download_asset_url": "https://github.com/anzuu-dev/anibase-local/releases/download/v99.0.0/AniBase-v99.0.0-arch-linux-x86_64.zip",
             "download_asset_size": 1024,
             "download_asset_sha256": "",
             "download_checksum_url": "",

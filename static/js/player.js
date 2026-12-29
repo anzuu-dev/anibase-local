@@ -1263,7 +1263,7 @@ function toggleSubtitlesShortcut() {
             showScreenshotToast('Subtitles: Off', { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M7 15h4M15 15h2M7 11h2M13 11h4"></path></svg>', duration: 1500 });
         } else {
             const preferredLang = typeof getPreferredSubtitleLang === 'function' ? getPreferredSubtitleLang() : null;
-            const track = (preferredLang && availableSubtitleTracks.find(t => t.language === preferredLang)) ||
+            const track = (preferredLang && availableSubtitleTracks.find(t => normalizeSubtitleLanguage(t.language) === preferredLang)) ||
                           availableSubtitleTracks.find(t => t.is_default) ||
                           availableSubtitleTracks[0];
             if (track && typeof selectSubtitleTrack === 'function') {
@@ -1946,12 +1946,12 @@ function switchEpisode(episodePath, options = {}) {
 
     sourceElement.src = getStreamUrl(episodePath);
     if (isSubtitleExplicitlyDisabled()) {
-        disableSubtitles(false);
+        disableSubtitles();
     } else {
         const preferredLang = getPreferredSubtitleLang();
         let targetTrackId = null;
         if (preferredLang && availableSubtitleTracks?.length) {
-            const matched = availableSubtitleTracks.find(t => t.language === preferredLang);
+            const matched = availableSubtitleTracks.find(t => normalizeSubtitleLanguage(t.language) === preferredLang);
             if (matched) targetTrackId = matched.id;
         }
         replaceSubtitleTrack(getSubtitleUrl(episodePath, targetTrackId));
@@ -2321,15 +2321,18 @@ let currentSubtitleTrackId = null;
 let subtitleFetchController = null;
 
 function isSubtitleExplicitlyDisabled() {
-    const local = localStorage.getItem('anibase_subtitle_disabled');
-    if (local !== null) {
-        return local === 'true';
-    }
     return window.PLAYER_DEFAULT_SUB === 'off';
 }
 
+function normalizeSubtitleLanguage(language) {
+    const code = String(language || '').trim().toLowerCase();
+    if (['id', 'ind', 'in', 'indonesian'].includes(code)) return 'id';
+    if (['en', 'eng', 'english'].includes(code)) return 'en';
+    return code;
+}
+
 function getPreferredSubtitleLang() {
-    return localStorage.getItem('anibase_preferred_subtitle_lang') || window.PLAYER_DEFAULT_SUB || 'ind';
+    return normalizeSubtitleLanguage(localStorage.getItem('anibase_preferred_subtitle_lang') || window.PLAYER_DEFAULT_SUB || 'ind');
 }
 
 function updateSubtitlePickerButton(label) {
@@ -2370,7 +2373,7 @@ function renderSubtitleMenu() {
         ${currentSubtitleTrackId === 'off' ? '<span class="sub-item-check" aria-hidden="true">&#10003;</span>' : ''}
     `;
     offItem.addEventListener('click', () => {
-        disableSubtitles(true);
+        disableSubtitles();
         toggleSubtitleMenu(false);
     });
     subtitlePickerMenu.appendChild(offItem);
@@ -2391,7 +2394,7 @@ function renderSubtitleMenu() {
             ${isActive ? '<span class="sub-item-check" aria-hidden="true">&#10003;</span>' : ''}
         `;
         item.addEventListener('click', () => {
-            selectSubtitleTrack(track.id, track.language, true);
+            selectSubtitleTrack(track.id, track.language);
             toggleSubtitleMenu(false);
         });
         subtitlePickerMenu.appendChild(item);
@@ -2419,10 +2422,7 @@ function escapeHtml(str) {
     return div.innerHTML;
 }
 
-function disableSubtitles(persist = true) {
-    if (persist) {
-        localStorage.setItem('anibase_subtitle_disabled', 'true');
-    }
+function disableSubtitles() {
     currentSubtitleTrackId = 'off';
     fansubSubtitles.releaseRenderer();
     if (subtitleTrack) {
@@ -2435,19 +2435,19 @@ function disableSubtitles(persist = true) {
     if (player.captions) {
         player.captions.active = false;
     }
+    player.toggleCaptions(false);
     renderSubtitleMenu();
 }
 
-function selectSubtitleTrack(trackId, trackLang = null, persist = true) {
+function selectSubtitleTrack(trackId, trackLang = null, persistPreference = true) {
     if (!trackId || trackId === 'off') {
-        disableSubtitles(persist);
+        disableSubtitles();
         return;
     }
 
-    if (persist) {
-        localStorage.removeItem('anibase_subtitle_disabled');
+    if (persistPreference) {
         if (trackLang && trackLang !== 'und') {
-            localStorage.setItem('anibase_preferred_subtitle_lang', trackLang);
+            localStorage.setItem('anibase_preferred_subtitle_lang', normalizeSubtitleLanguage(trackLang));
         }
     }
 
@@ -2455,9 +2455,11 @@ function selectSubtitleTrack(trackId, trackLang = null, persist = true) {
     if (player.captions) {
         player.captions.active = true;
     }
+    player.toggleCaptions(true);
 
     const subUrl = getSubtitleUrl(window.EPISODE_PATH, trackId);
-    replaceSubtitleTrack(subUrl);
+    if (subtitleTrack?.dataset?.subtitleSrc !== subUrl) replaceSubtitleTrack(subUrl);
+    fansubSubtitles.syncVisibility();
     renderSubtitleMenu();
 }
 
@@ -2486,7 +2488,7 @@ async function fetchSubtitleTracks(episodePath) {
 
         // Determine which track to select
         if (isSubtitleExplicitlyDisabled()) {
-            disableSubtitles(false);
+            disableSubtitles();
             return;
         }
 
@@ -2494,7 +2496,7 @@ async function fetchSubtitleTracks(episodePath) {
         let targetTrack = null;
 
         if (preferredLang) {
-            targetTrack = availableSubtitleTracks.find(t => t.language === preferredLang);
+            targetTrack = availableSubtitleTracks.find(t => normalizeSubtitleLanguage(t.language) === preferredLang);
         }
         if (!targetTrack && defaultTrackId) {
             targetTrack = availableSubtitleTracks.find(t => t.id === defaultTrackId);
@@ -2504,14 +2506,7 @@ async function fetchSubtitleTracks(episodePath) {
         }
 
         if (targetTrack) {
-            currentSubtitleTrackId = targetTrack.id;
-            renderSubtitleMenu();
-            // If the user's preferred track is different from the currently loaded subtitle track, switch it
-            const currentSubSrc = subtitleTrack?.dataset?.subtitleSrc || '';
-            const desiredSubUrl = getSubtitleUrl(episodePath, targetTrack.id);
-            if (currentSubSrc && currentSubSrc !== desiredSubUrl) {
-                replaceSubtitleTrack(desiredSubUrl);
-            }
+            selectSubtitleTrack(targetTrack.id, targetTrack.language, false);
         }
     } catch (err) {
         if (err.name === 'AbortError') return;
@@ -2541,26 +2536,8 @@ function initSubtitlePicker() {
         }
     });
 
-    // Listen for Plyr caption toggle to keep state synchronized
-    player.on('captionsenabled', () => {
-        if (currentSubtitleTrackId === 'off') {
-            const preferredLang = getPreferredSubtitleLang();
-            const track = (preferredLang && availableSubtitleTracks.find(t => t.language === preferredLang)) ||
-                          availableSubtitleTracks.find(t => t.is_default) ||
-                          availableSubtitleTracks[0];
-            if (track) {
-                selectSubtitleTrack(track.id, track.language, true);
-            }
-        }
-    });
-
-    player.on('captionsdisabled', () => {
-        if (currentSubtitleTrackId !== 'off') {
-            disableSubtitles(true);
-        }
-    });
-
     if (window.EPISODE_PATH) {
+        localStorage.removeItem('anibase_subtitle_disabled');
         fetchSubtitleTracks(window.EPISODE_PATH);
     }
 }

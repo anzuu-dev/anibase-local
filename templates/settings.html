@@ -1701,7 +1701,7 @@
                                     </svg>
                                     <span>Check for Updates</span>
                                 </button>
-                                <a id="btnViewReleases" class="desktop-update-all-link" href="{{ update_info.release_url }}" target="_blank" rel="noopener noreferrer">View all releases &rarr;</a>
+                                <a id="btnViewReleases" class="desktop-update-all-link" href="https://github.com/{{ update_info.github_repo }}/releases" target="_blank" rel="noopener noreferrer">View all releases &rarr;</a>
                             </div>
 
                             <div id="updateCheckFeedback" class="settings-test-feedback desktop-update-feedback" data-state="loading" role="status" aria-live="polite" aria-atomic="true" hidden>
@@ -2063,5 +2063,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v='38') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v='39') }}" defer></script>
 {% endblock %}

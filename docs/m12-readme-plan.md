@@ -69,7 +69,7 @@ sudo dnf install python3 python3-pip ffmpeg zenity python3-gobject webkit2gtk4.1
 Clone and run the setup script:
 
 ```bash
-git clone https://github.com/anzutm/anibase-local.git
+git clone https://github.com/anzuu-dev/anibase-local.git
 cd anibase-local
 chmod +x scripts/setup_dev.sh run_tray.sh run_server.sh
 ./scripts/setup_dev.sh

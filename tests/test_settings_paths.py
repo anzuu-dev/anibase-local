@@ -751,6 +751,17 @@ class TestSettingsLibraryPaths(unittest.TestCase):
         self.assertEqual(res_valid.headers.get("X-Frame-Options"), "SAMEORIGIN")
         self.assertEqual(res_valid.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
 
+    def test_settings_uses_edition_releases_when_cache_fails(self):
+        from anibase.constants import GITHUB_REPO
+
+        with patch("anibase.desktop.updater.get_cached_update_status", side_effect=OSError):
+            res = self.client.get("/settings")
+        self.assertEqual(res.status_code, 200)
+        self.assertRegex(
+            res.get_data(as_text=True),
+            rf'id="btnViewReleases"[^>]*href="https://github\.com/{GITHUB_REPO}/releases"',
+        )
+
     def test_settings_page_renders_github_update_checker(self):
         fake_update = {
             "current_version": "1.5.5",
@@ -758,11 +769,11 @@ class TestSettingsLibraryPaths(unittest.TestCase):
             "release_name": "AniBase v9.9.9",
             "published_at": "2026-11-28T00:00:00Z",
             "update_available": True,
-            "release_url": "https://github.com/anzutm/anibase-local/releases/tag/v9.9.9",
+            "release_url": "https://github.com/anzuu-dev/anibase-local/releases/tag/v9.9.9",
             "release_notes": "Added update checker.",
             "last_checked_at": 1700000000.0,
             "has_checked": True,
-            "github_repo": "anzutm/anibase-local",
+            "github_repo": "anzuu-dev/anibase-local",
         }
         with patch("anibase.desktop.updater.get_cached_update_status", return_value=fake_update):
             res = self.client.get("/settings")
@@ -771,7 +782,8 @@ class TestSettingsLibraryPaths(unittest.TestCase):
         self.assertIn('id="btnCheckUpdates"', html)
         self.assertIn('id="settings-updates"', html)
         self.assertIn("v9.9.9", html)
-        self.assertIn("anzutm/anibase-local", html)
+        self.assertIn('id="btnViewReleases" class="desktop-update-all-link" '
+                      'href="https://github.com/anzuu-dev/anibase-local/releases"', html)
         self.assertIn("Update available", html)
 
     def test_watchdog_root_event_does_not_run_sync_all_on_observer_thread(self):

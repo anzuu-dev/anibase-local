@@ -226,11 +226,11 @@ def settings_page():
             "release_name": f"v{APP_VERSION}",
             "published_at": "",
             "update_available": False,
-            "release_url": "https://github.com/anzutm/anibase-local/releases",
+            "release_url": f"https://github.com/{constants.GITHUB_REPO}/releases",
             "release_notes": "",
             "last_checked_at": 0,
             "has_checked": False,
-            "github_repo": "anzutm/anibase-local",
+            "github_repo": constants.GITHUB_REPO,
         }
 
     cache_sizes = get_cache_size_breakdown()

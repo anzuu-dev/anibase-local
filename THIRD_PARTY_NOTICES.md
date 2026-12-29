@@ -3,6 +3,18 @@
 This project includes third-party software and assets that remain under their
 respective licenses.
 
+## Optional AniBase Complete companions
+
+Complete packages may include Sonarr and qBittorrent in `tools/complete/`.
+Each package carries `tools/complete/manifest.json` with the exact versions,
+source locations, build recipes, license paths and SHA-256 checksums for the
+included binaries. The corresponding license files are included beside each
+component. Sonarr and qBittorrent retain their upstream terms; consult those
+files and the package manifest for the exact distribution being used.
+
+Upstream projects: [Sonarr](https://github.com/Sonarr/Sonarr) and
+[qBittorrent](https://github.com/qbittorrent/qBittorrent).
+
 ## Plyr 3.7.8
 
 Plyr is distributed under the MIT License. The bundled files are

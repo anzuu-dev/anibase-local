@@ -1,7 +1,7 @@
 <div align="center">
 
 <h1>
-  <img src="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-rose.svg" alt="AniBase" width="288">
+  <img src="static/assets/AniBase-Neko-Maru/Logo/horizontal/anibase-horizontal-rose-box-white.svg" alt="AniBase" width="288">
 </h1>
 
 ### Local anime library manager and player
@@ -10,7 +10,7 @@ Scans your local anime and movie folders, fetches metadata from AniList,<br>
 plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 <p>
-  <a href="https://github.com/anzutm/anibase-local/releases"><img src="https://img.shields.io/badge/Download-Releases-38d878?style=for-the-badge" alt="Download releases"></a>
+  <a href="https://github.com/anzuu-dev/anibase-local/releases"><img src="https://img.shields.io/badge/Download-Releases-38d878?style=for-the-badge" alt="Download releases"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-30363d?style=for-the-badge" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Python-3.12-30363d?style=for-the-badge" alt="Python 3.12">
 </p>
@@ -58,7 +58,7 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 ## Get started
 
-1. **Download & extract** a package from [Releases](https://github.com/anzutm/anibase-local/releases).
+1. **Download & extract** a package from [Releases](https://github.com/anzuu-dev/anibase-local/releases).
 2. **Launch** `AniBase.exe` on Windows or `./AniBase` on Linux.
 3. **Add your folders** during setup, pick a theme, and open your library.
 
@@ -116,7 +116,7 @@ sudo dnf install python3 python3-pip ffmpeg zenity python3-gobject webkit2gtk4.1
 Clone and run the setup script:
 
 ```bash
-git clone https://github.com/anzutm/anibase-local.git
+git clone https://github.com/anzuu-dev/anibase-local.git
 cd anibase-local
 chmod +x scripts/setup_dev.sh run_tray.sh run_server.sh
 ./scripts/setup_dev.sh
@@ -135,7 +135,7 @@ Launch AniBase:
 ### On Windows
 
 ```powershell
-git clone https://github.com/anzutm/anibase-local.git
+git clone https://github.com/anzuu-dev/anibase-local.git
 cd anibase-local
 powershell -ExecutionPolicy Bypass -File .\scripts\setup_dev.ps1
 .\.venv\Scripts\Activate.ps1

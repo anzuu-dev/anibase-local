@@ -210,6 +210,11 @@ if __name__ == "__main__":
 
     workers_enabled = should_start_background_workers(flask_debug)
     if workers_enabled:
+        try:
+            from anibase.desktop.companions import start as start_companions
+            start_companions()
+        except Exception as error:
+            app_log(f"Complete companion startup failed: {error}", "ERROR")
         scanner_thread = threading.Thread(
             target=start_scanner,
             name="library-watchdog",
@@ -247,6 +252,9 @@ if __name__ == "__main__":
             debug=flask_debug
         )
     finally:
+        if workers_enabled:
+            from anibase.desktop.companions import stop as stop_companions
+            stop_companions()
         join_background_workers({
             "library-watchdog": scanner_thread if workers_enabled else None,
             "periodic-sync": periodic_sync_thread if workers_enabled else None,

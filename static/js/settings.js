@@ -2339,7 +2339,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const updateCheckFeedback = document.getElementById('updateCheckFeedback');
         const updateCheckFeedbackMessage = document.getElementById('updateCheckFeedbackMessage');
         const navUpdateBadge = document.getElementById('navUpdateBadge');
-        const fallbackReleasesUrl = 'https://github.com/anzutm/anibase-local/releases';
+        const fallbackReleasesUrl = btnViewReleases?.href || '#';
 
         function setUpdateStatus(state, message) {
             if (!updateStatusPill) return;
@@ -2410,7 +2410,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateLastChecked.dataset.lastChecked = String(data.last_checked_at || 0);
                 updateLastChecked.textContent = formatUpdateTimestamp(data.last_checked_at);
             }
-            if (btnViewReleases) btnViewReleases.href = safeUrl;
             if (updateDownloadLink) updateDownloadLink.href = safeUrl;
 
             const hasUpdate = Boolean(data.update_available);

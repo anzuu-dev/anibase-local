@@ -894,11 +894,11 @@ class LinuxDesktopShellCompatibilityTests(unittest.TestCase):
             "release_name": "AniBase v9.9.9",
             "published_at": "2026-11-28T00:00:00Z",
             "update_available": True,
-            "release_url": "https://github.com/anzutm/anibase-local/releases/tag/v9.9.9",
+            "release_url": "https://github.com/anzuu-dev/anibase-local/releases/tag/v9.9.9",
             "release_notes": "New release!",
             "last_checked_at": 1700000000.0,
             "has_checked": True,
-            "github_repo": "anzutm/anibase-local",
+            "github_repo": "anzuu-dev/anibase-local",
             "notified": False,
         }
         with patch("anibase.desktop.updater.check_github_release", return_value=payload) as mock_check:

@@ -4,6 +4,7 @@ import sys
 import os
 import argparse
 import tempfile
+import json
 from pathlib import Path
 
 try:
@@ -37,6 +38,10 @@ PRIVATE_RUNTIME_FILES = {
     "version_state.json",
     "mal_scrobble_cache.json",
     "mal_profile_cache.json",
+    "sonarr-api-key.json",
+    "enabled.json",
+    "qbittorrent.conf",
+    "owner.lock",
 }
 
 
@@ -182,6 +187,22 @@ def check_release_assets():
     return '_internal runtime assets complete; valid WASM/WOFF2 headers'
 
 
+def check_release_edition():
+    release_dir = latest_release_dir()
+    marker = release_dir / "edition.json"
+    if not marker.exists():
+        if (release_dir / "tools/complete").exists():
+            raise RuntimeError("Standard release contains Complete companion files")
+        return "Standard edition"
+    edition = json.loads(marker.read_text(encoding="utf-8"))
+    platform = edition.get("platform")
+    if platform != ("win-x64" if os.name == "nt" else "linux-x64"):
+        raise ValueError("Complete release platform differs from host")
+    from anibase.desktop.companion_manifest import validate
+    validate(release_dir, platform)
+    return "Complete edition and companion checksums valid"
+
+
 def check_release_binaries():
     if os.name == "nt":
         return "Windows binary check skipped on non-POSIX"
@@ -226,6 +247,7 @@ def main():
             ("no private runtime files bundled", check_no_private_runtime_files),
             ("release docs/licenses exist", check_required_release_files),
             ("release player/Home assets", check_release_assets),
+            ("release edition and companions", check_release_edition),
             ("release SHA256SUMS manifest", check_release_checksums),
         ]
 
