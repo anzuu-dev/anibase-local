@@ -9,6 +9,8 @@ from urllib.parse import quote_plus, urljoin
 import requests
 from flask import Response, jsonify, redirect, request
 
+from anibase.scanner import claim_setup_sync
+from anibase.utils import is_shutdown_requested
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import (
     get_json_body,
@@ -23,59 +25,51 @@ from anibase.web.helpers import (
 @require_action_token
 def setup_sync():
     api = _api()
-    if request.method == "POST":
-        state = api.get_setup_sync_state()
-        if not state["running"]:
-            api.update_setup_sync_state(
-                running=True,
-                done=False,
-                error="",
-                stage="scan",
-                current=0,
-                total=0,
-                anime_count=0,
+    if request.method == "POST" and claim_setup_sync():
+        try:
+            sync_result = api.sync_all_library(
+                "Setup local library sync",
+                enrich_metadata=False,
+                progress_callback=lambda stage, current, total: api.update_setup_sync_state(
+                    stage=stage,
+                    current=current,
+                    total=total,
+                ),
             )
-            try:
-                sync_result = api.sync_all_library(
-                    "Setup local library sync",
-                    enrich_metadata=False,
-                    progress_callback=lambda stage, current, total: api.update_setup_sync_state(
-                        stage=stage,
-                        current=current,
-                        total=total,
-                    ),
-                )
-                if sync_result.get("reason") == "sync_in_progress":
-                    api.update_setup_sync_state(running=False)
-                    return jsonify({
-                        "ok": False,
-                        "error": "sync_in_progress",
-                        "message": sync_result.get("message"),
-                    }), 409
-
-                with api.db_connection() as conn:
-                    anime_count = conn.execute("SELECT COUNT(*) FROM anime_library").fetchone()[0]
-                api.reconfigure_library_observer()
+            if sync_result.get("aborted_for_shutdown") or is_shutdown_requested():
+                message = "Setup sync was interrupted by shutdown."
                 api.update_setup_sync_state(
-                    stage="metadata",
-                    current=0,
-                    total=anime_count,
-                    anime_count=anime_count,
+                    running=False, done=False, stage="interrupted", error=message
                 )
-                threading.Thread(
-                    target=api.run_setup_metadata_job,
-                    args=(anime_count,),
-                    name="setup-metadata-sync",
-                    daemon=True,
-                ).start()
-            except Exception as e:
-                api.app_log(f"Setup sync failed: {e}", "ERROR")
-                api.update_setup_sync_state(running=False, done=True, stage="error")
-                return json_error(
-                    "setup_sync_failed",
-                    "Setup sync failed. Check the server log and try again.",
-                    500,
-                )
+                return json_error("setup_sync_interrupted", message, 503)
+            if sync_result.get("reason") == "sync_in_progress":
+                api.update_setup_sync_state(running=False)
+                return jsonify({
+                    "ok": False,
+                    "error": "sync_in_progress",
+                    "message": sync_result.get("message"),
+                }), 409
+
+            with api.db_connection() as conn:
+                anime_count = conn.execute("SELECT COUNT(*) FROM anime_library").fetchone()[0]
+            api.reconfigure_library_observer()
+            api.update_setup_sync_state(
+                stage="metadata",
+                current=0,
+                total=anime_count,
+                anime_count=anime_count,
+            )
+            threading.Thread(
+                target=api.run_setup_metadata_job,
+                args=(anime_count,),
+                name="setup-metadata-sync",
+                daemon=True,
+            ).start()
+        except Exception as error:
+            api.app_log(f"Setup sync failed: {error}", "ERROR")
+            message = "Setup sync failed. Check the server log and try again."
+            api.update_setup_sync_state(running=False, done=True, stage="error", error=message)
+            return json_error("setup_sync_failed", message, 500)
 
     state = api.get_setup_sync_state()
     return jsonify({"ok": not bool(state["error"]), **state})

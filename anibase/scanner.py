@@ -266,7 +266,7 @@ def get_existing_anime_names():
     return existing_names
 
 
-def _resolve_anime_path(anime_name):
+def _anime_path_in_root(base_path, anime_name):
     if (
         not isinstance(anime_name, str)
         or not anime_name
@@ -279,19 +279,21 @@ def _resolve_anime_path(anime_name):
     ):
         return None
 
+    base_real = os.path.realpath(base_path)
+    anime_path = os.path.realpath(os.path.join(base_real, anime_name))
+    if (
+        not is_resolved_path_inside(base_real, anime_path)
+        or os.path.normcase(os.path.dirname(anime_path)) != os.path.normcase(base_real)
+        or not is_anime_library_folder(anime_path)
+    ):
+        return None
+    return anime_path
+
+
+def _resolve_anime_path(anime_name):
     for base_path in get_valid_anime_paths():
-        base_real = os.path.realpath(os.path.abspath(base_path))
-        anime_path = os.path.realpath(
-            os.path.abspath(
-                os.path.join(base_real, anime_name)
-            )
-        )
-        if (
-            not is_resolved_path_inside(base_real, anime_path)
-            or os.path.normcase(os.path.dirname(anime_path)) != os.path.normcase(base_real)
-        ):
-            continue
-        if is_anime_library_folder(anime_path):
+        anime_path = _anime_path_in_root(base_path, anime_name)
+        if anime_path:
             return anime_path
     return None
 
@@ -1212,11 +1214,10 @@ def sync_anime_to_db(anime_name, trigger_label=None, queue_if_busy=True):
             )
             return {"ok": True, "skipped": False, "anime_name": anime_name}
 
-        episode_count = 0
-        for root, dirs, files in os.walk(anime_path):
-            for file in files:
-                if file.lower().endswith(_constants.VIDEO_EXTENSIONS):
-                    episode_count += 1
+        episode_count, scan_errors = _count_anime_episodes(anime_path)
+        if scan_errors:
+            app_log(f"Could not scan anime folder {anime_name}: {scan_errors[0]['reason']}", "WARN")
+            return {"ok": False, "skipped": True, "reason": "scan_failed", "anime_name": anime_name}
 
         info = get_cached_anilist_info(anime_name)
 
@@ -1247,6 +1248,20 @@ def sync_anime_to_db(anime_name, trigger_label=None, queue_if_busy=True):
         _schedule_pending_sync_drain()
 
 
+def _count_anime_episodes(anime_path):
+    errors = []
+
+    def record_error(error):
+        errors.append({"path": error.filename or anime_path, "reason": str(error)})
+
+    count = sum(
+        filename.lower().endswith(_constants.VIDEO_EXTENSIONS)
+        for _, _, files in os.walk(anime_path, onerror=record_error)
+        for filename in files
+    )
+    return count, errors
+
+
 def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, progress_callback=None):
     """Pemindaian penuh seluruh folder anime di latar belakang."""
     if not acquire_library_sync(trigger_label):
@@ -1262,12 +1277,19 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         scan_roots, failed_roots = collect_library_scan_roots(configured_paths)
         scan_errors = []
 
-        total_anime = sum(
-            1
-            for root_info in scan_roots
-            for name in root_info["entries"]
-            if is_anime_library_folder(os.path.join(root_info["path"], name))
-        )
+        selected_folders = {}
+        for root_info in scan_roots:
+            for name in root_info["entries"]:
+                key = os.path.normcase(name)
+                if key in selected_folders:
+                    continue
+                full_path = _anime_path_in_root(root_info["path"], name)
+                if full_path:
+                    # A root may forbid listing while still allowing access to a known child.
+                    if failed_roots:
+                        full_path = find_anime_path(name) or full_path
+                    selected_folders[key] = (name, full_path)
+        total_anime = len(selected_folders)
         processed_anime = 0
         if progress_callback:
             progress_callback("metadata" if enrich_metadata else "scan", 0, total_anime)
@@ -1279,71 +1301,48 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         can_delete_stale = not failed_roots
         aborted_for_shutdown = False
 
-        for root_info in scan_roots:
+        for name, full_path in selected_folders.values():
             if is_shutdown_requested():
                 aborted_for_shutdown = True
                 break
-            base_path = root_info["path"]
-            for name in root_info["entries"]:
-                if is_shutdown_requested():
+            found_names.append(name)
+            episode_count, walk_errors = _count_anime_episodes(full_path)
+            if walk_errors:
+                scan_errors.extend(walk_errors)
+                continue
+
+            if enrich_metadata:
+                cache_file = (
+                    safe_join_media_path(
+                        _constants.METADATA_CACHE,
+                        f"{os.path.basename(name)}.json",
+                    )
+                    or os.path.join(_constants.METADATA_CACHE, f"{safe_cache_name(name)}.json")
+                )
+                info = get_cached_anilist_info(name)
+                if not os.path.exists(cache_file) and wait_for_shutdown(0.7):
                     aborted_for_shutdown = True
                     break
-                full_path = os.path.join(base_path, name)
-                if is_anime_library_folder(full_path):
-                    found_names.append(name)
+            else:
+                info = get_cached_metadata_only(name)
 
-                    episode_count = 0
-                    walk_errors = []
-                    def record_walk_error(error):
-                        walk_errors.append(error)
-
-                    for root, dirs, files in os.walk(full_path, onerror=record_walk_error):
-                        for file in files:
-                            if file.lower().endswith(_constants.VIDEO_EXTENSIONS):
-                                episode_count += 1
-
-                    if walk_errors:
-                        for error in walk_errors:
-                            scan_errors.append({
-                                "path": getattr(error, "filename", full_path) or full_path,
-                                "reason": str(error)
-                            })
-                        continue
-
-                    if enrich_metadata:
-                        cache_file = (
-                            safe_join_media_path(
-                                _constants.METADATA_CACHE,
-                                f"{os.path.basename(name)}.json",
-                            )
-                            or os.path.join(_constants.METADATA_CACHE, f"{safe_cache_name(name)}.json")
-                        )
-                        info = get_cached_anilist_info(name)
-                        if not os.path.exists(cache_file) and wait_for_shutdown(0.7):
-                            aborted_for_shutdown = True
-                            break
-                    else:
-                        info = get_cached_metadata_only(name)
-
-                    fts_info_by_name[name] = info
-                    found_data.append((
-                        name,
-                        episode_count,
-                        info.get("score") if info else None,
-                        json.dumps(info.get("genres")) if info else None,
-                        info.get("year") if info else None,
-                        info.get("season") if info else None,
-                        info.get("status") if info else None
-                    ))
-                    processed_anime += 1
-                    if progress_callback:
-                        progress_callback(
-                            "metadata" if enrich_metadata else "scan",
-                            processed_anime,
-                            total_anime
-                        )
-            if aborted_for_shutdown:
-                break
+            fts_info_by_name[name] = info
+            found_data.append((
+                name,
+                episode_count,
+                info.get("score") if info else None,
+                json.dumps(info.get("genres")) if info else None,
+                info.get("year") if info else None,
+                info.get("season") if info else None,
+                info.get("status") if info else None
+            ))
+            processed_anime += 1
+            if progress_callback:
+                progress_callback(
+                    "metadata" if enrich_metadata else "scan",
+                    processed_anime,
+                    total_anime
+                )
 
         if aborted_for_shutdown or is_shutdown_requested():
             aborted_for_shutdown = True
@@ -1479,6 +1478,16 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
     finally:
         _constants.LIBRARY_SYNC_LOCK.release()
         _schedule_pending_sync_drain()
+
+
+def claim_setup_sync():
+    """Claim the idle setup job before starting either scan stage."""
+    with _constants.SETUP_SYNC_STATE_LOCK:
+        state = _constants.SETUP_SYNC_STATE
+        if state["running"]:
+            return False
+        state.update(running=True, done=False, error="", stage="scan", current=0, total=0, anime_count=0)
+        return True
 
 
 def update_setup_sync_state(**changes):

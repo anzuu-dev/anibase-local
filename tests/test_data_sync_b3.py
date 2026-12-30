@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from anibase import constants as _constants
@@ -15,6 +16,8 @@ from anibase import db as _db
 from anibase import scanner as _scanner
 from anibase import utils as _utils
 from anibase import watcher as _watcher
+from anibase.settings import get_action_token
+from anibase.web import create_app, routes_api
 
 
 class _IsolatedScannerBase(unittest.TestCase):
@@ -94,6 +97,63 @@ class _IsolatedScannerBase(unittest.TestCase):
     def fts_names(self):
         with _db.db_connection() as conn:
             return {row[0] for row in conn.execute("SELECT name FROM anime_fts")}
+
+
+class CatalogRootPrecedenceTests(_IsolatedScannerBase):
+    def test_full_and_incremental_sync_follow_playback_root_order(self):
+        name = "Duplicate Series"
+        first = self.make_anime(self.library_a, name)
+        second = self.make_anime(self.library_b, name)
+        self.make_anime(self.library_b, name, "Episode 02.mkv")
+        self.make_anime(self.library_b, name, "Episode 03.mkv")
+
+        for roots, folder, episode_count in (
+            ([self.library_a, self.library_b], first, 1),
+            ([self.library_b, self.library_a], second, 3),
+            ([os.path.join(self.root, "missing"), self.library_b], second, 3),
+        ):
+            with self.subTest(roots=roots), patch.object(_constants, "ANIME_PATHS", roots), \
+                 patch.object(_scanner, "get_cached_anilist_info", return_value={}):
+                progress = []
+                report = _scanner.sync_all_library(
+                    enrich_metadata=False, progress_callback=lambda *values: progress.append(values)
+                )
+                self.assertEqual(report["anime_count"], 1)
+                self.assertEqual(progress[-1], ("scan", 1, 1))
+                self.assertEqual(_scanner.find_media_path(name), os.path.realpath(folder))
+                with _db.db_connection() as conn:
+                    self.assertEqual(
+                        conn.execute("SELECT episodes FROM anime_library WHERE name=?", (name,)).fetchall(),
+                        [(episode_count,)],
+                    )
+                    self.assertEqual(conn.execute("SELECT name FROM anime_fts").fetchall(), [(name,)])
+
+                self.assertTrue(_scanner.sync_anime_to_db(name)["ok"])
+                with _db.db_connection() as conn:
+                    self.assertEqual(
+                        conn.execute("SELECT episodes FROM anime_library WHERE name=?", (name,)).fetchone(),
+                        (episode_count,),
+                    )
+
+    def test_root_listing_failure_does_not_switch_a_known_playable_folder(self):
+        name = "Duplicate Series"
+        first = self.make_anime(self.library_a, name)
+        self.make_anime(self.library_b, name)
+        self.make_anime(self.library_b, name, "Episode 02.mkv")
+        listdir = os.listdir
+
+        def deny_first_root(path):
+            if path == self.library_a:
+                raise PermissionError(path)
+            return listdir(path)
+
+        with patch.object(_constants, "ANIME_PATHS", [self.library_a, self.library_b]), \
+             patch.object(_scanner.os, "listdir", side_effect=deny_first_root):
+            report = _scanner.sync_all_library(enrich_metadata=False)
+            self.assertEqual(_scanner.find_media_path(name), os.path.realpath(first))
+        self.assertTrue(report["stale_cleanup_skipped"])
+        with _db.db_connection() as conn:
+            self.assertEqual(conn.execute("SELECT name, episodes FROM anime_library").fetchall(), [(name, 1)])
 
 
 class ShutdownMidSyncTests(_IsolatedScannerBase):
@@ -401,6 +461,82 @@ class PendingResyncAndSetupJobTests(_IsolatedScannerBase):
         self.assertTrue(state["done"])
         self.assertEqual(state["anime_count"], 1)
         self.assertIn("Demo", self.db_names())
+
+
+class SetupClaimTests(_IsolatedScannerBase):
+    def setUp(self):
+        super().setUp()
+        _scanner.update_setup_sync_state(running=False, done=False, error="")
+        self.app = create_app()
+        self.headers = {"X-AniBase-Action-Token": get_action_token()}
+
+    def test_only_one_of_two_concurrent_claims_succeeds(self):
+        start = threading.Barrier(2, timeout=3)
+
+        def claim():
+            start.wait()
+            return _scanner.claim_setup_sync()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = [executor.submit(claim) for _ in range(2)]
+            self.assertEqual(sorted(result.result(timeout=5) for result in results), [False, True])
+
+    def test_second_post_reports_active_setup_without_starting_another_scan(self):
+        entered = threading.Event()
+        finish = threading.Event()
+
+        def scan(*args, **kwargs):
+            entered.set()
+            if not finish.wait(timeout=5):
+                raise TimeoutError("Setup test did not release the scan")
+            return {"ok": True}
+
+        def post():
+            return self.app.test_client().post("/setup/sync", headers=self.headers)
+
+        with patch.object(routes_api, "sync_all_library", side_effect=scan) as sync, \
+             patch.object(routes_api, "reconfigure_library_observer"), \
+             patch.object(routes_api, "run_setup_metadata_job", side_effect=lambda _: (
+                 _scanner.update_setup_sync_state(running=False, done=True, stage="complete")
+             )) as metadata_job, ThreadPoolExecutor(max_workers=1) as executor:
+            first = executor.submit(post)
+            try:
+                self.assertTrue(entered.wait(timeout=3))
+                status = post().get_json()
+                self.assertTrue(status["running"])
+                self.assertEqual(status["stage"], "scan")
+                status = self.app.test_client().get("/setup/sync", headers=self.headers).get_json()
+                self.assertTrue(status["running"])
+                sync.assert_called_once()
+            finally:
+                finish.set()
+                self.assertEqual(first.result(timeout=5).status_code, 200)
+                for thread in threading.enumerate():
+                    if thread.name == "setup-metadata-sync":
+                        thread.join(timeout=5)
+            metadata_job.assert_called_once()
+
+    def test_thread_start_failure_clears_setup_claim_and_reports_error(self):
+        with patch.object(routes_api, "sync_all_library", return_value={"ok": True}), \
+             patch.object(routes_api, "reconfigure_library_observer"), \
+             patch("anibase.web.api.settings_routes.threading.Thread") as worker:
+            worker.return_value.start.side_effect = RuntimeError("test worker failure")
+            response = self.app.test_client().post("/setup/sync", headers=self.headers)
+        self.assertEqual(response.status_code, 500)
+        status = self.app.test_client().get("/setup/sync", headers=self.headers).get_json()
+        self.assertFalse(status["running"])
+        self.assertFalse(status["ok"])
+        self.assertEqual(status["stage"], "error")
+        self.assertTrue(_scanner.claim_setup_sync())
+
+    def test_shutdown_during_scan_does_not_start_metadata_worker(self):
+        with patch.object(routes_api, "sync_all_library", return_value={"aborted_for_shutdown": True}), \
+             patch.object(routes_api, "run_setup_metadata_job") as metadata_job:
+            response = self.app.test_client().post("/setup/sync", headers=self.headers)
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(_scanner.get_setup_sync_state()["running"])
+        self.assertEqual(_scanner.get_setup_sync_state()["stage"], "interrupted")
+        metadata_job.assert_not_called()
 
 
 class LegacyMigrationSafetyTests(unittest.TestCase):
