@@ -582,13 +582,13 @@ def perform_graceful_shutdown():
         if _shutdown_completed:
             return
         app_log("Tray exit requested.")
+        request_shutdown()
         _terminate_tray_helper()
         try:
             from anibase.desktop.shell import close_desktop_window_permanent
             close_desktop_window_permanent()
         except Exception:
             pass
-        request_shutdown()
         try:
             from anibase.desktop.companions import stop as stop_companions
             stop_companions()

@@ -3,7 +3,7 @@ import sqlite3
 import stat
 import tempfile
 import unittest
-from threading import Event, Thread
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 import anibase.constants as _constants
@@ -213,16 +213,12 @@ class HygieneFixesB8Tests(_IsolatedB8Base):
     """AUD-13, AUD-40, AUD-41, AUD-42 verification tests."""
 
     def test_manual_resync_background_job_is_polled(self):
+        from time import monotonic
+        from anibase.background import join_background_jobs
         from anibase.web.api import tracking_routes
 
         session = MagicMock()
         release = Event()
-        workers = []
-
-        def make_worker(**kwargs):
-            worker = Thread(**kwargs)
-            workers.append(worker)
-            return worker
 
         def flush(*, expected_session):
             self.assertIs(expected_session, session)
@@ -231,7 +227,6 @@ class HygieneFixesB8Tests(_IsolatedB8Base):
 
         path = "/api/mal/resync-pending"
         with patch.object(tracking_routes, "_RESYNC_JOB", None), \
-             patch.object(tracking_routes, "Thread", side_effect=make_worker), \
              patch.object(tracking_routes.mal, "get_mal_session", return_value=session), \
              patch("anibase.web.routes_api.is_mal_authenticated", return_value=True), \
              patch("anibase.web.routes_api.flush_pending_scrobbles", side_effect=flush):
@@ -243,8 +238,7 @@ class HygieneFixesB8Tests(_IsolatedB8Base):
                 self.assertEqual(pending.status_code, 202)
             finally:
                 release.set()
-                for worker in workers:
-                    worker.join(4)
+                self.assertTrue(join_background_jobs(monotonic() + 4))
             finished = self.client.post(path + "?job=" + job, headers=self.host_headers)
             self.assertEqual(finished.status_code, 200)
             self.assertEqual(finished.get_json()["result"]["succeeded"], 1)

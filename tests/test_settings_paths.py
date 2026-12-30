@@ -116,7 +116,7 @@ class TestSettingsLibraryPaths(unittest.TestCase):
              patch("anibase.web.routes_api.apply_settings"), \
              patch("anibase.web.routes_api.reconfigure_library_observer"), \
              patch("anibase.web.routes_api.start_auto_import_worker"), \
-             patch("anibase.web.routes_api.sync_all_library"):
+             patch("anibase.web.api.settings_routes.queue_settings_library_sync"):
 
             mock_load.return_value = {
                 "discord_rpc_enabled": True,
@@ -331,7 +331,7 @@ class TestSettingsLibraryPaths(unittest.TestCase):
              patch("anibase.web.routes_api.apply_settings"), \
              patch("anibase.web.routes_api.reconfigure_library_observer"), \
              patch("anibase.web.routes_api.start_auto_import_worker"), \
-             patch("anibase.web.routes_api.sync_all_library"):
+             patch("anibase.web.api.settings_routes.queue_settings_library_sync"):
 
             mock_load.return_value = {
                 "action_token": token,

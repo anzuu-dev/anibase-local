@@ -5,14 +5,16 @@ from functools import wraps
 import math
 import os
 import secrets
-from threading import Lock, Thread
+from threading import Lock
 import time
 from urllib.parse import quote_plus
 
 import requests
 from flask import jsonify, redirect, request, url_for
 
+from anibase.background import start_background_job
 from anibase.integrations import mal
+from anibase.utils import is_shutdown_requested
 from anibase.watch import WatchStorageError
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import (
@@ -248,7 +250,10 @@ _RESYNC_JOB = None
 
 def _run_resync_job(api, job):
     try:
-        result = api.flush_pending_scrobbles(expected_session=job["session"])
+        if is_shutdown_requested():
+            result = {"reason": "shutting_down"}
+        else:
+            result = api.flush_pending_scrobbles(expected_session=job["session"])
     except Exception as error:
         api.app_log(f"Manual MyAnimeList sync failed: {error}", "WARN")
         result = {"reason": "storage_unavailable"}
@@ -284,10 +289,9 @@ def mal_resync_pending():
                     return jsonify(ok=False, error="The queue is already syncing."), 409
                 job = {"id": secrets.token_urlsafe(18), "session": session, "result": None}
                 _RESYNC_JOB = job
-                try:
-                    Thread(target=_run_resync_job, args=(api, job), daemon=True,
-                           name="mal-manual-resync").start()
-                except RuntimeError:
+                if not start_background_job(
+                    "mal-manual-resync", "resync", 1, _run_resync_job, api, job, run_if_stopping=True
+                ):
                     _RESYNC_JOB = None
                     return jsonify(ok=False, error="Could not start the sync worker."), 503
                 return jsonify(ok=True, pending=True, job=job["id"]), 202
@@ -301,6 +305,7 @@ def mal_resync_pending():
             "account_changed": ("MyAnimeList session changed. Try again.", 409),
             "not_enabled": ("Enable scrobbling and verify the MyAnimeList account first.", 400),
             "storage_unavailable": ("Could not read or save the sync queue. Try again.", 503),
+            "shutting_down": ("AniBase is shutting down.", 503),
         }
         msg, status = messages.get(reason, ("Sync incomplete. Check the remaining items and try again later.", 502))
         return jsonify(ok=False, error=msg, result=result), status

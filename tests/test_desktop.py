@@ -447,9 +447,11 @@ class DesktopWebIntegrationTests(unittest.TestCase):
         with patch("anibase.desktop.shell.configure_webview2_environment"), \
              patch("anibase.desktop.shell.load_saved_window_state"), \
              patch("anibase.desktop.shell.webview.create_window", return_value=mock_win) as mock_create, \
+             patch("anibase.desktop.updater.start_update_checker_service") as mock_start_update_checker, \
              patch("anibase.desktop.shell.load_settings", return_value={"desktop_start_minimized": False}):
             desktop_shell.create_desktop_window("http://127.0.0.1:5000/")
             mock_create.assert_called_once()
+            mock_start_update_checker.assert_called_once_with()
             kwargs = mock_create.call_args.kwargs
             self.assertFalse(kwargs.get("frameless"))
             self.assertNotIn("easy_drag", kwargs)
@@ -646,7 +648,7 @@ class DesktopWebIntegrationTests(unittest.TestCase):
              patch("anibase.web.routes_api.apply_settings"), \
              patch("anibase.web.routes_api.reconfigure_library_observer"), \
              patch("anibase.web.routes_api.start_auto_import_worker"), \
-             patch("anibase.web.routes_api.sync_all_library"):
+             patch("anibase.web.api.settings_routes.queue_settings_library_sync"):
 
             mock_load.return_value = {
                 "action_token": token,

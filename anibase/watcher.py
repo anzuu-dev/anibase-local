@@ -953,6 +953,8 @@ def join_background_workers(threads=None, timeout=5):
         "discord-presence": monitor, "discord-ipc": rpc_worker,
         "external-player-monitor": player_monitor_for_shutdown(),
     }
+    with _constants.LIBRARY_SYNC_PENDING_LOCK:
+        workers["queued-library-sync"] = _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD
     with _constants.LIBRARY_SYNC_DEBOUNCE_LOCK:
         for index, thread in enumerate(_constants.LIBRARY_SYNC_ACTIVE_THREADS, 1):
             workers[f"watchdog-sync-{index}"] = thread

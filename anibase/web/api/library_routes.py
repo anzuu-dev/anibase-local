@@ -363,12 +363,9 @@ def refresh_library():
             500,
         )
 
-    threading.Thread(
-        target=api.sync_all_library,
-        kwargs={"trigger_label": "Manual refresh metadata sync"},
-        name="manual-metadata-sync",
-        daemon=True,
-    ).start()
+    start_background_job(
+        "manual-metadata-sync", "library", 1, api.sync_all_library, "Manual refresh metadata sync"
+    )
 
     return jsonify({
         "ok": True,

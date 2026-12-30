@@ -16,6 +16,7 @@ from anibase import db as _db
 from anibase import scanner as _scanner
 from anibase import utils as _utils
 from anibase import watcher as _watcher
+from anibase import background
 from anibase.settings import get_action_token
 from anibase.web import create_app, routes_api
 
@@ -519,8 +520,7 @@ class SetupClaimTests(_IsolatedScannerBase):
     def test_thread_start_failure_clears_setup_claim_and_reports_error(self):
         with patch.object(routes_api, "sync_all_library", return_value={"ok": True}), \
              patch.object(routes_api, "reconfigure_library_observer"), \
-             patch("anibase.web.api.settings_routes.threading.Thread") as worker:
-            worker.return_value.start.side_effect = RuntimeError("test worker failure")
+             patch("anibase.web.api.settings_routes.start_background_job", return_value=False):
             response = self.app.test_client().post("/setup/sync", headers=self.headers)
         self.assertEqual(response.status_code, 500)
         status = self.app.test_client().get("/setup/sync", headers=self.headers).get_json()
@@ -537,6 +537,67 @@ class SetupClaimTests(_IsolatedScannerBase):
         self.assertFalse(_scanner.get_setup_sync_state()["running"])
         self.assertEqual(_scanner.get_setup_sync_state()["stage"], "interrupted")
         metadata_job.assert_not_called()
+
+
+class SettingsWorkerTests(_IsolatedScannerBase):
+    def test_settings_only_queues_scan_for_effective_library_changes(self):
+        token = get_action_token()
+        client = create_app().test_client()
+        headers = {"X-AniBase-Action-Token": token}
+        settings = {"library_paths": [self.library_a], "movie_path": "", "theme_preset": "dark-blue"}
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch.object(routes_api, "load_settings", side_effect=lambda: dict(settings)), \
+             patch.object(routes_api, "save_settings", side_effect=settings.update), \
+             patch.object(routes_api, "apply_settings"), \
+             patch.object(routes_api, "reconfigure_library_observer"), \
+             patch.object(routes_api, "start_auto_import_worker"), \
+             patch("anibase.web.api.settings_routes.queue_settings_library_sync") as enqueue:
+            response = client.post("/settings", headers=headers, data={
+                "library_paths": [self.library_a], "theme_preset": "dark-rose", "desktop_app_mode": "webview"
+            })
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(response.location.endswith("/settings?saved=1"))
+            enqueue.assert_not_called()
+
+            response = client.post("/settings", headers=headers, data={"library_paths": [self.library_b]})
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(response.location.endswith("/settings?saved=1"))
+            enqueue.assert_called_once_with()
+
+    def test_settings_scan_waits_for_existing_sync_and_coalesces_saves(self):
+        with patch.object(_scanner, "_SETTINGS_SYNC_PENDING", False), \
+             patch.object(_scanner, "sync_all_library", return_value={"ok": True}) as scan:
+            with _constants.LIBRARY_SYNC_LOCK:
+                _scanner.queue_settings_library_sync()
+                _scanner.queue_settings_library_sync()
+                scan.assert_not_called()
+            # The active scanner schedules any queued work when it releases its lock.
+            _scanner._schedule_pending_sync_drain()
+            with _constants.LIBRARY_SYNC_PENDING_LOCK:
+                worker = _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD
+            if worker is not None:
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive())
+            scan.assert_called_once_with("Settings save sync")
+
+    def test_shutdown_waits_for_admitted_job_and_refuses_new_jobs(self):
+        entered = threading.Event()
+        finished = threading.Event()
+
+        def work():
+            entered.set()
+            _utils.wait_for_shutdown(3)
+            finished.set()
+
+        self.assertTrue(background.start_background_job("test-job", "first", 1, work))
+        try:
+            self.assertTrue(entered.wait(timeout=3))
+            self.assertTrue(_watcher.join_background_workers(timeout=2))
+            self.assertTrue(finished.is_set())
+            self.assertFalse(background.start_background_job("test-job", "second", 1, work))
+        finally:
+            _utils.request_shutdown()
+            background.join_background_jobs(time.monotonic() + 3)
 
 
 class LegacyMigrationSafetyTests(unittest.TestCase):

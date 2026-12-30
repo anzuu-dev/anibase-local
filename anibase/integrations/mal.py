@@ -21,7 +21,7 @@ import requests
 from flask import request, url_for
 import anibase.constants as _constants
 from anibase.logging import app_log
-from anibase.utils import atomic_write_json_file, safe_join_media_path, sanitize_log_text
+from anibase.utils import atomic_write_json_file, is_shutdown_requested, safe_join_media_path, sanitize_log_text
 from anibase.settings import load_settings, get_effective_mal_client_id
 from anibase.db import db_connection
 from anibase.media import get_episode_number
@@ -1442,6 +1442,8 @@ def _ack_pending(session, item, result):
 def flush_pending_scrobbles(max_items=25, *, expected_session=None):
     deadline = time.monotonic() + _MAL_REPLAY_BUDGET
     result = {"processed": 0, "succeeded": 0, "failed": 0, "remaining": 0}
+    if is_shutdown_requested():
+        return dict(result, reason="shutting_down")
     session = get_mal_session()
     if expected_session is not None and expected_session != session:
         return dict(result, reason="account_changed")
@@ -1454,6 +1456,9 @@ def flush_pending_scrobbles(max_items=25, *, expected_session=None):
             result["reason"] = "rate_limited"
         else:
             for item in _pending_rows(session.owner_id, min(25, max(1, int(max_items))), ready_at=time.time()):
+                if is_shutdown_requested():
+                    result["reason"] = "shutting_down"
+                    break
                 if session != get_mal_session() or time.monotonic() >= deadline:
                     result["reason"] = "account_changed" if session != get_mal_session() else "time_budget"
                     break

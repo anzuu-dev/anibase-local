@@ -161,12 +161,19 @@ class TestUpdater(unittest.TestCase):
         self.assertIn("Network unreachable", res.get("error", ""))
         self.assertFalse(res["update_available"])
 
-    @patch("shutil.which", return_value="/usr/bin/notify-send")
-    @patch("subprocess.run")
-    def test_send_desktop_notification_notify_send(self, mock_subproc, mock_which):
-        with patch("os.name", "posix"):
+    def test_send_desktop_notification_notify_send(self):
+        with patch("os.name", "posix"), \
+             patch.object(updater.shutil, "which", return_value="/usr/bin/notify-send"), \
+             patch.object(updater.subprocess, "run") as mock_run, \
+             patch.object(updater.threading, "Thread") as mock_thread:
             res = updater.send_desktop_notification("Test Title", "Test Message")
             self.assertTrue(res)
+            mock_thread.return_value.start.assert_called_once_with()
+            mock_thread.call_args.kwargs["target"]()
+            mock_run.assert_called_once()
+            command = mock_run.call_args.args[0]
+            self.assertEqual(command[0], "/usr/bin/notify-send")
+            self.assertEqual(command[-2:], ["Test Title", "Test Message"])
 
     def test_send_desktop_notification_windows_uses_registered_tray_handler(self):
         received = []

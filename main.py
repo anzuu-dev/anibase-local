@@ -13,6 +13,7 @@ import flask.cli
 import logging as std_logging
 from logging.handlers import RotatingFileHandler
 import os
+import signal
 import sys
 
 if os.name != "nt" and getattr(sys, "frozen", False):
@@ -245,6 +246,10 @@ if __name__ == "__main__":
         auto_import_worker_enabled=workers_enabled
     )
 
+    def stop_on_sigterm(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
     try:
         app.run(
             host=bind_host,
@@ -252,9 +257,13 @@ if __name__ == "__main__":
             debug=flask_debug
         )
     finally:
+        request_shutdown()
         if workers_enabled:
-            from anibase.desktop.companions import stop as stop_companions
-            stop_companions()
+            try:
+                from anibase.desktop.companions import stop as stop_companions
+                stop_companions()
+            except Exception as error:
+                app_log(f"Complete companion shutdown failed: {error}", "WARN")
         join_background_workers({
             "library-watchdog": scanner_thread if workers_enabled else None,
             "periodic-sync": periodic_sync_thread if workers_enabled else None,

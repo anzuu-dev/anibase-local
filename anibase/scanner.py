@@ -1050,6 +1050,17 @@ def make_library_sync_skipped_result(trigger_label, queued=False):
 
 
 _PENDING_SYNC_LIMIT = 256
+_SETTINGS_SYNC_PENDING = False
+
+
+def queue_settings_library_sync():
+    global _SETTINGS_SYNC_PENDING
+    with _constants.LIBRARY_SYNC_PENDING_LOCK:
+        if is_shutdown_requested():
+            return
+        _SETTINGS_SYNC_PENDING = True
+    if not _constants.LIBRARY_SYNC_LOCK.locked():
+        _schedule_pending_sync_drain()
 
 
 def queue_pending_anime_sync(anime_name):
@@ -1072,6 +1083,7 @@ def get_pending_anime_syncs():
 
 
 def _drain_pending_anime_syncs():
+    global _SETTINGS_SYNC_PENDING
     current = threading.current_thread()
     with _constants.LIBRARY_SYNC_DEBOUNCE_LOCK:
         _constants.LIBRARY_SYNC_ACTIVE_THREADS.add(current)
@@ -1079,27 +1091,37 @@ def _drain_pending_anime_syncs():
     try:
         while not is_shutdown_requested():
             with _constants.LIBRARY_SYNC_PENDING_LOCK:
-                if not _constants.LIBRARY_SYNC_PENDING_ANIMES:
+                settings_sync = _SETTINGS_SYNC_PENDING
+                if settings_sync:
+                    _SETTINGS_SYNC_PENDING = False
+                    pending_name = None
+                elif _constants.LIBRARY_SYNC_PENDING_ANIMES:
+                    pending_name = min(_constants.LIBRARY_SYNC_PENDING_ANIMES)
+                    _constants.LIBRARY_SYNC_PENDING_ANIMES.discard(pending_name)
+                else:
                     if _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD is current:
                         _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD = None
                     return
-                pending_name = sorted(_constants.LIBRARY_SYNC_PENDING_ANIMES)[0]
-                _constants.LIBRARY_SYNC_PENDING_ANIMES.discard(pending_name)
 
             try:
-                result = sync_anime_to_db(
-                    pending_name,
-                    trigger_label=f"Queued re-sync for {pending_name}",
-                    queue_if_busy=False,
-                )
+                if settings_sync:
+                    result = sync_all_library("Settings save sync")
+                else:
+                    result = sync_anime_to_db(
+                        pending_name,
+                        trigger_label=f"Queued re-sync for {pending_name}",
+                        queue_if_busy=False,
+                    )
             except Exception as e:
-                app_log(f"Queued re-sync failed for {pending_name}: {e}", "ERROR")
+                app_log(f"Queued library sync failed for {pending_name or 'Settings'}: {e}", "ERROR")
                 continue
 
             if result.get("skipped") and result.get("reason") == "sync_in_progress":
                 with _constants.LIBRARY_SYNC_PENDING_LOCK:
                     pending = _constants.LIBRARY_SYNC_PENDING_ANIMES
-                    if len(pending) < _PENDING_SYNC_LIMIT:
+                    if settings_sync:
+                        _SETTINGS_SYNC_PENDING = True
+                    elif len(pending) < _PENDING_SYNC_LIMIT:
                         pending.add(pending_name)
                 if wait_for_shutdown(0.15):
                     return
@@ -1112,10 +1134,8 @@ def _drain_pending_anime_syncs():
 
 
 def _schedule_pending_sync_drain():
-    if is_shutdown_requested():
-        return
     with _constants.LIBRARY_SYNC_PENDING_LOCK:
-        if not _constants.LIBRARY_SYNC_PENDING_ANIMES:
+        if is_shutdown_requested() or not (_SETTINGS_SYNC_PENDING or _constants.LIBRARY_SYNC_PENDING_ANIMES):
             return
         existing = _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD
         if existing is not None and existing.is_alive():
@@ -1126,7 +1146,11 @@ def _schedule_pending_sync_drain():
             daemon=True,
         )
         _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD = drain_thread
-        drain_thread.start()
+        try:
+            drain_thread.start()
+        except RuntimeError as error:
+            _constants.LIBRARY_SYNC_PENDING_DRAIN_THREAD = None
+            app_log(f"Could not start queued library sync: {error}", "WARN")
 
 
 def acquire_library_sync(trigger_label):

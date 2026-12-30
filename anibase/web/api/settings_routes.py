@@ -2,15 +2,16 @@
 """Setup sync, settings management, auto-import, cache cleanup, LAN, diagnostics, and alerts."""
 
 import os
-import threading
 from datetime import datetime
 from urllib.parse import quote_plus, urljoin
 
 import requests
 from flask import Response, jsonify, redirect, request
 
-from anibase.scanner import claim_setup_sync
-from anibase.utils import is_shutdown_requested
+from anibase.background import start_background_job
+from anibase.scanner import claim_setup_sync, queue_settings_library_sync
+from anibase.settings import get_settings_library_paths
+from anibase.utils import is_shutdown_requested, normalize_library_path
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import (
     get_json_body,
@@ -59,12 +60,11 @@ def setup_sync():
                 total=anime_count,
                 anime_count=anime_count,
             )
-            threading.Thread(
-                target=api.run_setup_metadata_job,
-                args=(anime_count,),
-                name="setup-metadata-sync",
-                daemon=True,
-            ).start()
+            if not start_background_job(
+                "setup-metadata-sync", "setup", 1, api.run_setup_metadata_job, anime_count,
+                run_if_stopping=True,
+            ):
+                raise RuntimeError("Could not start the setup metadata worker.")
         except Exception as error:
             api.app_log(f"Setup sync failed: {error}", "ERROR")
             message = "Setup sync failed. Check the server log and try again."
@@ -212,19 +212,11 @@ def update_settings():
     api.apply_settings(settings)
     api.reconfigure_library_observer()
     api.start_auto_import_worker()
-    sync_busy = api.LIBRARY_SYNC_LOCK.locked()
-    if sync_busy:
-        api.app_log("Settings save sync skipped because another library sync is already running.", "WARN")
-    else:
-        threading.Thread(
-            target=api.sync_all_library,
-            kwargs={"trigger_label": "Settings save sync"},
-            name="settings-sync",
-            daemon=True,
-        ).start()
-
-    if sync_busy:
-        return redirect("/settings?saved=1&sync_busy=1")
+    if (
+        get_settings_library_paths(settings) != get_settings_library_paths(existing_settings)
+        or normalize_library_path(settings["movie_path"]) != normalize_library_path(existing_settings.get("movie_path"))
+    ):
+        queue_settings_library_sync()
 
     return redirect("/settings?saved=1")
 

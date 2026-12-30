@@ -1,4 +1,4 @@
-"""Bound admission for small jobs that can be retried on the next request."""
+"""Bound admission and shutdown tracking for local background jobs."""
 
 import threading
 import time
@@ -9,12 +9,12 @@ _LOCK = threading.Lock()
 _ACTIVE = {}
 
 
-def start_background_job(group, key, limit, job, *args):
+def start_background_job(group, key, limit, job, *args, run_if_stopping=False):
     job_key = (group, key)
 
     def run():
         try:
-            if not is_shutdown_requested():
+            if run_if_stopping or not is_shutdown_requested():
                 job(*args)
         finally:
             with _LOCK:
@@ -37,8 +37,8 @@ def start_background_job(group, key, limit, job, *args):
 
 def join_background_jobs(deadline):
     with _LOCK:
-        active = tuple(_ACTIVE.values())
+        current = threading.current_thread()
+        active = tuple(thread for thread in _ACTIVE.values() if thread is not current)
     for thread in active:
-        if thread is not threading.current_thread():
-            thread.join(max(0, deadline - time.monotonic()))
+        thread.join(max(0, deadline - time.monotonic()))
     return all(not thread.is_alive() for thread in active)
