@@ -1,10 +1,13 @@
+import json
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 import requests
 from anibase import constants as _constants
 from anibase import db as _db
+from anibase.utils import safe_cache_name
 from anibase.web import create_app
 
 
@@ -25,12 +28,14 @@ class SpotlightSearchApiTests(unittest.TestCase):
             "SETTINGS_FILE": _constants.SETTINGS_FILE,
             "ANIME_PATHS": list(_constants.ANIME_PATHS),
             "MOVIE_PATH": _constants.MOVIE_PATH,
+            "METADATA_CACHE": _constants.METADATA_CACHE,
         }
         _constants.USER_DATA_DIR = self.tmp_dir.name
         _constants.DB_PATH = self.db_path
         _constants.SETTINGS_FILE = self.settings_path
         _constants.ANIME_PATHS = [self.library_dir]
         _constants.MOVIE_PATH = self.movies_dir
+        _constants.METADATA_CACHE = os.path.join(self.tmp_dir.name, "metadata")
         _db.init_db()
 
         self.req_patcher = patch("requests.get", side_effect=requests.RequestException("No network in tests"))
@@ -85,18 +90,17 @@ class SpotlightSearchApiTests(unittest.TestCase):
             ("Gamma", "魔法の旅", ["Light"]),
             ("Zeta", "別の物語", ["魔法"]),
         ]
-        metadata = {
-            name: {"title": title, "synonyms": aliases, "genres": []}
-            for name, title, aliases in entries
-        }
+        for name, title, aliases in entries:
+            Path(_constants.METADATA_CACHE, safe_cache_name(name) + ".json").write_text(
+                json.dumps({"title": title, "synonyms": aliases, "genres": []}), encoding="utf-8"
+            )
         with _db.db_connection() as conn:
             conn.executemany(
                 "INSERT INTO anime_library (name, episodes, status) VALUES (?, 12, 'FINISHED')",
                 [(name,) for name, _, _ in reversed(entries)],
             )
 
-        with patch("anibase.web.helpers.get_cached_metadata_only", side_effect=metadata.get), \
-             patch("anibase.web.helpers.load_watch_status", return_value={}):
+        with patch("anibase.web.helpers.load_watch_status", return_value={}):
             for query, expected in (
                 ("魔法", [("Gamma", 100), ("Alpha", 50), ("Beta", 50), ("Zeta", 0)]),
                 ("の魔", [("Alpha", 50), ("Beta", 50)]),
@@ -106,6 +110,26 @@ class SpotlightSearchApiTests(unittest.TestCase):
                     response = self.client.get("/api/search/spotlight", query_string={"q": query})
                     anime = response.get_json()["results"]["anime"]
                     self.assertEqual([(item["name"], item["relevance"]) for item in anime], expected)
+
+    def test_spotlight_observes_replaced_and_removed_metadata(self):
+        name = "Local folder"
+        path = Path(_constants.METADATA_CACHE, safe_cache_name(name) + ".json")
+        with _db.db_connection() as conn:
+            conn.execute("INSERT INTO anime_library (name, episodes) VALUES (?, 12)", (name,))
+
+        def search(query):
+            return self.client.get("/api/search/spotlight", query_string={"q": query}).json["results"]["anime"]
+
+        path.write_text(json.dumps({"title": "A long title", "synonyms": ["Night"]}), encoding="utf-8")
+        self.assertEqual(search("Night")[0]["title"], "A long title")
+        replacement = path.with_suffix(".tmp")
+        replacement.write_text(json.dumps({"title": "A long title", "synonyms": ["Light"]}), encoding="utf-8")
+        replacement.replace(path)
+        self.assertEqual(search("Night"), [])
+        self.assertEqual(search("Light")[0]["name"], name)
+        path.unlink()
+        self.assertEqual(search("Light"), [])
+        self.assertEqual(search("Local folder")[0]["title"], name)
 
     def test_spotlight_templates_and_assets_integrated(self):
         import os

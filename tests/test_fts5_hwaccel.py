@@ -2,12 +2,17 @@
 """Unit tests for SQLite FTS5 Full-Text Search and FFmpeg Hardware Acceleration."""
 
 import os
+import json
 import tempfile
 import sqlite3
 import unittest
 from unittest.mock import patch, MagicMock
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from pathlib import Path
+
+from anibase import constants
+from anibase.utils import safe_cache_name
 
 from anibase.db import (
     db_connection,
@@ -23,6 +28,7 @@ from anibase.ffmpeg import (
     get_ffmpeg_hwaccel_args,
     get_media_dependency_diagnostics,
 )
+from anibase.web import create_app
 from anibase.web.helpers import get_spotlight_results
 
 
@@ -108,6 +114,71 @@ class TestFTS5Search(unittest.TestCase):
         with db_connection(self.db_path) as conn:
             self.assertEqual(conn.execute("SELECT episodes FROM anime_library").fetchone(), (4,))
             self.assertEqual(conn.execute("SELECT title FROM anime_fts").fetchone(), ("Original title",))
+
+    def test_startup_restores_fts_with_cached_aliases_and_synopsis(self):
+        name = "Existing"
+        broken_name = "Broken Cache"
+        with db_connection(self.db_path) as conn:
+            conn.execute("INSERT INTO anime_library(name, episodes) VALUES (?, 4)", (name,))
+            conn.execute("INSERT INTO anime_library(name) VALUES (?)", (broken_name,))
+            conn.execute("DROP TABLE anime_fts")
+            conn.execute("INSERT INTO schema_features VALUES ('fts5_unavailable')")
+        metadata_dir = Path(self.temp_dir.name, "metadata")
+        metadata_dir.mkdir()
+        Path(metadata_dir, safe_cache_name(name) + ".json").write_text(
+            json.dumps({"title": "Cached title", "synonyms": ["Hidden Alias"], "description": "Searchable synopsis"}),
+            encoding="utf-8",
+        )
+        Path(metadata_dir, safe_cache_name(broken_name) + ".json").write_bytes(b"\xff")
+
+        with patch.object(constants, "METADATA_CACHE", str(metadata_dir)):
+            init_db(self.db_path)
+        with patch("anibase.db.rebuild_anime_fts") as rebuild:
+            init_db(self.db_path)
+            rebuild.assert_not_called()
+        with db_connection(self.db_path) as conn:
+            self.assertEqual(
+                conn.execute("SELECT name, title FROM anime_fts ORDER BY name").fetchall(),
+                [(broken_name, broken_name), (name, "Cached title")],
+            )
+            self.assertEqual(search_anime_fts("Searchable", conn=conn)[0]["name"], name)
+            self.assertEqual(search_anime_fts("Hidden Alias", conn=conn)[0]["name"], name)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM schema_features WHERE name='fts5_unavailable'").fetchone(), (0,))
+
+    def test_failed_startup_rebuild_keeps_fallback_and_catalog(self):
+        with db_connection(self.db_path) as conn:
+            conn.execute("INSERT INTO anime_library(name, episodes) VALUES ('Existing', 4)")
+            sync_anime_fts(conn, "Existing", title="Stale title")
+            conn.execute("INSERT INTO schema_features VALUES ('fts5_unavailable')")
+
+        with patch("anibase.db.sync_anime_fts_batch", side_effect=sqlite3.OperationalError("simulated write error")):
+            init_db(self.db_path)
+        with db_connection(self.db_path) as conn:
+            self.assertEqual(conn.execute("SELECT episodes FROM anime_library").fetchall(), [(4,)])
+            self.assertEqual(conn.execute("SELECT title FROM anime_fts").fetchall(), [("Stale title",)])
+            self.assertEqual(search_anime_fts("Stale", conn=conn), [])
+            self.assertFalse(sync_anime_fts(conn, "Existing"))
+
+        init_db(self.db_path)
+        with db_connection(self.db_path) as conn:
+            self.assertEqual(conn.execute("SELECT title FROM anime_fts").fetchall(), [("Existing",)])
+
+    def test_existing_index_uses_fallback_if_runtime_cannot_load_fts5(self):
+        class WithoutFTS5(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                if sql.strip().startswith(("CREATE VIRTUAL TABLE", "SELECT rowid FROM anime_fts")):
+                    raise sqlite3.OperationalError("no such module: fts5")
+                return super().execute(sql, parameters)
+
+        connect = sqlite3.connect
+        with patch("anibase.db.sqlite3.connect", side_effect=lambda *args, **kwargs: (
+            connect(*args, factory=WithoutFTS5, **kwargs)
+        )):
+            init_db(self.db_path)
+            init_db(self.db_path)
+        with db_connection(self.db_path) as conn:
+            self.assertFalse(sync_anime_fts(conn, "Existing"))
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM schema_features WHERE name='fts5_unavailable'").fetchone(), (1,))
 
     def test_sanitize_fts5_query(self):
         """Verify query sanitizer handles various inputs safely."""
@@ -295,10 +366,11 @@ class TestSpotlightFtsIntegration(unittest.TestCase):
 
     def test_spotlight_results_with_fts_synopsis(self):
         """Verify spotlight search identifies anime matching keywords via FTS."""
-        with patch("anibase.web.helpers._load_anime_library_rows") as mock_anime_rows, \
+        with create_app().test_request_context("/api/search/spotlight"), \
+             patch("anibase.web.helpers._load_anime_library_rows") as mock_anime_rows, \
              patch("anibase.web.helpers.load_watch_status", return_value={}), \
              patch("anibase.web.helpers.search_anime_fts") as mock_fts, \
-             patch("anibase.web.helpers.get_cached_metadata_only") as mock_meta, \
+             patch("anibase.web.helpers.get_spotlight_metadata") as mock_meta, \
              patch("anibase.web.helpers.get_movies") as mock_movies:
 
             mock_anime_rows.return_value = [
@@ -310,12 +382,7 @@ class TestSpotlightFtsIntegration(unittest.TestCase):
                 }
             ]
             mock_movies.return_value = []
-            mock_meta.return_value = {
-                "title": "Bocchi the Rock!",
-                "genres": ["Comedy", "Music"],
-                "synonyms": ["BTR"],
-                "description": "An anxious girl joins a rock band.",
-            }
+            mock_meta.return_value = ("Bocchi the Rock!", ("Comedy", "Music"), ("BTR",))
             # Simulate FTS finding a match for "anxious" (which is only in description)
             mock_fts.return_value = [{"name": "Bocchi the Rock!", "rank": -3.5}]
 

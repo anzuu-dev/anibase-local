@@ -59,6 +59,8 @@ def _create_fts_index(conn):
                 tokenize='unicode61 remove_diacritics 2'
             )
         """)
+        # CREATE IF NOT EXISTS can succeed without loading an existing virtual table.
+        conn.execute("SELECT rowid FROM anime_fts LIMIT 0")
     except sqlite3.OperationalError as error:
         if str(error).lower() != "no such module: fts5":
             raise
@@ -67,6 +69,30 @@ def _create_fts_index(conn):
         return False
     conn.execute("DELETE FROM schema_features WHERE name = 'fts5_unavailable'")
     return True
+
+
+def _fts_fallback_active(conn):
+    return conn.execute("SELECT 1 FROM schema_features WHERE name = 'fts5_unavailable'").fetchone() is not None
+
+
+def _check_fts_on_startup(conn):
+    if not _fts_fallback_active(conn):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'anime_fts'").fetchone():
+            _create_fts_index(conn)
+        return
+
+    # Preserve the fallback and any previous index if rebuilding fails.
+    conn.execute("SAVEPOINT recover_fts")
+    try:
+        rebuild_anime_fts(conn)
+    except (sqlite3.Error, OSError) as error:
+        if not conn.in_transaction:
+            raise
+        conn.execute("ROLLBACK TO recover_fts")
+        app_log(f"Could not restore the search index: {error}", "WARN")
+    finally:
+        if conn.in_transaction:
+            conn.execute("RELEASE recover_fts")
 
 
 def init_db(db_path=None):
@@ -93,6 +119,7 @@ def init_db(db_path=None):
         if version > SCHEMA_VERSION:
             raise sqlite3.OperationalError("Database schema belongs to a newer AniBase version")
         if version == SCHEMA_VERSION:
+            _check_fts_on_startup(conn)
             return
         conn.execute("CREATE TABLE IF NOT EXISTS schema_features (name TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE IF NOT EXISTS pending_catalog_deletions (name TEXT PRIMARY KEY)")
@@ -214,9 +241,12 @@ def init_db(db_path=None):
             )
         """)
 
-        had_fts = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'anime_fts'").fetchone()
-        if _create_fts_index(conn) and not had_fts:
-            conn.execute("INSERT INTO anime_fts (name, title, genres) SELECT name, name, genres FROM anime_library")
+        if _fts_fallback_active(conn):
+            _check_fts_on_startup(conn)
+        else:
+            had_fts = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'anime_fts'").fetchone()
+            if _create_fts_index(conn) and not had_fts:
+                conn.execute("INSERT INTO anime_fts (name, title, genres) SELECT name, name, genres FROM anime_library")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -257,10 +287,10 @@ def _format_fts_row(name, title=None, genres=None, synonyms=None, description=No
 
 
 def _fts_is_enabled(conn):
+    if _fts_fallback_active(conn):
+        return False
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'anime_fts'").fetchone():
         return True
-    if conn.execute("SELECT 1 FROM schema_features WHERE name = 'fts5_unavailable'").fetchone():
-        return False
     raise sqlite3.OperationalError("The FTS index is missing")
 
 
@@ -361,6 +391,7 @@ def search_anime_fts(query, limit=20, conn=None):
         SELECT name, bm25(anime_fts, 5.0, 10.0, 2.0, 3.0, 1.0) as rank
         FROM anime_fts
         WHERE anime_fts MATCH ?
+          AND NOT EXISTS (SELECT 1 FROM schema_features WHERE name = 'fts5_unavailable')
         ORDER BY rank ASC
         LIMIT ?
     """
@@ -391,9 +422,9 @@ def rebuild_anime_fts(conn=None):
         return items
 
     if conn is not None:
-        items = prepare(conn.execute(query).fetchall())
         if not _create_fts_index(conn):
             return 0
+        items = prepare(conn.execute(query).fetchall())
         return sync_anime_fts_batch(conn, items, replace_all=True)
 
     with db_connection() as reader:

@@ -4,7 +4,6 @@
 import os
 import sys
 import re
-import json
 import gzip
 import time
 import shutil
@@ -62,6 +61,7 @@ _DEFAULT_GET_EPISODE_WATCH_STATUS = get_episode_watch_status
 from anibase.ffmpeg import get_media_dependency_diagnostics
 from anibase.metadata import (
     get_cached_metadata_only,
+    get_spotlight_metadata,
     get_cached_anilist_info,
 )
 _DEFAULT_GET_CACHED_ANILIST_INFO = get_cached_anilist_info
@@ -1132,22 +1132,15 @@ def get_spotlight_results(query="", limit=20):
         name = item["name"]
         if is_configured_movie_folder_name(name):
             continue
-        metadata = get_cached_metadata_only(name) or {}
-        title = metadata.get("title") or name
-        genres = metadata.get("genres") or []
-        if isinstance(genres, str):
-            try:
-                genres = json.loads(genres)
-            except Exception:
-                genres = [genre.strip() for genre in genres.split(",") if genre.strip()]
+        metadata_title, genres, synonyms = get_spotlight_metadata(name)
+        title = metadata_title or name
 
         relevance = 5
         if norm_query:
             # FTS prefix matching cannot replace the substring search, including aliases.
             searchable_text = f"{name} {title} {' '.join(genres)}".casefold()
-            synonyms = metadata.get("synonyms") or []
-            if isinstance(synonyms, list):
-                searchable_text += " " + " ".join(str(alias).casefold() for alias in synonyms)
+            if synonyms:
+                searchable_text += " " + " ".join(alias.casefold() for alias in synonyms)
             if name not in fts_rank_map and norm_query not in searchable_text:
                 continue
 
@@ -1186,7 +1179,7 @@ def get_spotlight_results(query="", limit=20):
             "year": item.get("year"),
             "score": f"{score:.1f}" if score else None,
             "episodes": item.get("episodes"),
-            "genres": genres[:3],
+            "genres": list(genres[:3]),
             "watch_status_label": watch["watch_status_label"],
             "watch_status_kind": watch["watch_status_kind"],
             "watch_progress_label": watch["watch_progress_label"],

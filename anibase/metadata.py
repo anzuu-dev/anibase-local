@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
+from functools import lru_cache
 import requests
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta
@@ -957,7 +958,7 @@ def get_cached_metadata_only(anime_name):
         try:
             with open(abs_cache_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             return None
 
         if not isinstance(data, dict):
@@ -978,6 +979,39 @@ def get_cached_metadata_only(anime_name):
         _METADATA_ONLY_CACHE[abs_cache_file] = (sig, copy.deepcopy(data))
 
     return data
+
+
+@lru_cache(maxsize=8192)
+def _read_spotlight_metadata(path, _signature):
+    with open(path, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, dict):
+        return None, (), ()
+
+    title = data.get("title")
+    genres = data.get("genres")
+    if isinstance(genres, str):
+        raw_genres = genres
+        try:
+            genres = json.loads(raw_genres)
+        except json.JSONDecodeError:
+            genres = [genre.strip() for genre in raw_genres.split(",") if genre.strip()]
+    aliases = data.get("synonyms")
+    return (
+        title if isinstance(title, str) else None,
+        tuple(genre for genre in genres if isinstance(genre, str)) if isinstance(genres, (list, str)) else (),
+        tuple(str(alias) for alias in aliases) if isinstance(aliases, list) else (),
+    )
+
+
+def get_spotlight_metadata(anime_name):
+    """Read only search fields and reuse them while the cache file is unchanged."""
+    path = os.path.join(_constants.METADATA_CACHE, f"{safe_cache_name(anime_name)}.json")
+    try:
+        st = os.stat(path)
+        return _read_spotlight_metadata(path, (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size))
+    except (OSError, ValueError):
+        return None, (), ()
 
 
 def _is_valid_image_bytes(payload: bytes) -> bool:
