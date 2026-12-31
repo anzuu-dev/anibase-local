@@ -1,5 +1,5 @@
 ---
-status: planned
+status: tahap-5-selesai
 baseline: 6f7bb30
 date: 2026-12-29
 repository: anibase-local
@@ -8,7 +8,7 @@ branch: public
 
 # M16 — Code Quality & Static Analysis
 
-**Tujuan.** Bersihkan diagnostik Python di [main.py](../main.py) dan [updater.py](../anibase/desktop/updater.py) tanpa mengubah perilaku startup, shutdown, tray, atau pembaruan. Kerjakan M16 sebelum melanjutkan [M15](m15-sonarr-integration-plan.md). Pemeriksaan awal sudah dilakukan. Konfigurasi dan perbaikan kode masih direncanakan.
+**Tujuan.** Bersihkan diagnostik Python di [main.py](../main.py) dan [updater.py](../anibase/desktop/updater.py) sambil menjaga kontrak startup, shutdown, tray, dan pembaruan. Kerjakan M16 sebelum melanjutkan [M15](m15-sonarr-integration-plan.md). Konfigurasi, perbaikan, dan hasil verifikasi tercatat di §6.
 
 ## 1. Hasil awal
 
@@ -29,16 +29,16 @@ Pada setelan bawaan, BasedPyright menandai penugasan ulang `RUNTIME_MIGRATION_LO
 | Batch | Status | Pekerjaan dan kriteria selesai |
 | --- | --- | --- |
 | 00 | Selesai | Catat versi alat, commit, cakupan dan hasil awal di atas. |
-| 01 | Belum mulai | Tambahkan konfigurasi proyek di `pyproject.toml` sesuai §3. Pastikan Zed dan CLI memakai interpreter proyek. Catat hasil awal dengan konfigurasi final sebelum mengedit kode. |
-| 02 | Belum mulai | Audit pemakai nama dari `main`. Ganti `from anibase import *` dengan impor eksplisit. Pertahankan ekspor yang dipakai pihak lain. Periksa impor opsional Discord saat dependensi tersedia dan tidak tersedia. Inisialisasi kedua thread sebelum percabangan. Uji shutdown dengan worker aktif dan nonaktif. |
-| 03 | Belum mulai | Perjelas tipe dan kepemilikan state yang berubah, termasuk dua nama huruf kapital di §1. Periksa tipe masukan dan hasil di `start_auto_update()` dan `_run()`. Tinjau nilai balik yang diabaikan. Uji cache, kegagalan pembaruan dan pencegahan dua worker bersamaan. |
-| 04 | Belum mulai | Jalankan pemeriksaan §4, catat hasil per file dan tes yang dilewati, lalu bandingkan dengan Batch 01. Tutup M16 hanya setelah kriteria §5 terpenuhi. |
+| 01 | Selesai | Konfigurasi proyek ditambahkan. Baseline diulang sebelum perubahan kode. Zed dan CLI menggunakan interpreter proyek. |
+| 02 | Selesai | Impor startup eksplisit, binding kompatibilitas dipertahankan, dan fallback Discord diverifikasi. Shutdown diuji dengan worker aktif dan nonaktif. |
+| 03 | Selesai | State migrasi dan updater bertipe eksplisit. Preflight memvalidasi metadata arsip sebelum memulai worker. Cache, kegagalan, dan admission paralel tercakup oleh tes. |
+| 04 | Terverifikasi di source | Hasil per file, tes yang dilewati, dan bukti konfigurasi Zed tercatat di §6. |
 
 **Kontrak yang harus dijaga.** [tray_ui.py](../tray_ui.py) mengimpor fungsi dari `main`. [test_watch_history.py](../tests/test_watch_history.py) memakai `main.requests` dan `main.subprocess`. Pertahankan perilaku `_MainModuleProxy`, urutan penyiapan lingkungan Linux, dan inisialisasi runtime satu kali. Tinjau setiap penghapusan impor sebelum menerapkannya.
 
 **Khusus Local.** Pertahankan pemilihan aset Standard dan Complete, validasi manifest, serta startup dan shutdown Sonarr dan qBittorrent. Gunakan fixture sintetis Batch B. Kesiapan paket nyata tetap dinilai dalam M15.
 
-## 3. Konfigurasi yang diusulkan
+## 3. Konfigurasi proyek
 
 Gunakan versi minimum Python pengembangan sesuai [AGENTS.md](../AGENTS.md). Pemeriksaan tipe memakai target 3.10. Verifikasi runtime lintas versi dicatat terpisah.
 
@@ -73,7 +73,23 @@ Gunakan direktori data sementara dan respons GitHub simulasi. Jangan memasang pe
 
 ## 5. Kriteria penutupan
 
-- [ ] Ruff melaporkan nol temuan dan BasedPyright `standard` melaporkan nol error pada kedua file.
-- [ ] Setiap peringatan tersisa memiliki alasan tertulis. Tinjau juga hasil setelan awal agar masalah yang tersembunyi karena perubahan mode tetap tercatat.
-- [ ] Tes regresi lulus. Setiap tes yang dilewati memiliki alasan dan cakupan yang belum terverifikasi.
-- [ ] Catat commit, perintah, hasil per file dan bukti pemeriksaan Zed sebelum melanjutkan M15.
+- [x] Ruff melaporkan nol temuan dan BasedPyright `standard` melaporkan nol error pada kedua file.
+- [x] Peringatan tersisa pada mode bawaan CLI dicatat dan dijelaskan menurut jenisnya.
+- [x] Tes regresi lulus. Alasan tes yang dilewati dicatat di §6.
+- [x] Commit baseline, perintah, hasil per file dan bukti Zed tercatat.
+- [x] Commit implementasi Tahap 5 tercatat sebagai `54b4e3b` di branch `public`.
+
+## 6. Hasil Tahap 5
+
+Baseline Batch 01 diulang dari `839867c` setelah konfigurasi proyek ditambahkan dan sebelum perubahan Python. Pengukuran memakai Ruff 0.17.8, BasedPyright 1.40.3, Python proyek 3.14.10 pada Linux, dan target analisis Python 3.10. Mode bawaan CLI diuji ulang dengan konfigurasi sementara yang hanya mengatur `extraPaths` ke akar checkout.
+
+| Berkas | Ruff sebelum → sesudah | BasedPyright standard sebelum → sesudah | BasedPyright bawaan CLI sebelum → sesudah |
+| --- | ---: | --- | --- |
+| `main.py` | 66 → 0 | 3 error, 0 peringatan → 0 | 3 error, 80 peringatan → 0 error, 26 peringatan |
+| `anibase/desktop/updater.py` | 0 → 0 | 0 → 0 | 1 error, 149 peringatan → 0 error, 124 peringatan |
+
+- **Startup.** `main.py` memakai impor eksplisit untuk dependensi startup. Ekspor kompatibilitas tetap dibind saat impor agar `unittest.mock` dapat memulihkan nilai lewat `_MainModuleProxy`. Perbandingan terhadap baseline memverifikasi 631 binding dari paket `anibase`. Discord diuji saat tersedia dan saat impor diblokir dalam proses uji. Tiga kondisi `LD_LIBRARY_PATH` diverifikasi sebelum paket dimuat. Tray memuat app yang sama dan migrasi runtime berjalan satu kali.
+- **Updater.** Thread checker disimpan setelah berhasil dimulai dan state progres punya tipe eksplisit. Preflight menolak bentuk metadata arsip yang tidak valid sebelum memulai worker. Verifikasi memakai respons GitHub dan paket sintetis. Pemilihan aset Standard/Complete, manifest, dan lifecycle Sonarr/qBittorrent lulus dengan fixture Batch B.
+- **Peringatan mode bawaan.** Di `main.py`, peringatan dinamis berasal dari proxy modul, binding kompatibilitas, dan API lama yang belum bertipe. Peringatan override berkaitan dengan subclass `ModuleType` pada target Python 3.10. Peringatan nilai balik tersisa terkait operasi startup yang hasilnya memang tidak dibutuhkan. Peringatan lambda berasal dari handler banner Flask. Di updater, peringatan `Any` dan tipe tak diketahui berasal dari JSON rilis, state lama, dan API platform. Alias generik lama, penggabungan string skrip, akses pembantu shell internal, anotasi parameter lama, guard runtime, serta nilai balik utilitas logging dan filesystem tetap tercatat di mode bawaan. Tidak ada aturan yang dinonaktifkan di proyek.
+- **Zed.** Sesi editor dengan profil sementara mengirim `pythonPath` dari `.venv/bin/python` checkout ini dan memuat `pyproject.toml`. Uji protokol LSP dengan Ruff dan BasedPyright yang dipakai Zed mengembalikan nol diagnostik untuk kedua file. Konfigurasi editor global tidak diubah.
+- **Regresi.** 402 tes lulus dari 404 yang dijadwalkan. Dua tes browser opt-in dilewati karena `ANIBASE_BROWSER_TESTS` tidak diaktifkan. Cakupannya adalah urutan event Discord dari browser dan interaksi hover/touch pada seek preview. Smoke server Linux mengembalikan HTTP 200 untuk `/setup` dan selesai saat SIGTERM dengan worker aktif maupun nonaktif. Jalur Windows diuji melalui simulasi. Runtime Windows native dan penerimaan paket mengikuti tahap rilis.
