@@ -1318,11 +1318,13 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
         return _abort_preflight(str(pre_err), next_state="error")
 
     def _run():
-        updates_dir = Path(get_user_data_dir()) / "updates"
-        updates_dir.mkdir(parents=True, exist_ok=True)
-        archive_path = updates_dir / f"anibase-v{target_version}-{os.getpid()}.zip"
-        staging_root = Path(tempfile.mkdtemp(prefix=f"staging-v{target_version}-", dir=updates_dir))
+        archive_path = None
+        staging_root = None
         try:
+            updates_dir = Path(get_user_data_dir()) / "updates"
+            updates_dir.mkdir(parents=True, exist_ok=True)
+            staging_root = Path(tempfile.mkdtemp(prefix=f"staging-v{target_version}-", dir=updates_dir))
+            archive_path = updates_dir / f"anibase-v{target_version}-{os.getpid()}.zip"
             expected_sha256 = asset_sha256
             if not expected_sha256 and checksum_url:
                 _set_auto_update_state(
@@ -1373,10 +1375,11 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
             ).start()
         except Exception as err:
             app_log(f"Auto-update failed: {err}", "ERROR")
-            shutil.rmtree(staging_root, ignore_errors=True)
+            if staging_root is not None:
+                shutil.rmtree(staging_root, ignore_errors=True)
             try:
-                if archive_path.exists():
-                    archive_path.unlink()
+                if archive_path is not None:
+                    archive_path.unlink(missing_ok=True)
             except OSError:
                 pass
             _set_auto_update_state(
@@ -1385,5 +1388,9 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
                 message=f"Update failed: {err}",
             )
 
-    threading.Thread(target=_run, name="auto-updater-worker", daemon=True).start()
+    try:
+        threading.Thread(target=_run, name="auto-updater-worker", daemon=True).start()
+    except RuntimeError as error:
+        app_log(f"Could not start the auto-update worker: {error}", "ERROR")
+        return _abort_preflight("Could not start the auto-update worker. Try again.", next_state="error")
     return {"ok": True, **started_state}

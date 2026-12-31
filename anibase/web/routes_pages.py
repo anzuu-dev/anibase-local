@@ -171,7 +171,15 @@ def setup_page():
                 "action_token": existing_settings.get("action_token", "")
             })
 
-            save_settings(setup_settings)
+            try:
+                save_settings(setup_settings)
+            except OSError as exc:
+                app_log(f"Could not save setup settings: {exc}", "ERROR")
+                return render_template(
+                    "setup.html",
+                    settings=setup_settings,
+                    error="Could not save your setup settings. Try again.",
+                ), 500
             apply_settings(setup_settings)
             reconfigure_library_observer()
             start_auto_import_worker()

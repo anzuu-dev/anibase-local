@@ -269,7 +269,10 @@ def mal_resync_pending():
         return jsonify({"ok": False, "error": "Not authenticated with MyAnimeList"}), 401
 
     global _RESYNC_JOB
-    if "job" in request.args or request.args.get("background") == "1":
+    background = request.args.get("background")
+    if background not in (None, "0", "1") or len(request.args.getlist("background")) > 1:
+        return jsonify(ok=False, error="The background parameter must be 0 or 1."), 400
+    if "job" in request.args or background == "1":
         session = mal.get_mal_session()
         if session is None or session.owner_id is None:
             return jsonify(ok=False, error="Verify the MyAnimeList account first."), 400

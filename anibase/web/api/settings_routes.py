@@ -45,11 +45,11 @@ def setup_sync():
                 return json_error("setup_sync_interrupted", message, 503)
             if sync_result.get("reason") == "sync_in_progress":
                 api.update_setup_sync_state(running=False)
-                return jsonify({
-                    "ok": False,
-                    "error": "sync_in_progress",
-                    "message": sync_result.get("message"),
-                }), 409
+                return json_error("sync_in_progress", sync_result.get("message"), 409)
+            if sync_result.get("reason") == "no_valid_library_paths":
+                message = "No anime library folders could be opened. Check your paths and try again."
+                api.update_setup_sync_state(running=False, done=True, stage="error", error=message)
+                return json_error("no_valid_library_paths", message, 400)
 
             with api.db_connection() as conn:
                 anime_count = conn.execute("SELECT COUNT(*) FROM anime_library").fetchone()[0]
@@ -72,7 +72,9 @@ def setup_sync():
             return json_error("setup_sync_failed", message, 500)
 
     state = api.get_setup_sync_state()
-    return jsonify({"ok": not bool(state["error"]), **state})
+    if state["error"]:
+        return jsonify(ok=False, message=state["error"], **state)
+    return jsonify(ok=True, **state)
 
 
 @host_only
