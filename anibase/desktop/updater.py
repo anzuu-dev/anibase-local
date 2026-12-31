@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, TypeAlias
 
 from anibase.constants import APP_DIR, APP_NAME, APP_VERSION, GITHUB_REPO
 from anibase.utils import (
@@ -52,9 +52,10 @@ _BAT_FORBIDDEN_CHARS = set('\r\n\x00"&|<>!^')
 _VERSION_STATE_LOCK = threading.Lock()
 _GITHUB_CHECK_LOCK = threading.Lock()
 _UPDATE_CHECKER_LOCK = threading.Lock()
-_UPDATE_CHECKER_THREAD = None
+_update_checker_thread: threading.Thread | None = None
 _AUTO_UPDATE_LOCK = threading.Lock()
-_AUTO_UPDATE_STATE: Dict[str, Any] = {
+_UpdateValue: TypeAlias = str | int | float | bool
+_AUTO_UPDATE_STATE: dict[str, _UpdateValue] = {
     "state": "idle",
     "version": "",
     "asset_name": "",
@@ -712,38 +713,40 @@ def _check_github_release_locked(
         }
 
 
-def start_update_checker_service(initial_delay_sec: float = 3.0, poll_interval_sec: float = 21600.0):
+def start_update_checker_service(
+    initial_delay_sec: float = 3.0, poll_interval_sec: float = 21600.0,
+) -> threading.Thread:
     """
     Starts a background daemon thread that:
     1. Delivers post-update notification if the app was just upgraded.
     2. Checks GitHub releases for new updates and notifies if available.
     3. Runs periodically in the background.
     """
-    global _UPDATE_CHECKER_THREAD
+    global _update_checker_thread
 
     with _UPDATE_CHECKER_LOCK:
-        if _UPDATE_CHECKER_THREAD is not None and _UPDATE_CHECKER_THREAD.is_alive():
-            return _UPDATE_CHECKER_THREAD
+        if _update_checker_thread is not None and _update_checker_thread.is_alive():
+            return _update_checker_thread
 
-        def _worker():
+        def _worker() -> None:
             if wait_for_shutdown(initial_delay_sec):
                 return
             try:
-                check_post_update_notification()
+                _ = check_post_update_notification()
             except Exception as e:
                 app_log(f"Error in post-update notification check: {e}", "WARN")
 
             while not is_shutdown_requested():
                 try:
-                    check_github_release(force=False, notify=True)
+                    _ = check_github_release(force=False, notify=True)
                 except Exception as e:
                     app_log(f"Error checking GitHub release in background: {e}", "DEBUG")
                 if wait_for_shutdown(poll_interval_sec):
                     break
 
         thread = threading.Thread(target=_worker, name="update-checker-service", daemon=True)
-        _UPDATE_CHECKER_THREAD = thread
         thread.start()
+        _update_checker_thread = thread
         return thread
 
 
@@ -751,14 +754,14 @@ def start_update_checker_service(initial_delay_sec: float = 3.0, poll_interval_s
 # 1-Click Self-Updater (Download, Safe Extract, Replace & Auto-Restart)
 # =========================================================================
 
-def _set_auto_update_state(**updates) -> Dict[str, Any]:
+def _set_auto_update_state(**updates: _UpdateValue) -> dict[str, _UpdateValue]:
     with _AUTO_UPDATE_LOCK:
         _AUTO_UPDATE_STATE.update(updates)
         _AUTO_UPDATE_STATE["updated_at"] = time.time()
         return dict(_AUTO_UPDATE_STATE)
 
 
-def get_auto_update_status() -> Dict[str, Any]:
+def get_auto_update_status() -> dict[str, _UpdateValue]:
     """Return a thread-safe snapshot of the current 1-click auto-update status."""
     with _AUTO_UPDATE_LOCK:
         return dict(_AUTO_UPDATE_STATE)
@@ -1255,7 +1258,7 @@ def _trigger_graceful_exit_for_update() -> None:
     os._exit(0)
 
 
-def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
+def start_auto_update(repo: str = GITHUB_REPO) -> dict[str, _UpdateValue]:
     """Start the 1-click download, verify, replace, and auto-restart workflow in a background thread."""
     with _AUTO_UPDATE_LOCK:
         active_state = _AUTO_UPDATE_STATE.get("state")
@@ -1269,8 +1272,8 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
             updated_at=time.time(),
         )
 
-    def _abort_preflight(error_msg: str, next_state: str = "idle") -> Dict[str, Any]:
-        _set_auto_update_state(state=next_state, error=error_msg if next_state == "error" else "", message="")
+    def _abort_preflight(error_msg: str, next_state: str = "idle") -> dict[str, _UpdateValue]:
+        _ = _set_auto_update_state(state=next_state, error=error_msg if next_state == "error" else "", message="")
         return {"ok": False, "error": error_msg}
 
     try:
@@ -1285,15 +1288,21 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
         if not status.get("update_available"):
             return _abort_preflight(f"AniBase is already up to date (v{APP_VERSION}).")
 
-        asset_url = status.get("download_asset_url") or ""
+        asset_url = status.get("download_asset_url")
+        if not isinstance(asset_url, str) or not asset_url:
+            return _abort_preflight("No compatible release ZIP asset was found for this operating system.")
+
         asset_name = status.get("download_asset_name") or "update.zip"
-        asset_size = int(status.get("download_asset_size") or 0)
+        raw_asset_size = status.get("download_asset_size") or 0
+        if not isinstance(asset_name, str) or not isinstance(raw_asset_size, (int, float, str)):
+            return _abort_preflight("The update release has invalid archive metadata.", next_state="error")
+        try:
+            asset_size = int(raw_asset_size)
+        except (ValueError, OverflowError):
+            return _abort_preflight("The update release has invalid archive metadata.", next_state="error")
         asset_sha256 = normalize_sha256(status.get("download_asset_sha256"))
         checksum_url = _safe_asset_download_url(status.get("download_checksum_url"))
         target_version = str(status.get("latest_version") or "").strip()
-
-        if not asset_url:
-            return _abort_preflight("No compatible release ZIP asset was found for this operating system.")
 
         allow_unverified = os.environ.get("ANIBASE_ALLOW_UNVERIFIED_UPDATE", "0").strip().lower() in {"1", "true", "yes"}
         if not asset_sha256 and not checksum_url and not allow_unverified:
@@ -1317,9 +1326,9 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
     except Exception as pre_err:
         return _abort_preflight(str(pre_err), next_state="error")
 
-    def _run():
-        archive_path = None
-        staging_root = None
+    def _run() -> None:
+        archive_path: Path | None = None
+        staging_root: Path | None = None
         try:
             updates_dir = Path(get_user_data_dir()) / "updates"
             updates_dir.mkdir(parents=True, exist_ok=True)
@@ -1327,35 +1336,35 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
             archive_path = updates_dir / f"anibase-v{target_version}-{os.getpid()}.zip"
             expected_sha256 = asset_sha256
             if not expected_sha256 and checksum_url:
-                _set_auto_update_state(
+                _ = _set_auto_update_state(
                     state="verifying",
                     message="Downloading SHA-256 checksum manifest...",
                 )
                 expected_sha256 = _fetch_expected_sha256(checksum_url, asset_name)
 
-            _set_auto_update_state(
+            _ = _set_auto_update_state(
                 state="downloading",
                 message=f"Downloading {asset_name}...",
             )
-            _download_release_archive(
+            _ = _download_release_archive(
                 asset_url,
                 archive_path,
                 expected_size=asset_size,
                 expected_sha256=expected_sha256,
             )
 
-            _set_auto_update_state(
+            _ = _set_auto_update_state(
                 state="extracting",
                 progress_percent=100.0,
                 message="Extracting and verifying update package...",
             )
             payload_dir = safe_extract_update_zip(str(archive_path), str(staging_root))
 
-            _set_auto_update_state(
+            _ = _set_auto_update_state(
                 state="applying",
                 message="Preparing installation update...",
             )
-            _write_and_launch_update_helper(
+            _ = _write_and_launch_update_helper(
                 payload_dir=payload_dir,
                 install_dir=Path(install_dir_str),
                 staging_root=staging_root,
@@ -1363,7 +1372,7 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
                 pid=os.getpid(),
             )
 
-            _set_auto_update_state(
+            _ = _set_auto_update_state(
                 state="restarting",
                 message=f"Update v{target_version} ready. Restarting AniBase...",
             )
@@ -1382,7 +1391,7 @@ def start_auto_update(repo: str = GITHUB_REPO) -> Dict[str, Any]:
                     archive_path.unlink(missing_ok=True)
             except OSError:
                 pass
-            _set_auto_update_state(
+            _ = _set_auto_update_state(
                 state="error",
                 error=str(err),
                 message=f"Update failed: {err}",

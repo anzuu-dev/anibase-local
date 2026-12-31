@@ -19,6 +19,24 @@ class TestUpdater(unittest.TestCase):
         self.user_data_patch.stop()
         self.tmp_dir.cleanup()
 
+    def test_auto_update_rejects_invalid_archive_metadata_before_starting_worker(self):
+        valid_status = {
+            "update_available": True,
+            "download_asset_url": "https://github.com/example/release.zip",
+            "download_asset_name": "update.zip",
+            "download_asset_size": 1024,
+        }
+        for field, value in (("download_asset_name", ["update.zip"]), ("download_asset_size", "invalid")):
+            with self.subTest(field=field), patch.dict(updater._AUTO_UPDATE_STATE, state="idle"), \
+                 patch.object(updater, "detect_install_directory", return_value=(self.tmp_dir.name, True, "")), \
+                 patch.object(updater, "get_cached_update_status", return_value={**valid_status, field: value}), \
+                 patch.object(updater.threading, "Thread") as make_thread:
+                result = updater.start_auto_update()
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error"], "The update release has invalid archive metadata.")
+                self.assertEqual(updater.get_auto_update_status()["state"], "error")
+                make_thread.assert_not_called()
+
     def test_parse_version_tuple(self):
         self.assertEqual(updater.parse_version_tuple("v1.5.5"), (1, 5, 5))
         self.assertEqual(updater.parse_version_tuple("1.5.6"), (1, 5, 6))

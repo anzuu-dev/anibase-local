@@ -1,21 +1,13 @@
-from flask import (
-    Flask,
-    render_template,
-    redirect,
-    jsonify,
-    send_file,
-    request,
-    abort,
-    url_for,
-    Response,
-)
-import flask.cli
 import logging as std_logging
-from logging.handlers import RotatingFileHandler
 import os
 import signal
 import sys
 
+import flask.cli
+from flask import Flask
+from flask import url_for as url_for
+
+# Restore the host library search path before loading AniBase and its dependencies.
 if os.name != "nt" and getattr(sys, "frozen", False):
     lp_orig = os.environ.get("LD_LIBRARY_PATH_ORIG")
     if lp_orig is not None:
@@ -29,69 +21,63 @@ if os.name != "nt" and getattr(sys, "frozen", False):
             os.environ["LD_LIBRARY_PATH"] = ":".join(cleaned)
         else:
             os.environ.pop("LD_LIBRARY_PATH", None)
-import types
-import subprocess
-import requests
-import mimetypes
-import re
-import json
-import sqlite3
-import hashlib
-import random
-import base64
-import shutil
-import threading
-import ipaddress
-import secrets
-import functools
-import html
-from io import BytesIO
-from contextlib import contextmanager
-from urllib.parse import unquote, urlparse, quote_plus
-from difflib import SequenceMatcher
-from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler
-from werkzeug.exceptions import RequestEntityTooLarge
-import time
-import math
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-try:
-    from pypresence import Presence
-    from pypresence.types import ActivityType
-    from pypresence.types import StatusDisplayType
-except ImportError:
-    Presence = None
-    ActivityType = None
-    StatusDisplayType = None
+import shutil as shutil
+import subprocess as subprocess
+import threading
+import time as time
+import types
+from logging.handlers import RotatingFileHandler as RotatingFileHandler
+
+import requests as requests
 
 import anibase
-from anibase import *
 import anibase.constants as _anibase_constants
-import anibase.settings as _anibase_settings
-import anibase.utils as _anibase_utils
-import anibase.logging as _anibase_logging
 import anibase.db as _anibase_db
-import anibase.watch as _anibase_watch
 import anibase.ffmpeg as _anibase_ffmpeg
-import anibase.player as _anibase_player
-import anibase.media as _anibase_media
-import anibase.thumbnails as _anibase_thumbnails
-import anibase.subtitles as _anibase_subtitles
-import anibase.metadata as _anibase_metadata
-import anibase.integrations.aniskip as _anibase_aniskip
-import anibase.integrations.mal as _anibase_mal
-import anibase.integrations.discord as _anibase_discord
-import anibase.integrations.tenrai as _anibase_tenrai
-import anibase.integrations.jikan as _anibase_jikan
 import anibase.integrations.anilist as _anibase_anilist
+import anibase.integrations.aniskip as _anibase_aniskip
+import anibase.integrations.discord as _anibase_discord
+import anibase.integrations.jikan as _anibase_jikan
+import anibase.integrations.mal as _anibase_mal
+import anibase.integrations.tenrai as _anibase_tenrai
+import anibase.logging as _anibase_logging
+import anibase.media as _anibase_media
+import anibase.metadata as _anibase_metadata
+import anibase.player as _anibase_player
 import anibase.scanner as _anibase_scanner
+import anibase.settings as _anibase_settings
+import anibase.subtitles as _anibase_subtitles
+import anibase.thumbnails as _anibase_thumbnails
+import anibase.utils as _anibase_utils
+import anibase.watch as _anibase_watch
 import anibase.watcher as _anibase_watcher
 import anibase.web as _anibase_web
 import anibase.web.helpers as _anibase_web_helpers
-import anibase.web.routes_pages as _anibase_web_pages
 import anibase.web.routes_api as _anibase_web_api
+import anibase.web.routes_pages as _anibase_web_pages
+from anibase.constants import RESOURCE_DIR
+from anibase.db import init_db
+from anibase.logging import app_log, configure_logging, log_startup_summary
+from anibase.scanner import sync_all_library as sync_all_library
+from anibase.settings import load_settings
+from anibase.utils import (
+    ensure_runtime_directories,
+    migrate_legacy_runtime_data,
+    migrate_legacy_user_data_dirs,
+    request_shutdown,
+)
+from anibase.watch import migrate_watch_data_from_json_to_db
+from anibase.watcher import (
+    join_background_workers,
+    periodic_sync_task,
+    should_start_background_workers,
+    start_auto_import_worker,
+    start_scanner,
+)
+from anibase.watcher import stop_library_observer as stop_library_observer
+from anibase.web import setup_web_app
+from anibase.web.helpers import apply_settings
 
 _MUTABLE_CONSTANTS_NAMES = {
     'ANIME_PATHS',
@@ -161,17 +147,23 @@ _MODULES_TO_SYNC = (
 
 
 class _MainModuleProxy(types.ModuleType):
-    def __getattribute__(self, name):
+    def __getattribute__(self, name: str) -> object:
         if name in _MUTABLE_CONSTANTS_NAMES:
             return getattr(_anibase_constants, name)
         return super().__getattribute__(name)
 
-    def __setattr__(self, name, value):
+    def __setattr__(self, name: str, value: object) -> None:
         super().__setattr__(name, value)
         for mod in _MODULES_TO_SYNC:
             if hasattr(mod, name):
                 setattr(mod, name, value)
 
+
+# Preserve the legacy main namespace for callers that patch its attributes.
+# Eager bindings let unittest.mock restore values through _MainModuleProxy.
+for _name, _value in vars(anibase).items():
+    if not _name.startswith("_"):
+        _ = globals().setdefault(_name, _value)
 
 sys.modules[__name__].__class__ = _MainModuleProxy
 
@@ -180,20 +172,20 @@ app = Flask(
     template_folder=os.path.join(RESOURCE_DIR, "templates"),
     static_folder=os.path.join(RESOURCE_DIR, "static"),
 )
-setup_web_app(app)
+_ = setup_web_app(app)
 
 _runtime_lock = threading.Lock()
 _runtime_initialized = False
-RUNTIME_MIGRATION_LOG_MESSAGES = []
+RUNTIME_MIGRATION_LOG_MESSAGES: list[str] = []
 
 
-def initialize_runtime():
-    global _runtime_initialized, RUNTIME_MIGRATION_LOG_MESSAGES
+def initialize_runtime() -> None:
+    global _runtime_initialized
     with _runtime_lock:
         if _runtime_initialized:
             return
         ensure_runtime_directories()
-        RUNTIME_MIGRATION_LOG_MESSAGES = (
+        RUNTIME_MIGRATION_LOG_MESSAGES[:] = (
             migrate_legacy_user_data_dirs() + migrate_legacy_runtime_data()
         )
         configure_logging()
@@ -210,6 +202,8 @@ if __name__ == "__main__":
     flask_debug = False
 
     workers_enabled = should_start_background_workers(flask_debug)
+    scanner_thread: threading.Thread | None = None
+    periodic_sync_thread: threading.Thread | None = None
     if workers_enabled:
         try:
             from anibase.desktop.companions import start as start_companions
@@ -246,10 +240,10 @@ if __name__ == "__main__":
         auto_import_worker_enabled=workers_enabled
     )
 
-    def stop_on_sigterm(signum, _frame):
+    def stop_on_sigterm(signum: int, _frame: types.FrameType | None) -> None:
         raise SystemExit(128 + signum)
 
-    signal.signal(signal.SIGTERM, stop_on_sigterm)
+    _ = signal.signal(signal.SIGTERM, stop_on_sigterm)
     try:
         app.run(
             host=bind_host,
@@ -264,7 +258,7 @@ if __name__ == "__main__":
                 stop_companions()
             except Exception as error:
                 app_log(f"Complete companion shutdown failed: {error}", "WARN")
-        join_background_workers({
-            "library-watchdog": scanner_thread if workers_enabled else None,
-            "periodic-sync": periodic_sync_thread if workers_enabled else None,
+        _ = join_background_workers({
+            "library-watchdog": scanner_thread,
+            "periodic-sync": periodic_sync_thread,
         })
