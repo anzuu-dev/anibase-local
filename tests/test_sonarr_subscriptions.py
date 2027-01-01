@@ -2,8 +2,10 @@ import copy
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from flask import render_template
@@ -138,6 +140,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.object(subscriptions, "subscription_operation", operation))
+        stack.enter_context(patch.object(subscriptions, "subscription_read", operation))
         stack.enter_context(patch.object(subscriptions, "series_api", api))
         stack.enter_context(patch.object(subscriptions, "load_settings", return_value={"library_paths": [str(self.library)]}))
 
@@ -264,7 +267,8 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(subscriptions._queue_status(paused, 1),
                          {"episode": 1, "state": "paused", "progress_percent": 99})
         blocked = {"sizeleft": 0, "trackedDownloadState": "importBlocked", "statusMessages": ["private"]}
-        self.assertEqual(subscriptions._queue_status(blocked, 1), {"episode": 1, "state": "blocked"})
+        self.assertEqual(subscriptions._queue_status(blocked, 1),
+                         {"episode": 1, "state": "blocked", "reason": "import_blocked"})
 
     def test_magnet_metadata_is_not_a_completed_transfer(self):
         row = {"size": 0, "sizeleft": 0, "status": "queued",
@@ -280,12 +284,18 @@ class SubscriptionFlowTests(unittest.TestCase):
         row = {"size": 100, "sizeleft": 98, "status": "warning",
                "trackedDownloadState": "downloading", "trackedDownloadStatus": "ok"}
         self.assertEqual(subscriptions._queue_status(row, 2),
-                         {"state": "queued", "episode": 2, "progress_percent": 2})
+                         {"state": "queued", "episode": 2, "progress_percent": 2, "reason": "transfer_waiting"})
         row.update(status="completed", sizeleft=0, trackedDownloadState="importPending")
         self.assertEqual(subscriptions._queue_status(row, 2), {"state": "importing", "episode": 2})
         for health in ("warning", "error"):
             row.update(trackedDownloadStatus=health, statusMessages=[{"title": "private file name"}])
-            self.assertEqual(subscriptions._queue_status(row, 2), {"state": "blocked", "episode": 2})
+            self.assertEqual(subscriptions._queue_status(row, 2),
+                             {"state": "blocked", "episode": 2, "reason": "import_blocked"})
+
+    def test_download_failure_does_not_expose_private_queue_messages(self):
+        row = {"status": "failed", "name": "private", "statusMessages": [{"title": "private file name"}]}
+        self.assertEqual(subscriptions._queue_status(row, 2),
+                         {"state": "blocked", "episode": 2, "reason": "download_failed"})
 
     def test_import_status_after_restart_uses_saved_file_and_link(self):
         folder = self.library / "Show"
@@ -420,9 +430,12 @@ class SubscriptionFlowTests(unittest.TestCase):
         assert self.show is not None
         self.assertFalse(self.show["monitored"])
         self.episodes[3]["airDateUtc"] = "2001-01-01T00:00:00Z"
-        subscriptions.subscribe(first, None)
+        self.episodes.append({**self.episodes[3], "id": 13, "episodeNumber": 3, "airDateUtc": "2099-01-02T00:00:00Z"})
+        self.assertEqual(subscriptions.subscribe(first, None)["state"], "active")
+        self.assertEqual(subscriptions.subscribe(first, None)["state"], "active")
         self.assertTrue(self.show["monitored"])
-        self.assertEqual(self.monitored(), [])
+        self.assertEqual(self.monitored(), [13])
+        self.assertEqual(subscriptions._read(self.profile)[0]["series_id"], 8)
         self.assertEqual(self.posts, 1)
 
     def test_local_path_requires_compatible_existing_files(self):
@@ -550,9 +563,88 @@ class SubscriptionRoutesTests(unittest.TestCase):
                      download_configuration.subscription_operation():
                     self.fail("Admitted a second tab while the first was mutating Sonarr.")
 
+    def test_pause_is_admitted_while_an_active_status_read_waits_for_sonarr(self):
+        with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=1) as worker:
+            profile = Path(temp) / "complete"
+            download_configuration._write_state(profile, {"schema": 1, "options": {}, "configured": True})
+            (profile / "enabled.json").touch()
+            subscriptions._save(profile, [{"keys": ["anilist:41"], "series_id": 8, "tvdb_id": 42001,
+                                           "season": 1, "phase": "active", "path": str(profile / "Show"),
+                                           "title": "Example Show"}])
+            requested = Event()
+            finish = Event()
+
+            @contextmanager
+            def slow_api(*_):
+                def call(_endpoint, **_kwargs):
+                    requested.set()
+                    if not finish.wait(5):
+                        raise TimeoutError("The status fixture did not release the Sonarr response")
+                    return []
+                yield call
+
+            with patch.object(subscriptions, "get_user_data_dir", return_value=temp), \
+                 patch.object(subscriptions, "series_api", slow_api), \
+                 patch.object(download_configuration, "get_user_data_dir", return_value=temp), \
+                 patch.object(download_configuration, "_STATE", {"state": "idle", "message": ""}), \
+                 patch.object(download_configuration, "start_background_job", return_value=True) as enqueue, \
+                 patch.object(download_configuration.companions, "sonarr_connection", return_value=(profile, 9001, "key")), \
+                 patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+                 patch("anibase.settings.get_action_token", return_value="host-token"), \
+                 patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")):
+                status = worker.submit(subscriptions.status, source(), include_import=True)
+                try:
+                    self.assertTrue(requested.wait(3))
+                    client = create_app().test_client()
+                    pause = client.post("/api/subscriptions/disable", json={}, headers={"X-Action-Token": "host-token"})
+                    self.assertEqual(pause.status_code, 202)
+                    self.assertEqual(pause.json["state"], "pausing")
+                    enqueue.assert_called_once()
+                    self.assertFalse(download_configuration.request_setup({}))
+                finally:
+                    finish.set()
+                with self.assertRaises(download_configuration.SubscriptionReadBusy):
+                    status.result(timeout=5)
+
 
 @unittest.skipUnless(os.environ.get("ANIBASE_BROWSER_TESTS") == "1", "Opt-in browser test")
 class SubscriptionBrowserTests(unittest.TestCase):
+    def test_dialog_opens_during_prefetch_and_ignores_the_late_response(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with create_app().test_request_context():
+            html = render_template("_anime_subscription.html", subscription_title="Test Show",
+                                   subscription_detail="fixture", action_token="host-token")
+        launch = {"headless": True}
+        if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
+            launch["executable_path"] = executable
+        elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
+            launch["channel"] = channel
+        with sync_playwright() as pw, pw.chromium.launch(**launch) as browser:
+            page = browser.new_page()
+            page.set_content(html)
+            page.evaluate("""() => {
+                window.requests = [];
+                window.fetch = async (url, options) => {
+                    window.requests.push(url);
+                    if (window.requests.length === 1) {
+                        await new Promise(resolve => { window.finishInitial = resolve; });
+                        return {ok: true, json: async () => ({ok: true, state: 'inactive', title: 'Old response'})};
+                    }
+                    return {ok: true, json: async () => ({ok: true, state: 'active', title: 'Test Show', season: 1,
+                        import_status: {state: 'library_unavailable'}})};
+                };
+            }""")
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/subscriptions.js"))
+            page.locator("[data-subscription-open]").click(timeout=1500)
+            expect(page.locator("dialog")).to_be_visible()
+            expect(page.locator("[data-subscription-message]")).to_contain_text("Reconnect it and check again")
+            expect(page.get_by_role("link", name="Open Library Folders")).to_be_visible()
+            page.evaluate("window.finishInitial()")
+            expect(page.locator("#subscriptionTitle")).to_have_text("Test Show")
+            expect(page.locator("[data-subscription-label]")).to_have_text("Subscribed")
+            self.assertEqual(page.evaluate("requests"), ["/api/subscriptions/status"] * 2)
+
     def test_indexing_keeps_the_previous_episode_playable_until_the_new_one_is_ready(self):
         from playwright.sync_api import expect, sync_playwright
 
@@ -609,7 +701,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
                     if (count === 3) throw new Error('offline');
                     if (count === 5) await new Promise(resolve => { window.finish = resolve; });
                     const status = count < 4 ? {state: 'waiting'} :
-                        count === 4 ? {state: 'blocked', episode: 2} :
+                        count === 4 ? {state: 'blocked', episode: 2, reason: 'import_blocked'} :
                         {state: 'available', episode: 2, play_url: '/watch'};
                     return {ok: true, json: async () => ({
                         ok: true, state: 'active', season: 1, import_status: count === 1 ? undefined : status
@@ -623,7 +715,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
             page.clock.fast_forward(5000)
             expect(message).to_contain_text("Could not reach AniBase")
             page.clock.fast_forward(10000)
-            expect(message).to_contain_text("on hold")
+            expect(message).to_contain_text("Sonarr could not import it")
             page.clock.fast_forward(8000)
             page.locator("[data-subscription-remove]").click()
             page.evaluate("window.finish()")

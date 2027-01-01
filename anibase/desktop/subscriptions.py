@@ -11,7 +11,7 @@ from pathlib import Path
 from anibase.constants import VIDEO_EXTENSIONS
 from anibase.db import db_connection
 from anibase.desktop import companions, rss_bridge
-from anibase.desktop.download_configuration import DownloadConfigurationError, subscription_operation
+from anibase.desktop.download_configuration import DownloadConfigurationError, subscription_operation, subscription_read
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
 from anibase.desktop.subscription_matching import (
     find_candidates,
@@ -348,13 +348,17 @@ def _queue_status(row, episode):
     if (status == "failed" or (status == "warning" and not waiting_for_peers)
             or tracked in ("importBlocked", "importFailed")
             or (tracked == "importPending" and health in ("warning", "error"))):
-        return {"state": "blocked", "episode": episode}
+        reason = ("import_blocked" if tracked in ("importBlocked", "importFailed", "importPending")
+                  else "download_failed" if status == "failed" else "download_warning")
+        return {"state": "blocked", "episode": episode, "reason": reason}
     # A magnet awaiting metadata reports both sizes as zero.
     known_size = type(total) in (int, float) and 0 < total < 2**63
     if type(left) in (int, float) and left == 0 and (known_size or tracked == "importPending"):
         return {"state": "importing", "episode": episode}
     state = status if status in ("paused", "downloading") else "queued"
     result = {"state": state, "episode": episode}
+    if waiting_for_peers:
+        result["reason"] = "transfer_waiting"
     if known_size and type(left) in (int, float) and 0 < left <= total:
         result["progress_percent"] = min(99, int(100 * (total - left) / total))
     return result
@@ -453,23 +457,31 @@ def status(source, *, include_import=False):
     link = _link_for(_read(profile), source)
     if not link or link["phase"] != "active":
         return _show(link) if link else {"state": "idle"}
-    with subscription_operation() as (current, config, connection), series_api(*connection) as call:
-        series = _existing(call, link["tvdb_id"])
-        if not series:
-            return _show(link, "needs_attention")
-        identifier = _owned(series, link)
-        monitored = series.get("monitored") and _season_flags(series).get(link["season"])
-        result = _show(link, "active" if monitored else "needs_attention")
-        if monitored and include_import:
-            library_path = config.get("options", {}).get("library_path")
-            if isinstance(library_path, str) and library_path and link.get("since"):
-                try:
-                    result["import_status"] = _import_status(call, link, identifier, library_path)
-                    if issue := rss_bridge.last_issue(current, config["options"]):
-                        result["feed_issue"] = issue
-                except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError, sqlite3.Error):
-                    result["import_status"] = {"state": "unavailable"}
-        return result
+    with subscription_read() as (current, config, connection):
+        link = _link_for(_read(current), source)
+        if not link or link["phase"] != "active":
+            return _show(link) if link else {"state": "idle"}
+        with series_api(*connection) as call:
+            return _read_active_status(call, link, current, config, include_import)
+
+
+def _read_active_status(call, link, current, config, include_import):
+    series = _existing(call, link["tvdb_id"])
+    if not series:
+        return _show(link, "needs_attention")
+    identifier = _owned(series, link)
+    monitored = series.get("monitored") and _season_flags(series).get(link["season"])
+    result = _show(link, "active" if monitored else "needs_attention")
+    if monitored and include_import:
+        library_path = config.get("options", {}).get("library_path")
+        if isinstance(library_path, str) and library_path and link.get("since"):
+            try:
+                result["import_status"] = _import_status(call, link, identifier, library_path)
+                if issue := rss_bridge.last_issue(current, config["options"]):
+                    result["feed_issue"] = issue
+            except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError, sqlite3.Error):
+                result["import_status"] = {"state": "unavailable"}
+    return result
 
 
 def uses_managed_subtitles(video_path):
@@ -484,11 +496,12 @@ def uses_managed_subtitles(video_path):
 
 
 def lookup(source, query=""):
-    with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
+    with subscription_read() as (profile, config, connection):
         link = _link_for(_read(profile), source)
         if link and not query:
             return {"saved": _show(link), "revision": config["revision"]}
-        candidates, resolved = find_candidates(call, source, query)
+        with series_api(*connection) as call:
+            candidates, resolved = find_candidates(call, source, query)
         return {"candidates": candidates, "resolved": resolved, "revision": config["revision"]}
 
 

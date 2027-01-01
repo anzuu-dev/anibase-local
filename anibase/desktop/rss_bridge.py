@@ -1,4 +1,4 @@
-"""Sonarr-driven, loopback-only adapter for the user-selected RSS preset."""
+"""Sonarr-driven, loopback-only adapter for the active release feed."""
 
 import hmac
 import os
@@ -21,17 +21,29 @@ def preset(options):
                  if item.key == options.get("rss_source") and item.url == options.get("rss_url")), None)
 
 
+def source_for(options):
+    if options.get("rss_source", rss_sources.CUSTOM) == rss_sources.CUSTOM:
+        url = rss_sources.custom_url(options)
+        if url.startswith("https://"):
+            return rss_sources.Source(rss_sources.CUSTOM, "Custom RSS", url)
+        return None
+    selected = options.get("rss_active", options.get("rss_source"))
+    return preset(options) or next((item for item in rss_sources.APPROVED
+                                    if item.key == selected and item.url == options.get("rss_url")), None)
+
+
 def last_issue(profile, options):
-    """Read the last preset check without making a provider request from the UI."""
+    """Read the last source check without making a provider request from the UI."""
     server = _server
     if server is None or server.profile != profile:
         return None
     source, issue = server.last_check
-    return issue if source and source == preset(options) else None
+    return issue if source and source == source_for(options) else None
 
 
 def _path(key, source):
-    token = hmac.digest(key.encode(), b"AniBase RSS/" + source.key.encode(), "sha256").hex()
+    identifier = f"{source.key}/{source.url}" if source.key == rss_sources.CUSTOM else source.key
+    token = hmac.digest(key.encode(), b"AniBase RSS/" + identifier.encode(), "sha256").hex()
     return f"/rss/{token}"
 
 
@@ -39,8 +51,9 @@ def _download(url):
     from anibase.desktop.rss_matching import MAX_BYTES
 
     deadline = time.monotonic() + 10
-    with safe_provider_get(url, allowed_hosts=("subsplease.org",), stream=True, timeout=6,
-                           max_redirects=0, deadline=deadline) as response:
+    allowed_hosts = ("subsplease.org",) if any(source.url == url for source in rss_sources.MANUAL_PRESETS) else None
+    with safe_provider_get(url, allowed_hosts=allowed_hosts, stream=True, timeout=6,
+                           max_redirects=0 if allowed_hosts else 3, deadline=deadline, https_only=True) as response:
         if response.status_code == 429:
             raise _RateLimited(response.headers.get("Retry-After", ""))
         if response.status_code != 200:
@@ -71,6 +84,7 @@ class _Feed(HTTPServer):
         self.key = key
         self.cache = {}
         self.retry = 0
+        self.retry_source = None
         self.last_check = (None, None)
         super().__init__(("127.0.0.1", _PORT), _Handler)
 
@@ -87,20 +101,23 @@ class _Feed(HTTPServer):
         from anibase.desktop.download_configuration import _read_state
 
         if companions._is_enabled(self.profile):
-            return preset(_read_state(self.profile).get("options", {}))
+            return source_for(_read_state(self.profile).get("options", {}))
         return None
 
     def render(self, source):
-        from anibase.desktop import rss_matching, subscriptions
+        from anibase.desktop import custom_rss, rss_matching, subscriptions
 
+        is_preset = source in rss_sources.MANUAL_PRESETS
+        adapter = rss_matching if is_preset else custom_rss
         now = time.monotonic()
-        expires, items = self.cache.get(source.key, (0, None))
+        expires, items = self.cache.get(source, (0, None))
         if now >= expires:
-            if now < self.retry:
+            if source == self.retry_source and now < self.retry:
                 raise ValueError("RSS temporarily unavailable.")
+            self.retry_source = source
             self.retry = now + 60
             try:
-                items = rss_matching.read_items(_download(source.url))
+                items = adapter.read_items(_download(source.url))
             except _RateLimited as error:
                 self.last_check = (source, "rate_limited")
                 self.retry = now + error.delay
@@ -109,16 +126,21 @@ class _Feed(HTTPServer):
                 self.last_check = (source, "unavailable")
                 raise
             self.last_check = (source, None)
-            self.cache[source.key] = now + 300, items
+            self.cache = {source: (now + 300, items)}
             self.retry = 0
         links = subscriptions._read(self.profile)
         if not any(link["phase"] == "active" for link in links):
-            return rss_matching.render(items, [], None)
+            return adapter.render(items, [], None)
         from anibase.desktop.import_recovery import remember_matches
 
         matches = {}
         with series_api(self.port, self.key, self.profile / "sonarr") as call:
-            data = rss_matching.render(items, links, call, resolution=source.resolution, matches=matches)
+            if is_preset:
+                data = rss_matching.render(items, links, call, resolution=source.resolution, matches=matches)
+            else:
+                data = custom_rss.render(items, links, call)
+        if subscriptions._read(self.profile) != links:
+            raise ValueError("Subscriptions changed during the feed check.")
         if matches:
             remember_matches(self.profile, source, matches)
         return data
@@ -157,7 +179,7 @@ def ensure(profile, port, key, source):
                 _server = _Feed(profile, port, key)
             except OSError as error:
                 raise companions.CompanionSetupError(f"Port {_PORT} is unavailable. Check Automatic Downloads.") from error
-            threading.Thread(target=_server.serve_forever, args=(0.1,), name="rss-preset", daemon=True).start()
+            threading.Thread(target=_server.serve_forever, args=(0.1,), name="downloads-rss", daemon=True).start()
         if (_server.profile, _server.port, _server.key) != (profile, port, key):
             raise companions.CompanionSetupError("Restart Automatic Downloads before changing profiles.")
         return f"http://127.0.0.1:{_server.server_port}{_path(key, source)}"

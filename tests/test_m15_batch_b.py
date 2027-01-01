@@ -119,6 +119,39 @@ class RuntimeTests(unittest.TestCase):
             key_file = root / "data/complete/sonarr-api-key.json"
             self.assertTrue(json.loads(key_file.read_text())["encrypted"])
 
+    def test_legacy_rss_must_be_suspended_before_the_download_client_starts(self):
+        from anibase.desktop import download_configuration as config
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install_companions(root)
+            profile = root / "data/complete"
+            (profile / "sonarr").mkdir(parents=True)
+            (profile / "sonarr/sonarr.db").touch()
+            (profile / "enabled.json").write_text(json.dumps({"schema": 1, "legal_notice_accepted": True}))
+            options = {"rss_url": "https://example.com/feed"}
+            config._write_state(profile, {"schema": 1, "configured": True, "options": options})
+            events = []
+
+            def spawn(args, **_kwargs):
+                events.append("sonarr" if any(str(arg).startswith("-data=") for arg in args) else "qbittorrent")
+                return Mock(**{"poll.return_value": None})
+
+            with patch.object(companions, "get_application_dir", return_value=str(root)), \
+                 patch.object(companions, "get_user_data_dir", return_value=str(root / "data")), \
+                 patch("anibase.crypto._get_vault_key_path", return_value=str(root / "data/.vault_key")), \
+                 patch.object(companions, "_available", return_value=True), \
+                 patch.object(companions, "popen_hidden_subprocess", side_effect=spawn), \
+                 patch.object(config.rss_bridge, "ensure"), patch.object(config, "resume_pending_setup"), \
+                 patch.object(config, "validate_saved_storage", return_value=options), \
+                 patch.object(config, "guard_legacy_rss", side_effect=companions.CompanionSetupError("guard failed")) as guard:
+                with self.assertRaisesRegex(companions.CompanionSetupError, "guard failed"):
+                    companions.start()
+                self.assertEqual(events, ["sonarr"])
+                guard.side_effect = lambda *_: events.append("guarded")
+                self.assertTrue(companions.start())
+                self.assertEqual(events, ["sonarr", "sonarr", "guarded", "qbittorrent"])
+
     def test_restart_crashed_companion_and_stop_only_owned_processes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

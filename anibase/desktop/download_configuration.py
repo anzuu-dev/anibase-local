@@ -22,6 +22,7 @@ from anibase.integrations.sonarr import (
     SonarrDiagnosticError,
     configure_sonarr,
     probe_sonarr,
+    suspend_legacy_rss,
     update_release_profile,
 )
 from anibase.settings import get_settings_library_paths, load_settings
@@ -41,10 +42,16 @@ _LOCK = threading.Lock()
 _STATE = {"state": "idle", "message": ""}
 _RESUME_ATTEMPTED = False
 _SUBSCRIPTION_ACTIVE = False
+_SUBSCRIPTION_GENERATION = 0
+_SUBSCRIPTION_READS = threading.BoundedSemaphore(4)
 
 
 class DownloadConfigurationError(Exception):
     pass
+
+
+class SubscriptionReadBusy(DownloadConfigurationError):
+    """A read could not obtain a current snapshot."""
 
 
 def _read_state(profile):
@@ -165,12 +172,28 @@ def validate_saved_storage(profile):
         return options
 
 
+def legacy_rss_needs_guard(profile):
+    return (profile / "sonarr" / "sonarr.db").is_file() and not _read_state(profile).get("matched_rss")
+
+
+def guard_legacy_rss(profile, port, key):
+    try:
+        deadline = time.monotonic() + 25
+        _wait_for_sonarr(port, key, profile, min(deadline, time.monotonic() + 20))
+        suspend_legacy_rss(port, key, profile, deadline)
+    except (DownloadConfigurationError, SonarrDiagnosticError) as error:
+        message = "Could not suspend the previous RSS source. Retry Automatic Downloads setup."
+        _set_progress("error", message)
+        raise companions.CompanionSetupError(message) from error
+
+
 def _set_progress(state, message="", *, storage_error=False):
     with _LOCK:
         _STATE.update(state=state, message=message, storage_error=storage_error)
 
 
 def _enqueue(job, args, state):
+    global _SUBSCRIPTION_GENERATION
     with _LOCK:
         if _SUBSCRIPTION_ACTIVE or _STATE["state"] in ("setting_up", "pausing"):
             return False
@@ -179,6 +202,7 @@ def _enqueue(job, args, state):
         if not start_background_job(_GROUP, "configuration", 1, job, *args, run_if_stopping=True):
             _STATE.update(previous)
             return False
+        _SUBSCRIPTION_GENERATION += 1
         return True
 
 
@@ -190,24 +214,47 @@ def request_pause():
     return _enqueue(_pause, (), "pausing")
 
 
+def _subscription_connection():
+    profile = companions.profile_path(get_user_data_dir())
+    saved = _read_state(profile)
+    if not saved.get("configured") or not (profile / "enabled.json").is_file():
+        raise DownloadConfigurationError("Enable Automatic Downloads in Settings first.")
+    try:
+        sonarr_path, port, api_key = companions.sonarr_connection()
+    except (OSError, RuntimeError, ValueError) as error:
+        raise DownloadConfigurationError("The managed Sonarr service is unavailable. Check Settings.") from error
+    return profile, saved, (port, api_key, sonarr_path)
+
+
+@contextmanager
+def subscription_read():
+    """Bound concurrent reads and discard results that overlap a profile change."""
+    if not _SUBSCRIPTION_READS.acquire(blocking=False):
+        raise SubscriptionReadBusy("Automatic Downloads is already checking several requests. Try again shortly.")
+    try:
+        with _LOCK:
+            if _SUBSCRIPTION_ACTIVE or _STATE["state"] in ("setting_up", "pausing"):
+                raise SubscriptionReadBusy("A download setting or subscription is changing. Check again shortly.")
+            generation = _SUBSCRIPTION_GENERATION
+        yield _subscription_connection()
+        with _LOCK:
+            if generation != _SUBSCRIPTION_GENERATION:
+                raise SubscriptionReadBusy("Automatic Downloads changed during this check. Try again shortly.")
+    finally:
+        _SUBSCRIPTION_READS.release()
+
+
 @contextmanager
 def subscription_operation():
     """Keep configuration and series mutations from using the same profile concurrently."""
-    global _SUBSCRIPTION_ACTIVE
+    global _SUBSCRIPTION_ACTIVE, _SUBSCRIPTION_GENERATION
     with _LOCK:
         if _SUBSCRIPTION_ACTIVE or _STATE["state"] in ("setting_up", "pausing"):
             raise DownloadConfigurationError("Automatic Downloads is busy. Try again shortly.")
         _SUBSCRIPTION_ACTIVE = True
+        _SUBSCRIPTION_GENERATION += 1
     try:
-        profile = companions.profile_path(get_user_data_dir())
-        saved = _read_state(profile)
-        if not saved.get("configured") or not (profile / "enabled.json").is_file():
-            raise DownloadConfigurationError("Enable Automatic Downloads in Settings first.")
-        try:
-            sonarr_path, port, api_key = companions.sonarr_connection()
-        except (OSError, RuntimeError, ValueError) as error:
-            raise DownloadConfigurationError("The managed Sonarr service is unavailable. Check Settings.") from error
-        yield profile, saved, (port, api_key, sonarr_path)
+        yield _subscription_connection()
     finally:
         with _LOCK:
             _SUBSCRIPTION_ACTIVE = False
@@ -222,7 +269,7 @@ def resume_pending_setup(profile):
         saved = _read_state(profile)
     except DownloadConfigurationError:
         return
-    needs_bridge = rss_bridge.preset(saved.get("options", {})) and not saved.get("matched_rss")
+    needs_bridge = rss_bridge.source_for(saved.get("options", {})) and not saved.get("matched_rss")
     if saved and (needs_bridge or not saved.get("configured")
                   or saved.get("release_profile_revision") != RELEASE_PROFILE_REVISION):
         with _LOCK:
@@ -340,6 +387,7 @@ def _prepare_configuration(profile, options, source):
 
 
 def _configure(options):
+    legacy_direct_rss = False
     try:
         _set_progress("setting_up", "Checking your folders and RSS feed…")
         profile = companions.claim_setup_profile()
@@ -348,6 +396,8 @@ def _configure(options):
         previous = _read_state(profile)
         was_enabled = (profile / "enabled.json").is_file()
         old_options = previous.get("options", {})
+        legacy_direct_rss = bool(previous.get("configured") and not previous.get("matched_rss")
+                                 and rss_bridge.source_for(old_options))
         candidates = iter(rss_sources.candidates(options, old_options))
 
         source = _next_source(candidates)
@@ -373,10 +423,9 @@ def _configure(options):
             state["options"].update(rss_sources.saved_options(alternate, options, old_options))
             state["revision"] = previous.get("revision", 0) + int(state["options"] != old_options)
             _write_state(profile, state)
-            return alternate.url
+            return rss_bridge.ensure(profile, sonarr_port, key, alternate)
 
-        matched = rss_bridge.preset(state["options"])
-        url = rss_bridge.ensure(profile, sonarr_port, key, matched) if matched else source.url
+        url = rss_bridge.ensure(profile, sonarr_port, key, source)
         try:
             configure_sonarr(
                 sonarr_port, key, sonarr_profile, folders, url, qbit_port, USERNAME,
@@ -388,23 +437,22 @@ def _configure(options):
             rejected = isinstance(error, rss_sources.SourceError) or error.code == "sonarr_rss_rejected"
             if (rejected and previous.get("configured")
                     and all(old_options.get(k) == folders[k] for k in ("library_path", "working_path"))):
-                if not was_enabled or rss_sources.describe(old_options)["unavailable"]:
+                if not legacy_direct_rss and (not was_enabled or rss_sources.describe(old_options)["unavailable"]):
                     companions.deactivate()
                 _write_state(profile, previous)
-                if not rss_bridge.preset(old_options):
-                    rss_bridge.stop()
-                _set_progress("idle", "The RSS source was rejected. Your previous configuration was kept.")
+                if legacy_direct_rss:
+                    _set_progress("error", "Downloads were paused. Choose a compatible RSS feed and retry setup.")
+                else:
+                    _set_progress("idle", "The RSS source was rejected. Your previous configuration was kept.")
                 return
             raise
         if is_shutdown_requested() or not companions.companions_running():
             raise DownloadConfigurationError("Setup was interrupted. Start the managed services and retry.")
-        if matched:
-            state["matched_rss"] = True
-        else:
-            rss_bridge.stop()
+        state["matched_rss"] = True
         state["configured"] = True
         state["release_profile_revision"] = RELEASE_PROFILE_REVISION
         _write_state(profile, state)
+        legacy_direct_rss = False
         _set_progress("configured")
     except DownloadPathError as error:
         _set_progress("error", str(error), storage_error=True)
@@ -414,6 +462,10 @@ def _configure(options):
     except Exception:
         app_log("Automatic Downloads setup failed while preparing the managed profile.", "WARN")
         _set_progress("error", "Could not apply Automatic Downloads settings. Check the managed services and retry.")
+    finally:
+        if legacy_direct_rss:
+            # Do not leave an old direct indexer running after an incomplete upgrade.
+            companions.deactivate()
 
 
 def _pause():

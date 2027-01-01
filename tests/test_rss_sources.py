@@ -201,8 +201,8 @@ class SourcePersistenceTests(unittest.TestCase):
             (profile / "enabled.json").touch()
 
             def apply(*args, next_feed):
-                self.assertEqual(args[4], FIRST.url)
-                self.assertEqual(next_feed(), SECOND.url)
+                self.assertEqual(args[4], "http://127.0.0.1/rss/first")
+                self.assertEqual(next_feed(), "http://127.0.0.1/rss/second")
                 args[-1]("indexer_id", 42)
 
             with patch.object(rss, "APPROVED", PRESETS), \
@@ -215,10 +215,12 @@ class SourcePersistenceTests(unittest.TestCase):
                  patch.object(companions, "setup_connection", return_value=(profile, 18882, "test", 18881, "pw")), \
                  patch.object(companions, "companions_running", return_value=True), \
                  patch.object(config, "_wait_for_sonarr"), patch.object(config, "configure_qbittorrent"), \
+                 patch.object(config.rss_bridge, "ensure", side_effect=lambda *args: f"http://127.0.0.1/rss/{args[-1].key}"), \
                  patch.object(config, "configure_sonarr", side_effect=apply) as configure:
                 config._configure({**folders, "rss_source": "auto"})
                 saved = config._read_state(profile)
                 self.assertTrue(saved["configured"])
+                self.assertTrue(saved["matched_rss"])
                 self.assertEqual(saved["options"]["rss_active"], "second")
                 self.assertEqual(saved["options"]["rss_url"], SECOND.url)
                 self.assertEqual(saved["resources"]["indexer_id"], 42)

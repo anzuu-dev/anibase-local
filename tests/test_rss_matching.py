@@ -126,6 +126,12 @@ class MatchingTests(unittest.TestCase):
             self.assertEqual(self.render(name)[0].findtext("guid"), "anibase-no-matches")
         self.assertEqual(self.render(name)[0].findtext("guid"), "release-1")
 
+    def test_published_before_subscribing_is_held_even_if_air_date_is_new(self):
+        name = "Tantei wa Mou, Shindeiru. S2 - 13 (1080p)"
+        with patch.dict(self.links[0], since="2027-01-01T00:00:00+00:00"), \
+             patch.dict(self.rows[1][-1], airDateUtc="2027-01-02T00:00:00Z"):
+            self.assertEqual(self.render(name)[0].findtext("guid"), "anibase-no-matches")
+
     def test_preserve_source_fields_and_deduplicate(self):
         name = "Black Clover - 183 (1080p)"
         items = self.render(name, name, "Black Clover - 183 (720p)")
@@ -222,3 +228,13 @@ class BridgeTests(unittest.TestCase):
             config.resume_pending_setup(self.profile)
             config.resume_pending_setup(self.profile)
             setup.assert_called_once_with(self.options)
+
+    def test_upgrade_existing_custom_source_once_and_keep_its_url(self):
+        options = {"rss_url": "https://example.com/custom.xml"}
+        config._write_state(self.profile, {"schema": 1, "options": options, "configured": True,
+                                          "release_profile_revision": config.RELEASE_PROFILE_REVISION})
+        with patch.object(config, "_RESUME_ATTEMPTED", False), patch.dict(config._STATE, state="idle"), \
+             patch.object(config, "request_setup") as setup:
+            config.resume_pending_setup(self.profile)
+            config.resume_pending_setup(self.profile)
+            setup.assert_called_once_with(options)

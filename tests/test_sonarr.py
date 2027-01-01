@@ -431,6 +431,7 @@ class DownloadSetupTests(unittest.TestCase):
 
         def provision(*args, next_feed=None):
             self.assertIsNone(next_feed)
+            self.assertEqual(args[4], "http://127.0.0.1/rss/fixture")
             progress = args[-1]
             progress("root_folder_id", 7)
             if sonarr.call_count == 1:
@@ -449,6 +450,7 @@ class DownloadSetupTests(unittest.TestCase):
              patch.object(companions, "companions_running", return_value=True), \
              patch.object(configuration, "_wait_for_sonarr"), \
              patch.object(configuration, "configure_qbittorrent") as qbit, \
+             patch.object(configuration.rss_bridge, "ensure", return_value="http://127.0.0.1/rss/fixture"), \
              patch.object(configuration, "configure_sonarr", side_effect=provision) as sonarr:
             self.assertTrue(configuration.request_setup(options))
             self.assertTrue(join_background_jobs(monotonic() + 4))
@@ -473,7 +475,7 @@ class DownloadSetupTests(unittest.TestCase):
 
         profile = self.base / "complete"
         profile.mkdir()
-        saved = {"schema": 1, "options": {"rss_url": "https://example.com/feed"}, "configured": True,
+        saved = {"schema": 1, "options": {"rss_url": "https://example.com/feed"}, "configured": True, "matched_rss": True,
                  "release_profile_revision": 1,
                  "revision": 3, "resources": {"quality_profile_id": 7, "download_client_id": 9}}
         configuration._write_state(profile, saved)

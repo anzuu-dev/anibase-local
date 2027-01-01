@@ -377,6 +377,8 @@ def start():
     """Start only owned processes; refuse ports already held by other programs."""
     from anibase.desktop import rss_bridge
     from anibase.desktop.download_configuration import (
+        guard_legacy_rss,
+        legacy_rss_needs_guard,
         resume_pending_setup,
         validate_saved_storage,
     )
@@ -397,11 +399,16 @@ def start():
             _MONITOR.start()
         started = []
         try:
+            guard_rss = False
             if not companions_running():
                 options = validate_saved_storage(profile)
-                if source := rss_bridge.preset(options or {}):
+                if source := rss_bridge.source_for(options or {}):
                     rss_bridge.ensure(profile, _PORTS["sonarr"], key, source)
-            for name in ("qbittorrent", "sonarr"):
+                    guard_rss = legacy_rss_needs_guard(profile)
+            order = ("sonarr", "qbittorrent") if guard_rss else ("qbittorrent", "sonarr")
+            for name in order:
+                if guard_rss and name == "qbittorrent":
+                    guard_legacy_rss(profile / "sonarr", _PORTS["sonarr"], key)
                 old = _PROCESSES.get(name)
                 if old is not None and old.poll() is None:
                     continue

@@ -60,7 +60,7 @@ class ImportedPlaybackTests(test_data_sync_b3._IsolatedScannerBase):
 
         with patch.object(constants, "ANIME_PATHS", [self.library_a, self.library_b]), \
              patch.object(subscriptions, "get_user_data_dir", return_value=self.root), \
-             patch.object(subscriptions, "subscription_operation", operation), \
+             patch.object(subscriptions, "subscription_read", operation), \
              patch.object(subscriptions, "series_api", sonarr_api), \
              patch("anibase.web.api.subscription_routes.companion_bundle", return_value=True), \
              patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}), \

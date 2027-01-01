@@ -7,6 +7,7 @@ from anibase.desktop import rss_sources, subscriptions
 from anibase.desktop.companions import companion_bundle, sonarr_status
 from anibase.desktop.download_configuration import (
     DownloadConfigurationError,
+    SubscriptionReadBusy,
     configuration_status,
     preflight_setup,
     request_pause,
@@ -164,6 +165,8 @@ def _detail_operation(operation, body):
         return jsonify(ok=True, **result)
     except (BadData, ValueError):
         return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)
+    except SubscriptionReadBusy as error:
+        return json_error("subscription_read_busy", str(error), 409)
     except (DownloadConfigurationError, DownloadPathError, subscriptions.SubscriptionError) as error:
         return json_error("subscription_conflict", str(error), 409)
     except SonarrDiagnosticError as error:

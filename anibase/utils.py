@@ -1232,6 +1232,7 @@ def safe_provider_get(
     stream: bool = False,
     requester=None,
     deadline=None,
+    https_only: bool = False,
 ):
     """Perform an external HTTP GET with per-hop SSRF validation, IP pinning, and cookie stripping."""
     from urllib.parse import urljoin
@@ -1248,6 +1249,8 @@ def safe_provider_get(
     )
     if not is_valid:
         raise ValueError(err_msg or "External URL is not allowed.")
+    if https_only and urlparse(current_url).scheme != "https":
+        raise ValueError("External URL must use HTTPS.")
 
     http_get = _get_safe_public_http_session().get if use_pinned_session else target_requester
 
@@ -1286,6 +1289,8 @@ def safe_provider_get(
                 pass
 
         next_url = urljoin(current_url, location.strip())
+        if https_only and urlparse(next_url).scheme != "https":
+            raise ValueError("External redirect must use HTTPS.")
         hop_valid, safe_next_url, hop_err = validate_external_provider_url(
             next_url,
             allowed_hosts=allowed_hosts,

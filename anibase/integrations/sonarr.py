@@ -375,6 +375,26 @@ def update_release_profile(port, api_key, profile, profile_id, deadline):
         _update_configuration(call, "config/mediamanagement", {"downloadPropersAndRepacks": "doNotPrefer"})
 
 
+def suspend_legacy_rss(port, api_key, profile, deadline):
+    """Disable the previous managed indexer before the download client starts."""
+    flags = ("enableRss", "enableAutomaticSearch", "enableInteractiveSearch")
+    with _configuration_api(port, api_key, deadline) as (call, _):
+        _verify_identity(call("system/status"), profile)
+        indexers = _records(call("indexer"))
+        current = _managed_record(indexers, "AniBase RSS")
+        if any(row is not current and any(row.get(flag) for flag in flags) for row in indexers):
+            raise SonarrDiagnosticError("sonarr_setup_conflict")
+        if not current or not any(current.get(flag) for flag in flags):
+            return
+        if current.get("implementation") != "TorrentRssIndexer":
+            raise SonarrDiagnosticError("sonarr_setup_conflict")
+        endpoint = f"indexer/{_record_id(current)}"
+        call(endpoint, method="PUT", data={**current, **dict.fromkeys(flags, False)}, expect_json=False)
+        confirmed = call(endpoint)
+        if not isinstance(confirmed, dict) or any(confirmed.get(flag) is not False for flag in flags):
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+
+
 def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_username,
                      qbit_password, category, deadline, record_progress, *, next_feed=None):
     """Reconcile owned entries. An uncertain write is discovered by the next attempt."""

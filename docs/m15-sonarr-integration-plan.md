@@ -241,6 +241,22 @@ Angka tiap baris menghitung entri dalam feed itu. Episode dapat muncul di bebera
 
 **Regresi.** Sebanyak 101 tes terarah lulus dengan pengujian browser aktif. Pemeriksaan proyek lulus 3/3 dengan 870 tes, termasuk 5 yang dilewati pada konfigurasi standar. Untuk mengulangi tes dialog dengan Playwright, jalankan `ANIBASE_BROWSER_TESTS=1 python -m unittest tests.test_sonarr_subscriptions.SubscriptionBrowserTests`. Gunakan `PLAYWRIGHT_EXECUTABLE_PATH` untuk memilih Chromium yang sudah terpasang. Uji empat tema di lebar 390 dan 1440 piksel juga lulus, termasuk peringatan feed dan pemulihan setelah gangguan sementara.
 
+### M15.1 Batch 2 — batas episode baru untuk semua RSS
+
+Custom RSS sekarang diperiksa lewat adapter loopback yang sama dengan preset. AniBase meminta Sonarr mencocokkan judul Custom RSS ke satu episode reguler dari season aktif. Entri harus punya tanggal publikasi, ukuran, dan tautan torrent. Kedua jalur menahan rilis yang terbit sebelum Subscribe atau memiliki tanggal tayang sebelum Subscribe. Jika waktu tayang belum tercatat, waktu publikasi RSS menjadi acuan. Entri yang sudah memiliki file dan paket episode dilewati.
+
+Saat profil lama diperbarui, AniBase menonaktifkan indexer langsung sebelum menyalakan klien unduhan, lalu mengubah URL indexer yang sama ke adapter lokal. Jika sumber lama tidak dapat diaktifkan dengan filter, unduhan dijeda dan konfigurasi disimpan untuk Retry.
+
+Pada replay Linux dengan Sonarr 4.0.20.3014, dua sinkronisasi RSS menuju Torrent Blackhole mengambil episode 1 dan 2 pada konfigurasi langsung. Melalui adapter, preset, Custom RSS, dan upgrade indexer lama masing-masing hanya mengambil episode 2 satu kali. Episode 1 sudah dipantau di katalog sintetis, tetapi tanggal tayangnya lebih lama dari Subscribe. Pada replay Subscribe ulang, Sonarr mempertahankan ID seri dan hanya mengambil episode 3 setelah melewati dua episode sebelum batas baru.
+
+### M15.1 Batch 3 — respons dialog dan pemulihan
+
+Pembacaan status dan pencarian seri tidak lagi mengambil kunci operasi Subscribe, Unsubscribe, Pause, atau Setup. AniBase membatasi pembacaan serentak dan mengabaikan hasil yang sudah kedaluwarsa ketika konfigurasi atau langganan berubah selama pemeriksaan.
+
+Dialog Subscribe dapat langsung dibuka. Pemeriksaan yang sudah tidak relevan dibatalkan saat dialog ditutup atau pengguna memulai tindakan lain. Pesan membedakan sumber rilis yang bermasalah, transfer yang tertahan, impor yang gagal, dan folder library yang tidak tersedia. Tindakan menuju Settings atau Library Folders muncul sesuai kondisi yang dilaporkan.
+
+Tes konkurensi menahan respons Sonarr dan memverifikasi bahwa API Pause menerima permintaan dengan HTTP 202. Chromium memverifikasi respons terlambat, konfirmasi Unsubscribe, navigasi keyboard, dan tampilan status pada empat tema di lebar 320, 390, dan 1440 piksel.
+
 ## 5. Proses lokal yang dikelola AniBase
 
 ### Paket pendamping

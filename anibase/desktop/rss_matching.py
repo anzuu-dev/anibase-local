@@ -27,13 +27,26 @@ def _info_hash(item):
     if (not link.startswith("magnet:?") or len(link) > 8192 or not 0 < len(guid) <= 256
             or not re.fullmatch(r"\d{1,6}(?:\.\d+)? [MGT]iB", size)):
         return None
+    date = publication_date(item)
+    return magnet_hash(link) if date else None
+
+
+def publication_date(item):
     try:
-        fields = parse_qs(link[8:], max_num_fields=80, keep_blank_values=True)
         date = parsedate_to_datetime(item.findtext("pubDate", ""))
     except (ValueError, OverflowError):
         return None
-    if (date.tzinfo is None or fields.keys() - {"xt", "dn", "xl", "tr"}
-            or len(fields.get("xt", [])) != 1):
+    return date if date.tzinfo is not None else None
+
+
+def magnet_hash(link, *, preset=True):
+    if not link.startswith("magnet:?") or len(link) > 8192 or any(ord(char) < 32 for char in link):
+        return None
+    try:
+        fields = parse_qs(link[8:], max_num_fields=80, keep_blank_values=True)
+    except ValueError:
+        return None
+    if len(fields.get("xt", [])) != 1 or (preset and fields.keys() - {"xt", "dn", "xl", "tr"}):
         return None
     match = _HASH.fullmatch(fields["xt"][0])
     if not match:
@@ -42,14 +55,18 @@ def _info_hash(item):
     return base64.b32decode(value) if len(value) == 32 else bytes.fromhex(value)
 
 
-def read_items(xml):
+def read_rss_items(xml):
     if len(xml) > MAX_BYTES or b"\0" in xml or b"<!DOCTYPE" in xml.upper():
         raise ValueError("Invalid RSS document.")
     root = ET.fromstring(xml.decode("utf-8-sig"))
     items = root.findall("channel/item")
     if root.tag != "rss" or not 0 < len(items) <= 200:
         raise ValueError("Unexpected RSS format.")
-    valid = [(item, digest) for item in items if (digest := _info_hash(item))]
+    return items
+
+
+def read_items(xml):
+    valid = [(item, digest) for item in read_rss_items(xml) if (digest := _info_hash(item))]
     if not valid:
         raise ValueError("No valid RSS entries.")
     return valid
@@ -94,6 +111,11 @@ def _catalog(call, links):
     return aliases, active
 
 
+def eligible_release(row, since, published):
+    return (row.get("monitored") is True and not row.get("hasFile")
+            and _future(row, since) and (published is None or published >= since))
+
+
 def _resolve(matches, number, rows):
     seasons = {season for _, season in matches if season is not None}
     if len(seasons) > 1:
@@ -136,16 +158,11 @@ class ReleaseMatcher:
         if sid not in self.episodes:
             self.episodes[sid] = _records(self.call("episode", query={"seriesId": sid}))
         row = _resolve(hits, int(match[2]), self.episodes[sid])
-        if (not row or row.get("seriesId") != sid or row.get("monitored") is not True
-                or row.get("hasFile") or (sid, row["seasonNumber"]) not in self.active):
+        if not row or row.get("seriesId") != sid or (sid, row["seasonNumber"]) not in self.active:
             return None
         season, episode = row["seasonNumber"], row["episodeNumber"]
         series, since = self.active[sid, season]
-        if not _future(row, since):
-            return None
-        # Sonarr can monitor an episode before its air date is known. Do
-        # not treat an older item in the feed as a new release in that case.
-        if not row.get("airDateUtc") and published is not None and published < since:
+        if not eligible_release(row, since, published):
             return None
         title = f"[SubsPlease] {series['title']} S{season:02}E{episode:02}{match[3] or ''}{match[4]}"
         # Sonarr's own parser must independently agree on exactly one episode.
@@ -164,8 +181,7 @@ def _releases(items, links, call, resolution):
         guid = item.findtext("guid")
         if guid in seen or info_hash in seen:
             continue
-        result = matcher.resolve(item.findtext("title", ""),
-                                 published=parsedate_to_datetime(item.findtext("pubDate")))
+        result = matcher.resolve(item.findtext("title", ""), published=publication_date(item))
         if result:
             title, row, quality = result
             identity = (row["seriesId"], row["seasonNumber"], row["episodeNumber"], quality)

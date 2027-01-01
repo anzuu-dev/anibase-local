@@ -33,17 +33,21 @@
     let setupInitialized = false;
     let setupState = '';
     let syncSource;
+    let dialogRevision = 0;
+    let readRequest;
 
-    async function post(action, payload = {}) {
+    async function post(action, payload = {}, signal) {
         let response, data;
         try {
             response = await fetch(root.dataset[action + 'Url'], {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-Action-Token': root.dataset.actionToken },
                 body: JSON.stringify({ detail: root.dataset.subscriptionDetail, ...payload }),
+                signal,
             });
             data = await response.json();
-        } catch {
+        } catch (error) {
+            if (signal?.aborted) throw error;
             throw new Error('Could not reach AniBase. Check your connection and try again.');
         }
         if (!response.ok || !data.ok) {
@@ -52,6 +56,27 @@
             throw error;
         }
         return data;
+    }
+
+    function stopPolling() {
+        window.clearTimeout(poll);
+        poll = undefined;
+        readRequest?.abort();
+    }
+
+    async function read(action, payload) {
+        readRequest?.abort();
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(new DOMException(
+            'Automatic Downloads took too long to respond. Check again shortly.', 'TimeoutError'
+        )), 28000);
+        readRequest = controller;
+        try {
+            return await post(action, payload, controller.signal);
+        } finally {
+            window.clearTimeout(timeout);
+            if (readRequest === controller) readRequest = undefined;
+        }
     }
 
     function announce(text, error = false) {
@@ -72,7 +97,7 @@
             const current = () => timer === poll && !busy && dialog.open && !document.hidden && confirmation.hidden;
             if (!current()) return;
             try {
-                const next = await post('status', { include_import: true });
+                const next = await read('status', { include_import: true });
                 if (!current()) return;
                 if (!pending && message.getAttribute('role') !== 'alert'
                         && JSON.stringify(next) === JSON.stringify(lastData)) {
@@ -81,7 +106,11 @@
                 }
                 render(next);
             } catch (error) {
-                if (!current()) return;
+                if (!current() || error.name === 'AbortError') return;
+                if (error.code === 'subscription_read_busy') {
+                    watchTransfer(2000);
+                    return;
+                }
                 announce(error.message, true);
                 if (error.code !== 'invalid_detail_choice') watchTransfer(Math.min(60000, delay * 2));
             }
@@ -132,6 +161,8 @@
         manage.hidden = true;
         setup.hidden = true;
         progress.hidden = !['active', 'adding', 'removing', 'needs_attention'].includes(state);
+        progress.textContent = state === 'removing' ? 'Retry Unsubscribe'
+            : ['adding', 'needs_attention'].includes(state) ? 'Retry Subscribe' : 'Check Status';
         remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
         play.hidden = true;
         play.removeAttribute('href');
@@ -154,7 +185,7 @@
                 manage.hidden = false;
                 announce(data.feed_issue === 'rate_limited'
                     ? 'The release source is limiting requests. Sonarr will retry automatically.'
-                    : 'The last feed check failed. Your subscription is active and Sonarr will retry.', true);
+                    : 'Could not read the release feed. Check your connection or review the release source in Settings.', true);
             } else if (imported?.state === 'available') {
                 announce(`Episode ${imported.episode} is ready to play.`);
             } else if (imported?.state === 'downloading') {
@@ -163,18 +194,25 @@
                 announce(`The download for episode ${imported.episode} is paused.`);
             } else if (imported?.state === 'blocked') {
                 manage.hidden = false;
-                announce(`Episode ${imported.episode} is on hold. AniBase will check again automatically.`, true);
+                const recovery = {
+                    import_blocked: 'Sonarr could not import it. Check that the library folder is available and has free space.',
+                    download_failed: 'The download failed. Check Automatic Downloads in Settings.',
+                    download_warning: 'The download needs attention. Check Automatic Downloads in Settings.',
+                };
+                announce(`Episode ${imported.episode} is on hold. ${recovery[imported.reason] || 'AniBase will check again automatically.'}`, true);
             } else if (imported?.state === 'queued') {
-                announce(imported.progress_percent > 0
-                    ? `Waiting for episode ${imported.episode} to resume. You can close this window.`
+                announce(imported.reason === 'transfer_waiting' || imported.progress_percent > 0
+                    ? `Waiting for the download of episode ${imported.episode} to resume. You can close this window.`
                     : `Episode ${imported.episode} is queued.`);
             } else if (imported?.state === 'importing') {
                 announce(`Importing episode ${imported.episode} into your library…`);
             } else if (imported?.state === 'indexing') {
                 announce(`Episode ${imported.episode} was imported. Adding it to your library index…`);
             } else if (imported?.state === 'library_unavailable') {
+                settings.hidden = false;
                 announce('The library folder is unavailable. Reconnect it and check again.', true);
             } else if (imported?.state === 'unavailable') {
+                manage.hidden = false;
                 announce('Could not check your downloads. Try again shortly.', true);
             } else if (Number.isInteger(imported?.next_episode) && Date.parse(imported.airs_at) > Date.now()) {
                 const airing = new Date(imported.airs_at).toLocaleString('en-US', {
@@ -189,13 +227,13 @@
                 : data.also_monitored ? 'Unsubscribed. Other subscribed seasons are still monitored.'
                 : 'Unsubscribed. Existing downloads and library files are kept.');
         } else if (['adding', 'removing'].includes(state) && Date.now() - pendingSince >= 30000) {
-            announce('This change is taking longer than expected. Select Check Status to retry.', true);
+            announce(`This change is taking longer than expected. Select ${progress.textContent} to try again.`, true);
         } else if (state === 'adding') {
             announce('Preparing your subscription…');
         } else if (state === 'removing') {
             announce('Stopping your subscription…');
         } else if (state === 'needs_attention') {
-            announce('Monitoring is off. Select Check Status to try restoring it.', true);
+            announce('Monitoring is off. Select Retry Subscribe to try restoring it.', true);
         } else if (state === 'disabled') {
             renderSetup(data);
         } else {
@@ -234,35 +272,44 @@
         choice.elements.series.focus();
     }
 
-    async function subscribe(payload) {
+    async function subscribe(payload, current) {
         const data = await post('subscribe', payload);
+        if (!current()) return;
         render(data);
-        if (data.state === 'active' && dialog.open) {
-            render(await post('status', { include_import: true }));
+        if (data.state === 'active') {
+            await checkStatus(current);
         }
     }
 
-    async function lookup(query = '') {
+    async function lookup(query, current) {
         announce('Looking for a matching series…');
-        const result = await post('lookup', { query });
-        if (!dialog.open) return;
+        const result = await read('lookup', { query });
+        if (!current()) return;
         if (result.resolved && !query) {
             const [tvdb, season] = result.resolved;
-            return subscribe({ choice: result.candidates.find(row => row.tvdb_id === tvdb).choice, season });
+            return subscribe({ choice: result.candidates.find(row => row.tvdb_id === tvdb).choice, season }, current);
         }
-        if (result.saved && !query) return subscribe({});
+        if (result.saved && !query) return subscribe({}, current);
         showChoices(result.candidates);
     }
 
-    async function refreshSetup(attempts = 40) {
-        const current = await post('status', { include_import: true });
-        render(current);
-        if (!dialog.open) return;
-        if (['idle', 'inactive'].includes(current.state)) {
-            await lookup();
-        } else if (current.state === 'disabled' && ['setting_up', 'starting', 'pausing'].includes(setupState)) {
+    async function checkStatus(current) {
+        const data = await read('status', { include_import: true });
+        if (!current()) return;
+        render(data);
+        return data;
+    }
+
+    async function refreshSetup(current, attempts = 40) {
+        const data = await checkStatus(current);
+        if (!data) return;
+        if (['idle', 'inactive'].includes(data.state)) {
+            await lookup('', current);
+        } else if (data.state === 'disabled' && ['setting_up', 'starting', 'pausing'].includes(setupState)) {
             if (attempts > 0) {
-                poll = window.setTimeout(() => run(() => refreshSetup(attempts - 1)), 1500);
+                poll = window.setTimeout(() => {
+                    if (current()) run(next => refreshSetup(next, attempts - 1));
+                }, 1500);
             } else {
                 announce('Setup is still running. Check its status to continue.');
                 progress.hidden = false;
@@ -272,15 +319,17 @@
 
     async function run(action) {
         if (busy) return;
-        window.clearTimeout(poll);
-        poll = undefined;
+        stopPolling();
+        const revision = dialogRevision;
+        const current = () => dialog.open && revision === dialogRevision;
         busy = true;
         dialog.setAttribute('aria-busy', 'true');
         const controls = [...dialog.querySelectorAll('input, select, button:not([aria-label="Close"])')];
         controls.forEach(control => { control.disabled = true; });
         try {
-            await action();
+            await action(current);
         } catch (error) {
+            if (!current() || error.name === 'AbortError') return;
             if (['missing_companions', 'invalid_companion_bundle'].includes(error.code)) {
                 state = 'unavailable';
                 search.hidden = true;
@@ -292,14 +341,20 @@
             confirmation.hidden = true;
             actions.hidden = false;
             progress.hidden = false;
-            if (error.code !== 'invalid_detail_choice') watchTransfer(5000);
-            if (!['adding', 'removing', 'active', 'disabled', 'unavailable'].includes(state)) search.hidden = false;
+            if (error.code?.startsWith('sonarr_') || error.code === 'subscription_conflict') manage.hidden = false;
+            if (error.code !== 'invalid_detail_choice') watchTransfer(error.code === 'subscription_read_busy' ? 2000 : 5000);
+            if (['idle', 'inactive'].includes(lastData?.state) && state !== 'unavailable') search.hidden = false;
         } finally {
             dialog.removeAttribute('aria-busy');
             controls.forEach(control => { control.disabled = false; });
             syncSource?.();
             busy = false;
-            if (dialog.open) {
+            if (dialog.open && !current()) {
+                run(async next => {
+                    const data = await checkStatus(next);
+                    if (data && ['idle', 'inactive'].includes(data.state)) progress.hidden = false;
+                });
+            } else if (current()) {
                 if (!choice.hidden) choice.elements.series.focus();
                 else if (!search.hidden && candidates.length === 0) search.elements.query.focus();
             }
@@ -307,13 +362,15 @@
     }
 
     open.addEventListener('click', () => {
-        if (!dialog.open) dialog.showModal();
+        if (dialog.open) return;
+        dialogRevision += 1;
+        dialog.showModal();
+        announce('Checking subscription…');
         run(refreshSetup);
     });
     dialog.addEventListener('close', () => {
         if (dialog.open) return;
-        window.clearTimeout(poll);
-        poll = undefined;
+        stopPolling();
         if (!confirmation.hidden) render(lastData);
         open.focus({ preventScroll: true });
     });
@@ -322,21 +379,22 @@
     });
     search.addEventListener('submit', event => {
         event.preventDefault();
-        run(() => lookup(search.elements.query.value.trim()));
+        run(current => lookup(search.elements.query.value.trim(), current));
     });
     setup.addEventListener('submit', event => {
         event.preventDefault();
         const payload = window.AniBaseRssSources.payload(setup);
-        run(async () => {
+        run(async current => {
             const action = ['error', 'incomplete'].includes(setupState) ? 'retry' : 'enable';
             await post(action, payload);
+            if (!current()) return;
             announce('Setting up Automatic Downloads…');
-            await refreshSetup();
+            await refreshSetup(current);
         });
     });
-    setup.querySelector('[data-subscription-browse]').addEventListener('click', () => run(async () => {
+    setup.querySelector('[data-subscription-browse]').addEventListener('click', () => run(async current => {
         const { path } = await post('folder');
-        if (path) {
+        if (path && current()) {
             setup.elements.working_path.value = path;
             setup.elements.working_path.title = path;
         }
@@ -344,12 +402,11 @@
     choice.elements.series.addEventListener('change', fillSeasons);
     choice.addEventListener('submit', event => {
         event.preventDefault();
-        run(() => subscribe({ choice: candidates[Number(choice.elements.series.value)].choice,
-            season: Number(choice.elements.season.value) }));
+        run(current => subscribe({ choice: candidates[Number(choice.elements.series.value)].choice,
+            season: Number(choice.elements.season.value) }, current));
     });
     remove.addEventListener('click', () => {
-        window.clearTimeout(poll);
-        poll = undefined;
+        stopPolling();
         actions.hidden = true;
         confirmation.hidden = false;
         meter.hidden = true;
@@ -360,19 +417,29 @@
         render(lastData);
         remove.focus();
     });
-    stop.addEventListener('click', () => run(async () => {
+    stop.addEventListener('click', () => run(async current => {
         announce('Stopping your subscription…');
-        render(await post('unsubscribe'));
+        const data = await post('unsubscribe');
+        if (!current()) return;
+        render(data);
         dialog.querySelector('.subscription-dialog-close').focus();
     }));
-    progress.addEventListener('click', () => run(async () => {
-        if (state === 'disabled') return refreshSetup();
-        const current = await post('status', { include_import: true });
-        render(current);
-        if (current.state === 'removing') render(await post('unsubscribe'));
-        else if (['adding', 'needs_attention'].includes(current.state)) await subscribe({});
-        else if (current.state === 'idle') await lookup();
+    progress.addEventListener('click', () => run(async current => {
+        if (state === 'disabled') return refreshSetup(current);
+        const data = await checkStatus(current);
+        if (!data) return;
+        if (data.state === 'removing') {
+            const next = await post('unsubscribe');
+            if (current()) render(next);
+        } else if (['adding', 'needs_attention'].includes(data.state)) {
+            await subscribe({}, current);
+        } else if (['idle', 'inactive'].includes(data.state)) {
+            await lookup('', current);
+        }
     }));
 
-    post('status').then(render).catch(error => announce(error.message, true)).finally(() => { open.disabled = false; });
+    open.disabled = false;
+    read('status').then(data => {
+        if (dialogRevision === 0) render(data);
+    }).catch(() => {});
 })();
