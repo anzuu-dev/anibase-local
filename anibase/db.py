@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 @contextmanager
@@ -181,6 +181,16 @@ def init_db(db_path=None):
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_library_files_source ON library_files(source_id, available)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_watch_progress (
+                file_id TEXT NOT NULL PRIMARY KEY REFERENCES library_files(id),
+                current_seconds REAL NOT NULL,
+                duration REAL NOT NULL,
+                watched INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                continue_watching INTEGER NOT NULL
+            )
+        """)
 
         # Sinkronisasi skema database: Tambahkan kolom jika menggunakan database versi lama
         cursor = conn.execute("PRAGMA table_info(anime_library)")

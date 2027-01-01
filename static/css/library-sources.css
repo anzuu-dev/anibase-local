@@ -46,3 +46,22 @@
     width: min(100%, 1120px);
     max-height: 70vh;
 }
+
+.library-sources-import {
+    margin-block: 0 24px;
+}
+
+.library-sources-import button {
+    padding: 8px 14px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--v2-ink);
+    color: var(--v2-ink-dark);
+    font: inherit;
+    cursor: pointer;
+}
+
+.library-sources-import button:focus-visible {
+    outline: 2px solid var(--v2-accent);
+    outline-offset: 3px;
+}

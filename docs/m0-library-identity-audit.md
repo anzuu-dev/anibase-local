@@ -1,7 +1,8 @@
 # Library identity audit — Batch A
 
 This audit records the legacy model and the design for its transition. Batches B–D added
-an indexed Library Sources view alongside the existing catalog.
+an indexed Library Sources view alongside the existing catalog. Batch E adds
+watch history import and resume playback to that view.
 
 ## Using Library Sources
 
@@ -16,12 +17,32 @@ When filenames in a folder specify distinct titles and episode numbers, the
 index groups the files by title. Uncertain files in a mixed folder are listed
 under **Unmatched Files**. The entry can play the indexed file with browser
 controls. Codec support depends on the browser. The existing anime detail
-and player still handle watch tracking, subtitles, MAL and Sonarr. The new
-source view does not write watch history or attach Sonarr subscriptions.
+and player still handle subtitles, MAL and Sonarr. Library Sources saves
+new watch progress separately by file ID.
 
-The index updates on full library scans. Batch E covers migrating saved history,
-including cases where a name used to point at several possible files. Batch F
-covers incremental indexing and relinking moved files. Batch G covers reviewing
+## Importing saved watch history
+
+On the host, open **Library Sources** and choose **Import Watch History**.
+The command scans configured anime folders before copying saved progress, completion
+status and Continue Watching entries. It accepts an exact folder and relative file path,
+including older entries recorded under a genre folder. Duplicate matches, unavailable files,
+and movie entries stay in the original watch store. Connect every configured library drive
+before importing. You can retry after paths become available. A retry preserves progress
+already attached to an indexed file.
+
+Before a copy, AniBase saves a verified SQLite snapshot and any existing watch JSON
+mirrors and their backup files in the profile's `library-history-backups` directory.
+The manifest lists each saved file's original name. The import leaves the original
+rows and JSON files available. For offline recovery, close AniBase and make a separate
+copy of the current profile first. Restore the snapshot into a spare profile directory
+using the SQLite backup API, with its watch mirrors from the manifest. Keep any current
+database WAL and SHM files with the current database. They belong to that database and
+should not be paired with the restored snapshot. The snapshot is from before the import
+and predates later playback changes. The regular Settings backup continues to cover
+the legacy watch store. To preserve new Library Sources progress separately, include the
+current SQLite database in a consistent profile backup.
+
+Batch F covers incremental indexing and relinking moved files. Batch G covers reviewing
 and correcting uncertain matches.
 
 ## Current behavior and evidence

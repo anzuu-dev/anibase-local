@@ -1347,7 +1347,8 @@ def _count_anime_episodes(anime_path):
     return counts.get(anime_path, 0), errors
 
 
-def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, progress_callback=None):
+def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, progress_callback=None,
+                     *, import_watch_history=False):
     """Pemindaian penuh seluruh folder anime di latar belakang."""
     if not acquire_library_sync(trigger_label):
         return make_library_sync_skipped_result(trigger_label)
@@ -1388,6 +1389,14 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
                         scan_errors.extend(errors)
                 selected_folders[key] = (name, count)
         total_anime = len(selected_folders)
+        if import_watch_history:
+            if failed_roots or scan_errors or not scan_roots or is_shutdown_requested():
+                return {"ok": False, "reason": "incomplete_scan"}
+            from anibase.library_watch import migrate_history
+            with db_connection() as conn:
+                library_identity.update_inventory(conn, identity_inventory)
+            return {"ok": True, **migrate_history()}
+
         processed_anime = 0
         if progress_callback:
             progress_callback("metadata" if enrich_metadata else "scan", 0, total_anime)
