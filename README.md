@@ -52,9 +52,17 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 | **Metadata & discovery.** Posters, synopses, cast, studios, relations, and airing schedules from AniList, with Jikan and Tenrai as fallbacks.                                         | **ASS/SSA subtitles.** SubtitlesOctopus (WebAssembly) rendering with embedded MKV fonts and Inter fallback.                                                               |
 | **Spotlight search (`Ctrl+K`).** Search titles, studios, voice actors, and quick actions from any page.                                                                               | **AniSkip.** Optional opening and ending skip using AniSkip timestamps.                                                                                                   |
 | **MyAnimeList sync.** Optional OAuth 2.0 progress sync, profile statistics, and an offline queue that replays updates later.                                                          | **Schedule & alerts.** Weekly airing times in your timezone, countdowns, watchlist, and new-episode notifications.                                                        |
-| **Desktop & themes.** Native OS window for Linux and Windows, tray app, four accent themes (Cobalt Blue, Amber Gold, Emerald Jade, Crimson Rose), and optional Discord Rich Presence. | **Local & private.** No account or AniBase server. MyAnimeList tokens are encrypted locally (Windows DPAPI or a local Linux vault key), and LAN access is off by default. |
+| **Desktop & themes.** Native OS window for Linux and Windows, tray app, four accent themes (Cobalt Blue, Amber Gold, Emerald Jade, Crimson Rose), and optional Discord Rich Presence. | **Local & private.** AniBase runs on your device without an AniBase account. MyAnimeList tokens are encrypted locally (Windows DPAPI or a local Linux vault key), and LAN access is off by default. |
 
 <sub>Metadata: AniList with Jikan & Tenrai fallbacks · Subtitles: SubtitlesOctopus (WASM) & Inter fallback · Sync: MyAnimeList OAuth 2.0 & Discord RPC · Storage: SQLite + FTS5</sub>
+
+### Editions
+
+**Standard** is the default build. It includes the local library, player, Auto Import, schedule and optional MyAnimeList sync.
+
+**Complete** adds opt-in Automatic Downloads for subscribed anime seasons through locally managed Sonarr and qBittorrent. Set it up on the host in **Settings → Automatic Downloads** with a library folder, a separate working folder and one public HTTPS torrent RSS feed you are authorized to use. Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
+
+The Complete workflow was verified on Linux with synthetic media. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
 
 ## Get started
 
@@ -77,7 +85,7 @@ On Linux, AniBase opens in **Chromium App mode** by default when a Chromium-base
 
 Open the dashboard from the tray or at **http://127.0.0.1:5000/**. Movies, auto-import, external players, and LAN access are configured in Settings.
 
-Executable releases need no separate Python installation. Windows portable packages include FFmpeg/FFprobe. Internet access is needed to fetch metadata; your media stays on your machine.
+Executable releases need no separate Python installation. Windows portable packages include FFmpeg/FFprobe. The library reads media from your device. Metadata requests, optional online integrations, and enabled BitTorrent downloads use the network.
 
 <details>
 <summary><strong>Playback tips & where your data lives</strong></summary>
@@ -89,7 +97,7 @@ Settings, cache, database, watch history, logs, and temporary files live in:
 - **Windows:** `%LOCALAPPDATA%\AniBase\`
 - **Linux:** `$XDG_DATA_HOME/AniBase`, or `~/.local/share/AniBase` by default.
 
-Set `ANIBASE_USE_PROJECT_RUNTIME=1` before launching to use project-local development data. Keep runtime data and media out of Git and release packages. AniBase is for personal/local use; do not expose its server directly to the public internet.
+Set `ANIBASE_USE_PROJECT_RUNTIME=1` before launching from source to use project-local development data. Keep runtime data and media out of Git and release packages. Limit server access to your own device or a trusted LAN.
 
 </details>
 
@@ -142,7 +150,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\setup_dev.ps1
 python tray_ui.py
 ```
 
-The setup script installs dependencies and checks FFmpeg/FFprobe. Development works with Python 3.10+ on both Linux (with system PyGObject for the tray app) and Windows; release packaging requires Python 3.12.x (or `--allow-python` for local builds). Use `python main.py` to run only the web server.
+The setup script installs dependencies and checks FFmpeg/FFprobe. Development works with Python 3.10+ on Linux and Windows. The Linux tray can use system PyGObject. Use `python main.py` to run only the web server.
 
 </details>
 
@@ -151,36 +159,40 @@ The setup script installs dependencies and checks FFmpeg/FFprobe. Development wo
 <details>
 <summary><strong>Build, validate & recover a package</strong></summary>
 
-Use the development environment above with Python **3.12.x**, PyInstaller **6.11+ (below 7)**, and FFmpeg/FFprobe on `PATH`. Build on the target operating system.
+Run these commands from the repository root in the development environment. Install the build dependencies with `python -m pip install -r requirements-build.txt`. Use Python **3.12.x** for the Linux PyInstaller build and have FFmpeg/FFprobe available. The Windows portable builder cross-compiles locally from Linux with Zig or MinGW and bundles Python **3.12.10** for Windows.
 
 ```bash
 python -m scripts.build_arch_linux --check
-python -m scripts.build_arch_linux v1.6.0           # build Arch Linux folder + ZIP
-python scripts/build_windows.py v1.6.0              # build standalone Windows AniBase.exe ZIP locally
-python scripts/release_check.py
+python -m scripts.build_arch_linux --exe-only
+python -m scripts.build_windows --check
+python -m scripts.build_windows
 ```
 
-Replace `v1.6.0` with your version (or omit it to use `APP_VERSION`). `--check` validates prerequisites without creating output. The release checker inspects the latest executable release; launch it and test playback before distributing.
+Both builders default to `APP_VERSION` in `anibase/constants.py`. Pass a version such as `v2.0.0` to override it. `--check` checks prerequisites without producing a release package.
 
-Output (100% local builds, including `SHA256SUMS.txt` checksum manifests):
+Standard outputs under `releases/` include:
 
-- **Arch Linux** (`scripts/build_arch_linux.py`): `releases/AniBase v<version>/` + `releases/AniBase-<version>-arch-linux-x86_64.zip` + `SHA256SUMS.txt`
-- **Windows** (`scripts/build_windows.py`): `releases/AniBase-<version>-win64.zip` (native `AniBase.exe` + Python 3.12 Embeddable + FFmpeg/FFprobe) + `SHA256SUMS.txt`
+- **Arch Linux** — `AniBase v<version>/` and `AniBase-v<version>-arch-linux-x86_64.zip`.
+- **Windows** — `AniBase-v<version>-win64.zip` with `AniBase.exe`, Python and FFmpeg/FFprobe.
+- **Checksums** — an archive-specific `.sha256` file and `SHA256SUMS.txt`.
 
-**Compilation succeeded, but packaging failed?** Reuse `dist/AniBase` without compiling again:
+**Complete builds** use separate commands for Linux and Windows. Each requires `--edition complete`, `--companion-manifest` and `--companion-source` for its platform. The Linux command also requires `--exe-only`. See [M15 build and distribution](docs/m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan) for the commands and manifest requirements.
+
+To retry Standard Linux packaging from an existing `dist/AniBase`:
 
 ```bash
-python -m scripts.build_arch_linux v1.6.0 --package-existing --check
-python -m scripts.build_arch_linux v1.6.0 --package-existing
+python -m scripts.build_arch_linux --package-existing --check
+python -m scripts.build_arch_linux --package-existing
 ```
 
 | Option                                           | Purpose                                                                  |
 | :----------------------------------------------- | :----------------------------------------------------------------------- |
-| `--source-only`                                  | Create a source folder; the destination needs Python and FFmpeg/FFprobe. |
-| `--keep-temp`                                    | Retain compilation output. `--package-existing` always preserves `dist`. |
-| `python scripts/release_check.py --project-only` | Check source and unit tests without a built release.                     |
+| `--source-only`                                  | Create a Standard source folder. The destination needs Python and FFmpeg/FFprobe. |
+| `--keep-temp`                                    | Retain Linux compilation output. `--package-existing` always preserves `dist`. |
+| `--allow-python`                                 | Override the Linux builder's Python 3.12 version check for local builds. |
+| `python scripts/release_check.py --project-only` | Run source and unit checks without a built release. |
 
-Choose one of `--exe-only`, `--source-only`, or `--package-existing`. Without a mode, failed executable builds fall back to source. Failed packaging retains staging output at the path reported in the terminal.
+When preparing a release, run `python scripts/release_check.py` for the latest extracted release folder on the host. The checker verifies that ZIP names appear in `SHA256SUMS.txt`. Verify archive hashes separately and smoke-test each package on its target OS before publishing.
 
 </details>
 

@@ -6,14 +6,16 @@ Single source of truth for engineering, design, and workflow rules in this repos
 
 ## 1. Identity & Architecture (Non-Negotiable)
 
-AniBase is a **local-first personal anime library** (local files, LAN streaming, external players, desktop shell) with online sync to AniList/MyAnimeList. Stay on the current stack; do **not** migrate to cloud hosting, hosted databases, Node/React/Tailwind frameworks, or bundlers.
+AniBase is a **local-first personal anime library** (local files, LAN streaming, external players, desktop shell) with metadata from AniList and optional MyAnimeList progress sync. Stay on the current stack; do **not** migrate to cloud hosting, hosted databases, Node/React/Tailwind frameworks, or bundlers.
 
-- **Stack:** Python 3.10+ for development (3.12.x required for release builds) + Flask (`create_app()` in `anibase/web/__init__.py`, re-exported by `anibase/__init__.py`), Jinja2 (`templates/`), SQLite + FTS5 (`anibase/db.py`), Vanilla ES6+ JS & CSS (`static/`), Plyr (`static/js/plyr.js`), media pipeline (`anibase/ffmpeg.py`, `anibase/thumbnails.py`, `anibase/subtitles.py`).
+- **Stack:** Python 3.10+ for development (Linux release builder targets 3.12.x, Windows portable bundles 3.12.x) + Flask (`create_app()` in `anibase/web/__init__.py`, re-exported by `anibase/__init__.py`), Jinja2 (`templates/`), SQLite + FTS5 (`anibase/db.py`), Vanilla ES6+ JS & CSS (`static/`), Plyr (`static/js/plyr.js`), media pipeline (`anibase/ffmpeg.py`, `anibase/thumbnails.py`, `anibase/subtitles.py`).
+- **Editions:** Standard is the default build. Complete adds opt-in Automatic Downloads with managed Sonarr and qBittorrent. Keep companion administration on loopback and subscription actions host-only with an action token. Sonarr imports into the library, and Watchdog indexes the result. Keep the managed working folder separate from Auto Import. [M15](docs/m15-sonarr-integration-plan.md)
 - **Layout:**
   - `main.py` (web server) · `tray_ui.py` (tray app) · `anibase/desktop/` (desktop shell helpers) · `scripts/` (build, release check, dev setup).
   - `anibase/` core services: `constants.py`, `db.py`, `scanner.py`, `metadata.py`, `media.py`, `player.py`, `watch.py`, `watcher.py`, `settings.py`, `utils.py`, `crypto.py`.
-  - `anibase/integrations/`: AniList, MyAnimeList, AniSkip, Discord RPC.
-  - `anibase/web/`: `routes_pages.py` (HTML), `routes_api.py` (API registry), `helpers.py`, `api/*_routes.py`.
+  - `anibase/integrations/`: AniList, Tenrai, Jikan, MyAnimeList, AniSkip, Discord RPC, Sonarr, qBittorrent and anime ID mapping.
+  - `anibase/desktop/`: `companions.py` and `companion_manifest.py` for Complete processes and package manifests, `complete_setup.py` and `complete_configuration.py` for setup, `subscription_matching.py` and `subscriptions.py` for series and season linking.
+  - `anibase/web/`: `routes_pages.py` and `pages/` (HTML), `routes_api.py` (API registry), `helpers.py`, `api/*_routes.py`, `subscription_detail.py` (signed detail context and season choices).
   - `templates/` (views + `_*.html` partials) · `static/` (`css/`, `js/`, `img/`, `vendor/`, offline `fonts/neue-montreal/`, `fonts/Noto_Serif_JP/`) · `tests/` (unittest).
 - **Commands:**
   - Dev server: `./run_server.sh` (or `.venv/bin/python main.py`) · Tray: `./run_tray.sh`
@@ -22,7 +24,7 @@ AniBase is a **local-first personal anime library** (local files, LAN streaming,
 
 ## 2. Theme Tokens (`static/css/core.css`)
 
-Four themes: `:root` **Dark Blue** (default), `[data-theme="dark-green"]`, `[data-theme="dark-orange"]`, `[data-theme="dark-rose"]` (**Crimson Rose**).
+The four theme labels in Setup and Settings are **Cobalt Blue** (`:root`, default), **Emerald Jade** (`dark-green`), **Amber Gold** (`dark-orange`) and **Crimson Rose** (`dark-rose`).
 
 | Category | Variables | Values |
 | --- | --- | --- |
@@ -76,9 +78,9 @@ Four themes: `:root` **Dark Blue** (default), `[data-theme="dark-green"]`, `[dat
 | --- | --- | --- | --- |
 | Global Shell & Topbar | `base.html` | `core.css`, `topbar.css`, `desktop-shell.js`, `page-transitions.js` | `web/helpers.py` |
 | Home | `index.html` | `home.css`, `home.js`, `home-motion.js`, `home-scatter.js` | `/`, `api/library_routes.py` |
-| Anime & Movie Detail | `anime.html` | `anime-redesign.css`, `movie-detail.css`, `anime-hero-motion.js`, `movie-detail.js` | `/anime/<anime_name>`, `/movie/<filename>`, `anibase/media.py` |
+| Anime & Movie Detail | `anime.html` | `anime-redesign.css`, `movie-detail.css`, `anime-detail.js`, `anime-hero-motion.js`, `movie-detail.js` | `/anime/<anime_name>`, `/movie/<path:filename>`, `anibase/media.py` |
 | Movies Index | `movies.html` | `movies-redesign.css`, `movies.js` | `/movies`, `api/media_routes.py` |
-| Player & Mini Player | `player.html`, `_global_mini_player.html` | `player-redesign.css`, `player.js`, `global-mini-player.css`, `global-mini-player.js` | `/player/<anime_name>/<episode>`, `api/media_routes.py` |
+| Player & Mini Player | `player.html`, `_global_mini_player.html` | `player-redesign.css`, `player.js`, `global-mini-player.css`, `global-mini-player.js` | `/player/<anime_name>/<path:episode>`, `api/media_routes.py` |
 | Schedule | `schedule.html` | `schedule-redesign.css`, `schedule.js` | `/schedule`, `/api/schedule-alerts` |
 | Seiyuu | `seiyuu.html` | `seiyuu.css`, `seiyuu.js` | `/seiyuu/<int:staff_id>` |
 | Studio | `studio.html` | `studio-redesign.css`, `studio.js`, `studio-canvas.js` | `/studio/<path:studio_name>` |
@@ -89,9 +91,16 @@ Four themes: `:root` **Dark Blue** (default), `[data-theme="dark-green"]`, `[dat
 | Error Pages | `anime_not_found.html`, `external_anime_error.html` | `anime-not-found.css` | `routes_pages.py` |
 | Settings | `settings.html` | `settings.css`, `settings.js` | `/settings`, `api/settings_routes.py`, `api/backup_routes.py`, `api/path_routes.py`, `anibase/player.py` |
 | MAL Profile | `mal_profile.html` | `mal-profile.css`, `mal-profile.js` | `/profile`, `/mal/profile`, `api/tracking_routes.py`, `integrations/mal.py` |
-| External Anime | `external_anime.html` | `external-anime.css`, `external-anime.js` | `/anime/external/<id>`, `/anime/external/mal/<id>`, `routes_pages.py`, `metadata.py` |
+| External Anime | `external_anime.html` | `external-anime.css`, `external-anime.js` | `/anime/external/<int:anilist_id>`, `/anime/external/mal/<int:mal_id>`, `pages/discovery_pages.py`, `metadata.py` |
 | Setup & Setup Loading | `setup.html`, `setup_loading.html` | `setup.css`, `setup-loading.css`, `setup.js`, `setup-loading.js` | `/setup`, `/setup/sync`, `routes_pages.py`, `api/settings_routes.py`, `scanner.py` |
-| About | `project-overview.html` | `about.css`, `about.js` | `/about`, `routes_pages.py` |
+| About | `project-overview.html` | `about.css`, `about.js` | `/about`, `pages/profile_about_pages.py` |
+
+### Complete edition surfaces
+
+| Surface | Templates | CSS / JS | Backend |
+| --- | --- | --- | --- |
+| Automatic Downloads settings | `settings.html` (`#settings-automatic-downloads`) | `settings.css`, `settings.js` | `POST /api/subscriptions/{status,preflight,enable,retry,disable}`, `api/subscription_routes.py`, `anibase/desktop/complete_configuration.py` |
+| Anime subscriptions and import status | `_anime_subscription.html` on local and external anime detail | `subscriptions.css`, `subscriptions.js` | `POST /api/subscriptions/{status,lookup,subscribe,unsubscribe}`, `api/subscription_routes.py`, `subscription_detail.py`, `anibase/desktop/subscriptions.py` |
 
 ### Remaining v1 Surfaces — open for v2 redesign
 
