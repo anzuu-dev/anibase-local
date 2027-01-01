@@ -20,6 +20,115 @@ document.addEventListener('DOMContentLoaded', () => {
         return window.ANIBASE_ACTION_TOKEN || document.querySelector('input[name="action_token"]')?.value || '';
     }
 
+    (function initAutomaticDownloads() {
+        const form = document.getElementById('completeDownloadsForm');
+        if (!form) return;
+        const message = document.getElementById('completeDownloadsMessage');
+        const status = document.getElementById('completeDownloadsStatus');
+        const warning = document.getElementById('completeDownloadsWarning');
+        const enable = document.getElementById('completeDownloadsEnable');
+        const pause = document.getElementById('completeDownloadsPause');
+        let setupState = 'idle';
+        let timer;
+        let initialized = false;
+
+        async function post(url, payload = {}) {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Action-Token': getSettingsActionToken() },
+                body: JSON.stringify(payload),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message || 'The request could not be completed.');
+            return data;
+        }
+
+        function announce(text, error = false) {
+            status.setAttribute('role', error ? 'alert' : 'status');
+            warning.hidden = !error;
+            message.textContent = text;
+        }
+
+        function setBusy(busy) {
+            enable.disabled = busy;
+            pause.disabled = busy;
+        }
+
+        async function refresh() {
+            window.clearTimeout(timer);
+            try {
+                const { setup, sonarr } = await post(form.dataset.statusUrl);
+                setupState = setup.state;
+                const busy = setupState === 'setting_up' || setupState === 'pausing';
+                if (!initialized) {
+                    initialized = true;
+                    for (const [name, value] of Object.entries(setup.options)) {
+                        const input = form.elements.namedItem(name);
+                        if (input && !input.value) input.value = value;
+                    }
+                    if (setup.options.library_path && Array.from(form.elements.library_path.options).some(
+                        option => option.value === setup.options.library_path
+                    )) form.elements.library_path.value = setup.options.library_path;
+                    form.elements.legal_notice_accepted.checked = setup.enabled;
+                }
+                setBusy(busy);
+                pause.hidden = !setup.enabled;
+                enable.textContent = ['error', 'incomplete'].includes(setupState) ? 'Retry Setup'
+                    : setup.enabled ? 'Apply Configuration' : 'Enable Automatic Downloads';
+                const messages = {
+                    idle: 'Automatic Downloads is off.',
+                    paused: 'Paused. Your settings and downloads are retained.',
+                    setting_up: 'Setting up downloads…',
+                    pausing: 'Pausing downloads…',
+                    incomplete: 'Setup is incomplete. Retry to finish configuring the services.',
+                    starting: 'Waiting for the managed services to start…',
+                    configured: 'Configuration saved. Checking the managed Sonarr service…',
+                };
+                let text = setup.message || messages[setupState] || 'Setup could not be completed.';
+                let error = setupState === 'error';
+                if (setupState === 'configured' && sonarr.state === 'connected') {
+                    error = sonarr.health.error > 0;
+                    text = error ? 'Configuration saved. Sonarr reports an error. Retry setup to check the services.'
+                        : 'Automatic Downloads is ready.';
+                } else if (setupState === 'configured' && sonarr.state === 'unavailable') {
+                    text = sonarr.message || 'The managed Sonarr service is unavailable.';
+                    error = true;
+                }
+                announce(text, error);
+                if (busy || setupState === 'starting' || (setupState === 'configured' && sonarr.state === 'checking')) {
+                    timer = window.setTimeout(refresh, 1500);
+                }
+            } catch (error) {
+                setBusy(false);
+                announce(error.message || 'Automatic Downloads status is unavailable.', true);
+            }
+        }
+
+        async function change(url, payload, messageText) {
+            window.clearTimeout(timer);
+            setBusy(true);
+            announce(messageText);
+            try {
+                await post(url, payload);
+                await refresh();
+            } catch (error) {
+                setBusy(false);
+                announce(error.message || 'Automatic Downloads could not be updated.', true);
+            }
+        }
+
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const payload = Object.fromEntries(new FormData(form));
+            payload.legal_notice_accepted = form.elements.legal_notice_accepted.checked;
+            const url = ['error', 'incomplete'].includes(setupState) ? form.dataset.retryUrl : form.dataset.enableUrl;
+            change(url, payload, 'Setting up downloads…');
+        });
+        pause.addEventListener('click', () => change(form.dataset.disableUrl, {}, 'Pausing downloads…'));
+        setBusy(true);
+        refresh();
+    })();
+
     function escapeHtml(str) {
         if (str === null || str === undefined) return '';
         return String(str).replace(/[&<>"']/g, (c) => ({

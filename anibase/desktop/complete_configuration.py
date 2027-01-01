@@ -1,0 +1,280 @@
+"""Persist and reconcile the opt-in configuration for AniBase Complete."""
+
+import json
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from anibase import constants
+from anibase.background import start_background_job
+from anibase.desktop import companions
+from anibase.desktop.complete_setup import CompletePathError, inspect_complete_paths
+from anibase.integrations.qbittorrent import (
+    CATEGORY,
+    USERNAME,
+    QBittorrentSetupError,
+    configure_qbittorrent,
+)
+from anibase.integrations.sonarr import (
+    SonarrDiagnosticError,
+    configure_sonarr,
+    probe_sonarr,
+)
+from anibase.settings import get_settings_library_paths, load_settings
+from anibase.utils import (
+    app_log,
+    atomic_write_json_file,
+    get_user_data_dir,
+    is_resolved_path_inside,
+    is_shutdown_requested,
+    validate_external_provider_url,
+    wait_for_shutdown,
+)
+
+_STATE_FILE = "subscription-setup.json"
+_GROUP = "complete-setup"
+_LOCK = threading.Lock()
+_STATE = {"state": "idle", "message": ""}
+_RESUME_ATTEMPTED = False
+
+
+class CompleteConfigurationError(Exception):
+    pass
+
+
+def _read_state(profile):
+    try:
+        data = json.loads((profile / _STATE_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError) as error:
+        raise CompleteConfigurationError("Could not read the saved Automatic Downloads configuration.") from error
+    if (not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("options"), dict)
+            or not isinstance(data.get("resources", {}), dict)):
+        raise CompleteConfigurationError("Could not read the saved Automatic Downloads configuration.")
+    return data
+
+
+def _write_state(profile, data):
+    atomic_write_json_file(str(profile / _STATE_FILE), data, "Complete download setup", private=True)
+
+
+def configuration_status():
+    """Return progress and saved user inputs, excluding provider credentials."""
+    with _LOCK:
+        progress = dict(_STATE)
+    profile = Path(get_user_data_dir()) / "complete"
+    try:
+        saved = _read_state(profile)
+        enabled = (profile / "enabled.json").is_file()
+    except CompleteConfigurationError as error:
+        return {"state": "error", "message": str(error), "enabled": False, "options": {}}
+    running = companions.companions_running()
+    state = progress["state"]
+    if state not in ("setting_up", "pausing", "error"):
+        if not enabled:
+            state = "paused" if saved else "idle"
+        elif saved.get("configured") and running:
+            state = "configured"
+        elif saved.get("configured"):
+            state = "starting"
+        else:
+            state = "incomplete"
+    options = saved.get("options", {})
+    return {
+        "state": state, "message": progress["message"], "enabled": enabled,
+        "options": {key: options[key] for key in ("library_path", "working_path", "rss_url")
+                    if isinstance(options.get(key), str)},
+    }
+
+
+def auto_import_conflicts(downloads_path):
+    """Keep Auto Import out of the managed working tree, even while paused."""
+    try:
+        saved = _read_state(Path(get_user_data_dir()) / "complete")
+    except CompleteConfigurationError:
+        return True
+    return _overlaps_working_folder(saved.get("options", {}).get("working_path"), downloads_path)
+
+
+def _overlaps_working_folder(work, path):
+    return (isinstance(work, str) and isinstance(path, str) and
+            (is_resolved_path_inside(work, path) or is_resolved_path_inside(path, work)))
+
+
+def validate_settings_storage(settings):
+    """Protect the working tree when Preferences are changed or restored."""
+    profile = Path(get_user_data_dir()) / "complete"
+    saved = _read_state(profile)
+    if not saved:
+        return
+    library_paths = get_settings_library_paths(settings)
+    options = saved["options"]
+    paths = [*library_paths, settings.get("movie_path"), settings.get("auto_import_downloads_path")]
+    if any(_overlaps_working_folder(options.get("working_path"), path) for path in paths):
+        raise CompleteConfigurationError("The Automatic Downloads working folder must stay separate from Library, Movies, and Auto Import.")
+    if (profile / "enabled.json").is_file():
+        library = options.get("library_path")
+        if isinstance(library, str) and not any(
+            is_resolved_path_inside(path, library) and is_resolved_path_inside(library, path) for path in library_paths
+        ):
+            raise CompleteConfigurationError("Pause Automatic Downloads before removing its library folder.")
+
+
+def validate_saved_storage(profile):
+    saved = _read_state(profile)
+    if saved:
+        options = saved["options"]
+        try:
+            inspect_complete_paths(load_settings(), options.get("library_path"), options.get("working_path"))
+        except CompletePathError as error:
+            raise companions.CompanionSetupError(str(error)) from error
+
+
+def _set_progress(state, message=""):
+    with _LOCK:
+        _STATE.update(state=state, message=message)
+
+
+def _enqueue(job, args, state):
+    with _LOCK:
+        if _STATE["state"] in ("setting_up", "pausing"):
+            return False
+        previous = dict(_STATE)
+        _STATE.update(state=state, message="")
+        if not start_background_job(_GROUP, "configuration", 1, job, *args, run_if_stopping=True):
+            _STATE.update(previous)
+            return False
+        return True
+
+
+def request_setup(options):
+    return _enqueue(_configure, (options,), "setting_up")
+
+
+def request_pause():
+    return _enqueue(_pause, (), "pausing")
+
+
+def resume_pending_setup(profile):
+    global _RESUME_ATTEMPTED
+    with _LOCK:
+        if _RESUME_ATTEMPTED or _STATE["state"] != "idle":
+            return
+    try:
+        saved = _read_state(profile)
+    except CompleteConfigurationError:
+        return
+    if saved and not saved.get("configured"):
+        with _LOCK:
+            if _RESUME_ATTEMPTED:
+                return
+            _RESUME_ATTEMPTED = True
+        request_setup(saved["options"])
+
+
+def _verified_feed(value):
+    if isinstance(value, str) and len(value) <= 2048:
+        value = value.strip()
+        try:
+            url = urlsplit(value)
+        except ValueError:
+            url = None
+        if url and url.scheme == "https" and not url.fragment and not url.username and not url.password:
+            valid, clean, _ = validate_external_provider_url(value)
+            if valid:
+                return clean
+    raise CompleteConfigurationError("Enter a public HTTPS torrent RSS feed without embedded credentials.")
+
+
+def _prepare_work_tree(work):
+    for name in ("complete", "incomplete"):
+        folder = work / name
+        folder.mkdir(exist_ok=True)
+        if not folder.is_dir() or folder.resolve() != folder:
+            raise CompleteConfigurationError("The managed download subfolders must stay inside the working folder.")
+
+
+def _wait_for_sonarr(port, key, profile, deadline):
+    while not is_shutdown_requested() and time.monotonic() < deadline:
+        try:
+            probe_sonarr(port, key, profile)
+            return
+        except SonarrDiagnosticError as error:
+            if error.code not in ("sonarr_unreachable", "sonarr_api_error"):
+                raise
+        if wait_for_shutdown(0.5):
+            break
+    raise CompleteConfigurationError("The managed Sonarr service did not become ready.")
+
+
+def _prepare_configuration(profile, options, rss_url):
+    with constants.SETTINGS_LOCK:
+        folders = inspect_complete_paths(load_settings(), options.get("library_path"), options.get("working_path"))
+        saved = _read_state(profile)
+        desired = {
+            "library_path": folders["library_path"], "working_path": folders["working_path"], "rss_url": rss_url,
+        }
+        previous_work = saved.get("options", {}).get("working_path")
+        managed_work_confirmed = saved.get("configured") or saved.get("resources", {}).get("working_folder")
+        if managed_work_confirmed and previous_work and previous_work != desired["working_path"]:
+            raise CompleteConfigurationError("Use the existing managed working folder to preserve its downloads.")
+        revision = saved.get("revision", 0)
+        if not isinstance(revision, int):
+            raise CompleteConfigurationError("Could not read the saved Automatic Downloads revision.")
+        resources = {"working_folder": True} if managed_work_confirmed else {}
+        state = {"schema": 1, "options": desired, "revision": revision + int(saved.get("options") != desired),
+                 "configured": False, "resources": resources}
+        work = Path(folders["working_path"])
+        _prepare_work_tree(work)
+        _write_state(profile, state)
+    return folders, work, state
+
+
+def _configure(options):
+    try:
+        _set_progress("setting_up", "Checking folders and the RSS address…")
+        rss_url = _verified_feed(options.get("rss_url"))
+        profile = companions.claim_setup_profile()
+        if profile is None:
+            raise CompleteConfigurationError("Automatic downloads require AniBase Complete.")
+        folders, work, state = _prepare_configuration(profile, options, rss_url)
+        if is_shutdown_requested() or not companions.activate(legal_notice_accepted=True):
+            raise CompleteConfigurationError("Could not start the managed download services.")
+        sonarr_profile, sonarr_port, key, qbit_port, password = companions.setup_connection()
+        deadline = time.monotonic() + 60
+        _set_progress("setting_up", "Preparing qBittorrent…")
+        _wait_for_sonarr(sonarr_port, key, sonarr_profile, min(deadline, time.monotonic() + 20))
+        configure_qbittorrent(qbit_port, password, work, deadline)
+        state["resources"]["working_folder"] = True
+        _write_state(profile, state)
+        _set_progress("setting_up", "Configuring Sonarr and testing the RSS feed…")
+
+        def record_progress(name, identifier):
+            state["resources"][name] = identifier
+            _write_state(profile, state)
+
+        configure_sonarr(
+            sonarr_port, key, sonarr_profile, folders, rss_url, qbit_port, USERNAME,
+            password, CATEGORY, deadline, record_progress,
+        )
+        if is_shutdown_requested() or not companions.companions_running():
+            raise CompleteConfigurationError("Setup was interrupted. Start the managed services and retry.")
+        state["configured"] = True
+        _write_state(profile, state)
+        _set_progress("configured")
+    except (CompleteConfigurationError, CompletePathError, companions.CompanionSetupError,
+            QBittorrentSetupError, SonarrDiagnosticError) as error:
+        _set_progress("error", str(error))
+    except Exception:
+        app_log("Automatic Downloads setup failed while preparing the managed profile.", "WARN")
+        _set_progress("error", "Could not apply Automatic Downloads settings. Check the managed services and retry.")
+
+
+def _pause():
+    try:
+        companions.deactivate()
+        _set_progress("paused")
+    except (OSError, RuntimeError):
+        _set_progress("error", "Could not pause the managed download services. Try again.")

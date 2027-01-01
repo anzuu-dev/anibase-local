@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import tempfile
 import threading
 import unittest
@@ -10,9 +11,19 @@ from unittest.mock import Mock, patch
 
 import requests
 
+from anibase.background import join_background_jobs
 from anibase.desktop import companions
+from anibase.desktop import complete_configuration as configuration
 from anibase.desktop.complete_setup import CompletePathError, inspect_complete_paths
-from anibase.integrations.sonarr import SonarrDiagnosticError, probe_sonarr
+from anibase.integrations.qbittorrent import (
+    QBittorrentSetupError,
+    configure_qbittorrent,
+)
+from anibase.integrations.sonarr import (
+    SonarrDiagnosticError,
+    _configuration_matches,
+    probe_sonarr,
+)
 from anibase.web import create_app
 
 _KEY = "a" * 64
@@ -57,6 +68,13 @@ class SonarrDiagnosticsTests(unittest.TestCase):
         self.profile = Path(temp.name) / "sonarr"
         self.profile.mkdir()
         self.status = {"version": "4.0.20.3014", "appName": "Sonarr", "appData": str(self.profile)}
+
+    def test_provider_readback_accepts_sonarr_password_mask_only_for_password(self):
+        expected = {"fields": [{"name": "password", "value": "fixture"}, {"name": "host", "value": "127.0.0.1"}]}
+        stored = {"fields": [{"name": "password", "value": "********"}, expected["fields"][1]]}
+        self.assertTrue(_configuration_matches(stored, expected))
+        stored["fields"][1] = {"name": "host", "value": "********"}
+        self.assertFalse(_configuration_matches(stored, expected))
 
     def test_checks_identity_and_health_over_loopback(self):
         checks = [{"type": "warning", "message": "private diagnostic"}, {"type": "error"}]
@@ -174,7 +192,8 @@ class CompleteSetupTests(unittest.TestCase):
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             with patch("anibase.web.api.subscription_routes.sonarr_status", return_value={"state": "disabled"}):
                 status = client.post("/api/subscriptions/status", json={}, headers=headers)
-                self.assertEqual(status.get_json(), {"ok": True, "sonarr": {"state": "disabled"}})
+                self.assertEqual(status.get_json()["sonarr"], {"state": "disabled"})
+                self.assertIn("setup", status.get_json())
 
     def test_status_distinguishes_edition_activation_and_owned_sonarr(self):
         with patch.object(companions, "get_user_data_dir", return_value=str(self.base)), \
@@ -211,3 +230,134 @@ class CompleteSetupTests(unittest.TestCase):
              patch.object(companions, "probe_sonarr") as probe, companions._SONARR_PROBE_LOCK:
             self.assertEqual(companions.sonarr_status(), {"state": "checking"})
         probe.assert_not_called()
+
+    def test_activation_requires_consent_and_queues_only_expected_inputs(self):
+        client = create_app().test_client()
+        values: dict[str, str | bool] = {
+            "library_path": str(self.library), "working_path": str(self.working),
+            "rss_url": "https://example.com/feed", "legal_notice_accepted": "false", "password": "ignored",
+        }
+        headers = {"X-Action-Token": "local-token"}
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.web.helpers.load_settings", return_value=self.settings), \
+             patch("anibase.settings.get_action_token", return_value="local-token"), \
+             patch("anibase.web.api.subscription_routes.complete_bundle", return_value=self.base), \
+             patch("anibase.web.api.subscription_routes.request_setup", return_value=True) as schedule, \
+             patch("anibase.web.api.subscription_routes.request_pause", return_value=True) as pause:
+            blocked = client.post("/api/subscriptions/enable", json=values, headers=headers)
+            self.assertEqual(blocked.get_json()["error"], "acceptance_required")
+            schedule.assert_not_called()
+            values["legal_notice_accepted"] = True
+            enabled = client.post("/api/subscriptions/enable", json=values, headers=headers)
+            self.assertEqual(enabled.status_code, 202)
+            schedule.assert_called_once_with({key: values[key] for key in ("library_path", "working_path", "rss_url")})
+            self.assertEqual(client.post("/api/subscriptions/retry", json=values, headers=headers).status_code, 202)
+            self.assertEqual(client.post("/api/subscriptions/disable", json={}, headers=headers).status_code, 202)
+            pause.assert_called_once()
+            for path in ("enable", "retry", "disable"):
+                denied = client.post(f"/api/subscriptions/{path}", json=values, headers=headers,
+                                     environ_overrides={"REMOTE_ADDR": "192.168.1.20"})
+                self.assertEqual(denied.status_code, 403)
+
+    def test_worker_persists_partial_progress_and_reconciles_on_retry(self):
+        from time import monotonic
+
+        profile = self.base / "complete"
+        profile.mkdir()
+        options = {"library_path": str(self.library.resolve()), "working_path": str(self.working.resolve()),
+                   "rss_url": "https://example.com/feed"}
+
+        def provision(*args):
+            progress = args[-1]
+            progress("root_folder_id", 7)
+            if sonarr.call_count == 1:
+                raise SonarrDiagnosticError("sonarr_rss_rejected")
+            for name, identifier in (("quality_profile_id", 9), ("download_client_id", 12), ("indexer_id", 21)):
+                progress(name, identifier)
+            return {"version": "4.0.20.3014", "health": {}}
+
+        with patch.object(configuration, "_STATE", {"state": "idle", "message": ""}), \
+             patch.object(configuration, "get_user_data_dir", return_value=str(self.base)), \
+             patch.object(configuration, "load_settings", return_value=self.settings), \
+             patch.object(configuration, "validate_external_provider_url", return_value=(True, options["rss_url"], "")), \
+             patch.object(companions, "claim_setup_profile", return_value=profile), \
+             patch.object(companions, "activate", return_value=True), \
+             patch.object(companions, "setup_connection", return_value=(profile / "sonarr", 18982, _KEY, 18981, "secret")), \
+             patch.object(companions, "companions_running", return_value=True), \
+             patch.object(configuration, "_wait_for_sonarr"), \
+             patch.object(configuration, "configure_qbittorrent") as qbit, \
+             patch.object(configuration, "configure_sonarr", side_effect=provision) as sonarr:
+            self.assertTrue(configuration.request_setup(options))
+            self.assertTrue(join_background_jobs(monotonic() + 4))
+            saved = configuration._read_state(profile)
+            self.assertFalse(saved["configured"])
+            self.assertEqual(saved["resources"]["root_folder_id"], 7)
+            self.assertEqual(configuration.configuration_status()["state"], "error")
+            self.assertTrue(configuration.auto_import_conflicts(str(self.working / "complete")))
+            self.assertTrue(configuration.request_setup(options))
+            self.assertTrue(join_background_jobs(monotonic() + 4))
+            complete = configuration._read_state(profile)
+            self.assertTrue(complete["configured"])
+            self.assertEqual(complete["revision"], saved["revision"])
+            self.assertEqual(complete["resources"]["indexer_id"], 21)
+            self.assertNotIn("secret", (profile / configuration._STATE_FILE).read_text())
+            self.assertEqual(qbit.call_count, 2)
+            self.assertTrue((self.working / "complete").is_dir())
+            self.assertTrue((self.working / "incomplete").is_dir())
+
+    def test_qbittorrent_reuses_migrated_secure_profile(self):
+        profile = self.base / "qbittorrent"
+        conf = profile / "qBittorrent" / "config" / "qBittorrent.conf"
+        conf.parent.mkdir(parents=True)
+        content = ("[WebUI]\nAddress=127.0.0.1\nUsername=anibase\nLocalHostAuth=true\n"
+                   "Password_PBKDF2=fixture\n")
+        conf.write_text(content, encoding="utf-8")
+        with patch.object(companions, "_qbittorrent_password") as password:
+            companions._prepare_qbittorrent(profile)
+        password.assert_called_once_with(profile)
+        self.assertEqual(conf.read_text(encoding="utf-8"), content)
+        conf.write_text(content.replace("127.0.0.1", "0.0.0.0"), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            companions._prepare_qbittorrent(profile)
+
+    def test_qbittorrent_requires_cookie_for_empty_login_response(self):
+        with patch("anibase.integrations.qbittorrent._request", return_value=b"") as request:
+            with self.assertRaisesRegex(QBittorrentSetupError, "rejected the managed login"):
+                configure_qbittorrent(18981, "fixture", self.working, 100)
+        request.assert_called_once()
+
+    @unittest.skipIf(os.name == "nt", "Unix socket port reuse")
+    def test_companion_port_can_reopen_after_webui_connections_close(self):
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            listener.listen()
+            self.assertFalse(companions._available(port))
+            with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+                connection, _ = listener.accept()
+                connection.close()
+                self.assertEqual(client.recv(1), b"")
+        self.assertTrue(companions._available(port))
+
+    def test_preferences_protect_managed_storage_when_enabled_or_paused(self):
+        profile = self.base / "complete"
+        options = {"library_path": str(self.library), "working_path": str(self.working)}
+        configuration._write_state(profile, {"schema": 1, "options": options})
+        marker = profile / "enabled.json"
+        marker.touch()
+        with patch.object(configuration, "get_user_data_dir", return_value=str(self.base)):
+            configuration.validate_settings_storage(self.settings)
+            with self.assertRaisesRegex(configuration.CompleteConfigurationError, "Pause Automatic Downloads"):
+                configuration.validate_settings_storage({"library_paths": []})
+            marker.unlink()
+            configuration.validate_settings_storage({"library_paths": []})
+            for name, value in (
+                ("library_paths", [str(self.working)]),
+                ("movie_path", str(self.working.parent)),
+                ("auto_import_downloads_path", str(self.working / "complete")),
+            ):
+                with self.subTest(setting=name), self.assertRaisesRegex(
+                    configuration.CompleteConfigurationError, "must stay separate",
+                ):
+                    configuration.validate_settings_storage({**self.settings, name: value})

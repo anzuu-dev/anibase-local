@@ -312,7 +312,12 @@ from anibase.web.api.desktop_tracker_routes import (
     api_desktop_install_update,
     api_desktop_update_status,
 )
-from anibase.web.api.subscription_routes import api_subscription_preflight, api_subscription_status
+from anibase.web.api.subscription_routes import (
+    api_subscription_disable,
+    api_subscription_enable,
+    api_subscription_preflight,
+    api_subscription_status,
+)
 
 
 def register_api_routes(app):
@@ -320,6 +325,10 @@ def register_api_routes(app):
     app.add_url_rule("/setup/sync", endpoint="setup_sync", view_func=setup_sync, methods=["GET", "POST"])
     app.add_url_rule("/api/subscriptions/status", view_func=api_subscription_status, methods=["POST"])
     app.add_url_rule("/api/subscriptions/preflight", view_func=api_subscription_preflight, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/enable", view_func=api_subscription_enable, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/retry", endpoint="api_subscription_retry",
+                     view_func=api_subscription_enable, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/disable", view_func=api_subscription_disable, methods=["POST"])
     app.add_url_rule("/settings/backup/export", endpoint="export_settings_backup", view_func=export_settings_backup, methods=["GET", "POST"])
     app.add_url_rule("/api/settings/backup/inspect", endpoint="inspect_settings_backup", view_func=inspect_settings_backup, methods=["POST"])
     app.add_url_rule("/settings/backup/import", endpoint="import_settings_backup", view_func=import_settings_backup, methods=["POST"])

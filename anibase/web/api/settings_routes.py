@@ -9,6 +9,10 @@ import requests
 from flask import Response, jsonify, redirect, request
 
 from anibase.background import start_background_job
+from anibase.desktop.complete_configuration import (
+    CompleteConfigurationError,
+    validate_settings_storage,
+)
 from anibase.scanner import claim_setup_sync, queue_settings_library_sync
 from anibase.settings import get_settings_library_paths
 from anibase.utils import is_shutdown_requested, normalize_library_path
@@ -210,7 +214,12 @@ def update_settings():
     if settings["theme_preset"] not in api.THEME_PRESETS:
         settings["theme_preset"] = "dark-blue"
 
-    api.save_settings(settings)
+    with api.constants.SETTINGS_LOCK:
+        try:
+            validate_settings_storage(settings)
+        except CompleteConfigurationError as error:
+            return redirect(f"/settings?storage_error={quote_plus(str(error))}")
+        api.save_settings(settings)
     api.apply_settings(settings)
     api.reconfigure_library_observer()
     api.start_auto_import_worker()

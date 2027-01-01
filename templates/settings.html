@@ -122,6 +122,14 @@
                             <span>Backup &amp; Restore</span>
                         </span>
                     </a>
+                    {% if show_automatic_downloads %}
+                    <a href="#settings-automatic-downloads">
+                        <span class="settings-nav-item">
+                            <svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M12 3v12m-4-4 4 4 4-4"></path></svg>
+                            <span>Automatic Downloads</span>
+                        </span>
+                    </a>
+                    {% endif %}
                 </div>
             </nav>
 
@@ -140,6 +148,14 @@
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                 </button>
             {% endset %}
+
+            {% if request.args.get('storage_error') %}
+            <div class="settings-banner settings-error" role="alert">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v4m0 4h.01"></path></svg>
+                <span>{{ request.args.get('storage_error') }}</span>
+                {{ close_svg }}
+            </div>
+            {% endif %}
 
             {% if request.args.get('backup_imported') == '1' %}
             <div class="settings-banner settings-success" role="status">
@@ -2046,6 +2062,83 @@
                 </div>
             </section>
 
+            {% if show_automatic_downloads %}
+            <section class="settings-card" id="settings-automatic-downloads">
+                <div class="settings-card-head">
+                    <div>
+                        <h2>Automatic Downloads</h2>
+                        <p>Configure the Sonarr and qBittorrent services bundled with AniBase Complete.</p>
+                    </div>
+                </div>
+                <form id="completeDownloadsForm"
+                      data-enable-url="{{ url_for('api_subscription_enable') }}"
+                      data-retry-url="{{ url_for('api_subscription_retry') }}"
+                      data-disable-url="{{ url_for('api_subscription_disable') }}"
+                      data-status-url="{{ url_for('api_subscription_status') }}">
+                    <div class="settings-row">
+                        <div class="settings-row-meta">
+                            <label class="settings-label" for="completeLibraryPath">Library Folder</label>
+                        </div>
+                        <div class="settings-row-control">
+                            <select id="completeLibraryPath" name="library_path" class="settings-input" required>
+                                <option value="">Choose an anime library folder</option>
+                                {% for folder in auto_import_destination_paths %}
+                                <option value="{{ folder }}">{{ folder }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                    <div class="settings-row">
+                        <div class="settings-row-meta">
+                            <label class="settings-label" for="completeWorkingPath">Download Working Folder</label>
+                            <p class="settings-helper">Choose an existing folder outside the library and Auto Import source.</p>
+                        </div>
+                        <div class="settings-row-control">
+                            <div class="settings-path-row">
+                                <input id="completeWorkingPath" name="working_path" class="settings-input settings-path-input"
+                                       type="text" autocomplete="off" required>
+                                <button class="settings-browse-btn" type="button" data-picker="folder"
+                                        data-target="completeWorkingPath">Browse</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="settings-row">
+                        <div class="settings-row-meta">
+                            <label class="settings-label" for="completeRssUrl">Torrent RSS Feed</label>
+                            <p class="settings-helper">Use a public HTTPS feed you are allowed to use.</p>
+                        </div>
+                        <div class="settings-row-control">
+                            <input id="completeRssUrl" name="rss_url" class="settings-input" type="url"
+                                   autocomplete="off" maxlength="2048" required>
+                        </div>
+                    </div>
+                    <div class="settings-row">
+                        <p class="settings-helper">Prefers 1080p with a 720p fallback. Completed torrents pause without deleting their files.</p>
+                    </div>
+                    <label class="settings-row settings-toggle-row">
+                        <span class="settings-row-meta">
+                            <strong>Accept the qBittorrent notice</strong>
+                            <small>BitTorrent can upload to peers while downloading. Only download and share content you have permission to use.</small>
+                        </span>
+                        <span class="settings-toggle-wrap">
+                            <input type="checkbox" name="legal_notice_accepted" required>
+                            <span class="settings-toggle-ui" aria-hidden="true"></span>
+                        </span>
+                    </label>
+                    <div class="settings-row">
+                        <p class="settings-helper" id="completeDownloadsStatus" role="status" aria-live="polite">
+                            <svg id="completeDownloadsWarning" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="M10.3 3.9 2.6 17.2a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"></path></svg>
+                            <span id="completeDownloadsMessage">Checking Automatic Downloads…</span>
+                        </p>
+                        <div class="settings-row-control">
+                            <button class="settings-ghost-btn" type="submit" id="completeDownloadsEnable">Enable Automatic Downloads</button>
+                            <button class="settings-ghost-btn" type="button" id="completeDownloadsPause" hidden>Pause</button>
+                        </div>
+                    </div>
+                </form>
+            </section>
+            {% endif %}
+
             <form id="settingsCleanupForm" method="POST" action="{{ url_for('cleanup_cache_settings') }}">
                 <input type="hidden" name="action_token" value="{{ action_token }}">
                 <input type="hidden" name="target" id="settingsCleanupTarget" value="orphan">
@@ -2063,5 +2156,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v='39') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v='40') }}" defer></script>
 {% endblock %}

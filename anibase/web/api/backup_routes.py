@@ -15,7 +15,15 @@ from flask import jsonify, redirect, request, send_file
 
 from anibase import watch
 from anibase.db import is_sqlite_busy
-from anibase.integrations.mal import _owner_id, get_mal_session, load_mal_scrobble_history
+from anibase.desktop.complete_configuration import (
+    CompleteConfigurationError,
+    validate_settings_storage,
+)
+from anibase.integrations.mal import (
+    _owner_id,
+    get_mal_session,
+    load_mal_scrobble_history,
+)
 from anibase.utils import atomic_write_json_file, get_watch_backup_file
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import host_only, require_action_token
@@ -555,6 +563,11 @@ def import_settings_backup():
             return _backup_error_response("An earlier restore needs recovery before you can restore again.", 409, want_json)
         previous_settings = api.load_settings()
         merged, settings_sections = _settings_for_restore(api, payload, previous_settings, do_settings, do_mappings)
+        if "Preferences" in settings_sections:
+            try:
+                validate_settings_storage(merged)
+            except CompleteConfigurationError as error:
+                return _backup_error_response(str(error), 409, want_json)
         files = {}
         observer_changed = False
         try:

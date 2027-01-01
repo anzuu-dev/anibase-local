@@ -1,13 +1,17 @@
-"""Read-only diagnostics for the Sonarr instance owned by AniBase Complete."""
+"""Diagnostics and configuration for the Sonarr instance owned by AniBase Complete."""
 
 import json
 import re
+import time
 from pathlib import Path
 
 import requests
 
+from anibase.utils import is_shutdown_requested
+
 _MAX_RESPONSE_BYTES = 256 * 1024
 _TIMEOUT = (1, 3)
+_PASSWORD_MASK = "********"
 _HEALTH_LEVELS = ("ok", "notice", "warning", "error")
 _ERROR_MESSAGES = {
     "sonarr_unreachable": "The managed Sonarr service is not responding.",
@@ -15,6 +19,9 @@ _ERROR_MESSAGES = {
     "sonarr_api_error": "The managed Sonarr service returned an API error.",
     "sonarr_invalid_response": "The managed Sonarr service returned an invalid diagnostic response.",
     "sonarr_wrong_instance": "The Sonarr API did not identify the managed profile.",
+    "sonarr_setup_conflict": "Sonarr has conflicting configuration in the managed profile.",
+    "sonarr_setup_timeout": "Sonarr setup was interrupted or timed out.",
+    "sonarr_rss_rejected": "Sonarr could not validate the RSS feed. Check the feed URL and retry.",
 }
 
 
@@ -24,17 +31,29 @@ class SonarrDiagnosticError(Exception):
         super().__init__(_ERROR_MESSAGES[code])
 
 
-def _read_json(session, url):
+def _exchange(session, url, *, method="GET", data=None, deadline=None, expect_json=True):
+    timeout = _TIMEOUT
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or is_shutdown_requested():
+            raise SonarrDiagnosticError("sonarr_setup_timeout")
+        timeout = (min(2, remaining), min(8, remaining))
     try:
-        with session.get(url, timeout=_TIMEOUT, allow_redirects=False, stream=True) as response:
+        options = {"timeout": timeout, "allow_redirects": False, "stream": True}
+        response = session.get(url, **options) if method == "GET" else session.request(method, url, json=data, **options)
+        with response:
             if response.status_code in (401, 403):
                 raise SonarrDiagnosticError("sonarr_auth_failed")
-            if response.status_code != 200:
+            if not 200 <= response.status_code < 300:
                 raise SonarrDiagnosticError("sonarr_api_error")
+            if not expect_json:
+                return None
             payload = bytearray()
             for chunk in response.iter_content(chunk_size=8192):
                 if len(payload) + len(chunk) > _MAX_RESPONSE_BYTES:
                     raise SonarrDiagnosticError("sonarr_invalid_response")
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise SonarrDiagnosticError("sonarr_setup_timeout")
                 payload.extend(chunk)
     except requests.RequestException:
         raise SonarrDiagnosticError("sonarr_unreachable") from None
@@ -45,37 +64,225 @@ def _read_json(session, url):
         raise SonarrDiagnosticError("sonarr_invalid_response") from None
 
 
-def probe_sonarr(port: int, api_key: str, profile: Path) -> dict:
-    """Verify Sonarr v4 and its app data directory before reading health checks."""
+def _origin(port):
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Invalid managed Sonarr port")
-    origin = f"http://127.0.0.1:{port}/api/v3"
-    with requests.Session() as session:
-        session.trust_env = False
-        session.headers.update({"X-Api-Key": api_key, "Accept": "application/json"})
-        status = _read_json(session, f"{origin}/system/status")
-        if not isinstance(status, dict):
-            raise SonarrDiagnosticError("sonarr_invalid_response")
+    return f"http://127.0.0.1:{port}/api/v3"
 
-        version = status.get("version")
-        app_data = status.get("appData")
-        if not isinstance(version, str) or not isinstance(app_data, str):
-            raise SonarrDiagnosticError("sonarr_invalid_response")
-        try:
-            reported_profile = Path(app_data)
-            same_profile = reported_profile.is_absolute() and reported_profile.resolve() == profile.resolve()
-        except (OSError, RuntimeError, ValueError):
-            same_profile = False
-        if status.get("appName") != "Sonarr" or not re.fullmatch(r"4\.\d+\.\d+(?:\.\d+)?", version) or not same_profile:
-            raise SonarrDiagnosticError("sonarr_wrong_instance")
 
-        checks = _read_json(session, f"{origin}/health")
-        if not isinstance(checks, list):
+def _session(api_key):
+    session = requests.Session()
+    session.trust_env = False
+    session.headers.update({"X-Api-Key": api_key, "Accept": "application/json"})
+    return session
+
+
+def _verify_identity(status, profile):
+    if not isinstance(status, dict):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    version = status.get("version")
+    app_data = status.get("appData")
+    if not isinstance(version, str) or not isinstance(app_data, str):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    try:
+        reported_profile = Path(app_data)
+        same_profile = reported_profile.is_absolute() and reported_profile.resolve() == profile.resolve()
+    except (OSError, RuntimeError, ValueError):
+        same_profile = False
+    if status.get("appName") != "Sonarr" or not re.fullmatch(r"4\.\d+\.\d+(?:\.\d+)?", version) or not same_profile:
+        raise SonarrDiagnosticError("sonarr_wrong_instance")
+    return version
+
+
+def _health_counts(checks):
+    if not isinstance(checks, list):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    health = dict.fromkeys(_HEALTH_LEVELS, 0)
+    for check in checks:
+        level = check.get("type") if isinstance(check, dict) else None
+        if level not in _HEALTH_LEVELS:
             raise SonarrDiagnosticError("sonarr_invalid_response")
-        health = dict.fromkeys(_HEALTH_LEVELS, 0)
-        for check in checks:
-            level = check.get("type") if isinstance(check, dict) else None
-            if level not in _HEALTH_LEVELS:
-                raise SonarrDiagnosticError("sonarr_invalid_response")
-            health[level] += 1
+        health[level] += 1
+    return health
+
+
+def probe_sonarr(port: int, api_key: str, profile: Path) -> dict:
+    """Verify Sonarr v4 and its app data directory before reading health checks."""
+    origin = _origin(port)
+    with _session(api_key) as session:
+        version = _verify_identity(_exchange(session, f"{origin}/system/status"), profile)
+        health = _health_counts(_exchange(session, f"{origin}/health"))
         return {"version": version, "health": health}
+
+
+def _record_id(resource):
+    value = resource.get("id") if isinstance(resource, dict) else None
+    if type(value) is not int or value <= 0:
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    return value
+
+
+def _records(result):
+    if not isinstance(result, list) or any(not isinstance(record, dict) for record in result):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    return result
+
+
+def _one(records, field, value):
+    matches = [item for item in records if item.get(field) == value]
+    if len(matches) > 1:
+        raise SonarrDiagnosticError("sonarr_setup_conflict")
+    return matches[0] if matches else None
+
+
+def _provider_payload(schema, implementation, fields, **options):
+    template = _one(_records(schema), "implementation", implementation)
+    if template is None or not isinstance(template.get("fields"), list):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    entries = _records(template["fields"])
+    if not fields.keys() <= {entry.get("name") for entry in entries}:
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    return {
+        **{key: template[key] for key in ("implementation", "configContract", "protocol") if key in template},
+        "fields": [{**entry, "value": fields[entry["name"]]} if entry.get("name") in fields else entry
+                   for entry in entries],
+        "tags": [],
+        **options,
+    }
+
+
+def _quality_profile(schema):
+    if not isinstance(schema, dict):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    items = []
+    for item in _records(schema.get("items")):
+        items.extend(_records(item["items"]) if item.get("items") else [item])
+    allowed = {720: [], 1080: []}
+    disabled = []
+    for item in items:
+        quality = item.get("quality")
+        if not isinstance(quality, dict):
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+        resolution = quality.get("resolution")
+        enabled = resolution in (720, 1080)
+        row = {"quality": quality, "items": [], "allowed": enabled}
+        (allowed[resolution] if enabled else disabled).append(row)
+    if not all(allowed.values()):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    return {
+        **schema, "name": "AniBase Complete 1080p / 720p", "upgradeAllowed": False,
+        "cutoff": _record_id(allowed[1080][-1]["quality"]),
+        "items": disabled + allowed[720] + allowed[1080],
+    }
+
+
+def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_username,
+                     qbit_password, category, deadline, record_progress):
+    """Reconcile owned entries. An uncertain write is discovered by the next attempt."""
+    origin = _origin(port)
+    with _session(api_key) as session:
+        def call(path, *, method="GET", data=None, expect_json=True):
+            return _exchange(session, f"{origin}/{path}", method=method, data=data, deadline=deadline,
+                             expect_json=expect_json)
+
+        def upsert(path, payload, current):
+            if current is None:
+                identifier = _record_id(call(path, method="POST", data=payload))
+            else:
+                identifier = _record_id(current)
+                if "implementation" in payload and current.get("implementation") != payload["implementation"]:
+                    raise SonarrDiagnosticError("sonarr_setup_conflict")
+                if _configuration_matches(current, payload):
+                    if path not in ("downloadclient", "indexer"):
+                        return identifier
+                    try:
+                        # Sonarr resolves masked fields from this stored provider by ID.
+                        call(f"{path}/test", method="POST", data=current, expect_json=False)
+                        return identifier
+                    except SonarrDiagnosticError as error:
+                        if path != "downloadclient" or error.code != "sonarr_api_error":
+                            raise
+                call(f"{path}/{identifier}", method="PUT", data={**payload, "id": identifier}, expect_json=False)
+            confirmed = call(f"{path}/{identifier}")
+            if not isinstance(confirmed, dict) or not _configuration_matches(confirmed, payload):
+                raise SonarrDiagnosticError("sonarr_invalid_response")
+            return identifier
+
+        def update_config(path, changes):
+            current = call(path)
+            if not isinstance(current, dict):
+                raise SonarrDiagnosticError("sonarr_invalid_response")
+            identifier = _record_id(current)
+            if any(current.get(key) != value for key, value in changes.items()):
+                call(f"{path}/{identifier}", method="PUT", data={**current, **changes}, expect_json=False)
+                confirmed = call(f"{path}/{identifier}")
+                if not isinstance(confirmed, dict) or not _configuration_matches(confirmed, changes):
+                    raise SonarrDiagnosticError("sonarr_invalid_response")
+
+        version = _verify_identity(call("system/status"), profile)
+        library = Path(folders["library_path"])
+        roots = _records(call("rootfolder"))
+        matching = [root for root in roots if isinstance(root.get("path"), str) and Path(root["path"]).resolve() == library]
+        if len(matching) > 1:
+            raise SonarrDiagnosticError("sonarr_setup_conflict")
+        root = matching[0] if matching else call("rootfolder", method="POST", data={"path": str(library)})
+        root_id = _record_id(root)
+        if isinstance(root, dict) and root.get("accessible") is False:
+            raise SonarrDiagnosticError("sonarr_setup_conflict")
+        record_progress("root_folder_id", root_id)
+
+        quality = _quality_profile(call("qualityprofile/schema"))
+        quality.pop("id", None)
+        current = _one(_records(call("qualityprofile")), "name", quality["name"])
+        record_progress("quality_profile_id", upsert("qualityprofile", quality, current))
+
+        update_config("config/naming", {
+            "renameEpisodes": True, "replaceIllegalCharacters": True,
+            "animeEpisodeFormat": "{Series Title} - S{season:00}E{episode:00}",
+            "seasonFolderFormat": "Season {season:00}",
+        })
+        update_config("config/mediamanagement", {
+            "copyUsingHardlinks": folders["same_volume"], "importExtraFiles": True,
+            "extraFileExtensions": "srt,ass,ssa", "skipFreeSpaceCheckWhenImporting": False,
+        })
+        update_config("config/downloadclient", {"enableCompletedDownloadHandling": True})
+
+        client = _provider_payload(call("downloadclient/schema"), "QBittorrent", {
+            "host": "127.0.0.1", "port": qbit_port, "useSsl": False, "username": qbit_username,
+            "password": qbit_password, "tvCategory": category,
+        }, name="AniBase Complete qBittorrent", enable=True, removeCompletedDownloads=False,
+            removeFailedDownloads=False, priority=1)
+        current = _one(_records(call("downloadclient")), "name", client["name"])
+        client_id = upsert("downloadclient", client, current)
+        record_progress("download_client_id", client_id)
+
+        rss = _provider_payload(call("indexer/schema"), "TorrentRssIndexer", {
+            "baseUrl": rss_url, "allowZeroSize": False,
+        }, name="AniBase Complete RSS", enableRss=True, enableAutomaticSearch=False,
+            enableInteractiveSearch=False, downloadClientId=client_id, priority=25)
+        indexers = _records(call("indexer"))
+        if any(item.get("enableRss") and item.get("name") != rss["name"] for item in indexers):
+            raise SonarrDiagnosticError("sonarr_setup_conflict")
+        current = _one(indexers, "name", rss["name"])
+        try:
+            indexer_id = upsert("indexer", rss, current)
+        except SonarrDiagnosticError as error:
+            if error.code == "sonarr_api_error":
+                raise SonarrDiagnosticError("sonarr_rss_rejected") from None
+            raise
+        record_progress("indexer_id", indexer_id)
+        return {"version": version, "health": _health_counts(call("health"))}
+
+
+def _configuration_matches(current, payload):
+    """Provider schema contains UI metadata. Compare only persisted settings."""
+    if "fields" in payload:
+        actual_fields = {field.get("name"): field.get("value") for field in _records(current.get("fields"))}
+        for field in payload["fields"]:
+            name = field.get("name")
+            actual = actual_fields.get(name)
+            if name == "password" and actual == _PASSWORD_MASK and field.get("value"):
+                continue
+            if actual != field.get("value"):
+                return False
+    return all(current.get(key) == value for key, value in payload.items() if key != "fields")

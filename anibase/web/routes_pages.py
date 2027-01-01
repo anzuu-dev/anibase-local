@@ -194,7 +194,13 @@ def setup_page():
 
 @host_only
 def settings_page():
+    from anibase.desktop.companions import complete_bundle
+
     settings = load_settings()
+    try:
+        show_automatic_downloads = complete_bundle() is not None
+    except (OSError, ValueError):
+        show_automatic_downloads = False
     media_diagnostics = get_media_dependency_diagnostics(
         settings,
         force=request.args.get("diagnostics_refreshed") == "1"
@@ -251,6 +257,7 @@ def settings_page():
     return render_template(
         "settings.html",
         settings=settings,
+        show_automatic_downloads=show_automatic_downloads,
         cache_sizes=cache_sizes,
         subtitle_cache_quota_label=f"{max(1, int(constants.SUBTITLE_CACHE_MAX_BYTES // (1024 * 1024)))} MB",
         is_linux=sys.platform.startswith("linux"),

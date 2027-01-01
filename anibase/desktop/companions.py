@@ -4,10 +4,12 @@ import os
 import secrets
 import socket
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
 from anibase.crypto import decrypt_auth_payload, encrypt_auth_payload
+from anibase.integrations.qbittorrent import USERNAME, password_setting
 from anibase.integrations.sonarr import SonarrDiagnosticError, probe_sonarr
 from anibase.utils import (
     app_log,
@@ -24,6 +26,10 @@ _PORTS = {"sonarr": 18982, "qbittorrent": 18981}
 _MONITOR = None
 _STOP = threading.Event()
 _OWNER_FILE = None
+
+
+class CompanionSetupError(RuntimeError):
+    pass
 
 
 def complete_bundle():
@@ -43,6 +49,9 @@ def complete_bundle():
 
 def _available(port):
     with socket.socket() as probe:
+        if os.name != "nt":
+            # A closed WebUI can leave connections in TIME_WAIT after Pause.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
         except OSError:
@@ -111,14 +120,53 @@ def activate(*, legal_notice_accepted=False):
     """Explicitly enable Complete after its client notice has been accepted."""
     if not legal_notice_accepted:
         raise ValueError("qBittorrent legal notice acceptance is required")
-    profile = _profile_root()
-    marker = profile / "enabled.json"
-    if not marker.exists():
-        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"schema": 1, "legal_notice_accepted": True}, stream)
-            stream.write("\n")
+    with _LOCK:
+        profile = claim_setup_profile()
+        if profile is None:
+            return False
+        marker = profile / "enabled.json"
+        if not marker.exists():
+            atomic_write_json_file(str(marker), {"schema": 1, "legal_notice_accepted": True},
+                                   "Complete activation", private=True)
     return start()
+
+
+def claim_setup_profile():
+    with _LOCK:
+        if complete_bundle() is None:
+            return None
+        profile = _profile_root()
+        _claim_profile(profile)
+        return profile
+
+
+def deactivate():
+    """Disable automatic startup and stop only this profile's owned services."""
+    with _LOCK:
+        profile = Path(get_user_data_dir()) / "complete"
+        if not profile.is_dir():
+            return
+        _claim_profile(profile)
+        (profile / "enabled.json").unlink(missing_ok=True)
+    stop()
+
+
+def setup_connection():
+    """Snapshot credentials and endpoints for the currently owned processes."""
+    with _LOCK:
+        if not companions_running():
+            raise RuntimeError("The managed services are not running.")
+        profile = Path(get_user_data_dir()) / "complete"
+        return (
+            profile / "sonarr", _PORTS["sonarr"], _read_api_key(profile / "sonarr-api-key.json"),
+            _PORTS["qbittorrent"], _qbittorrent_password(profile / "qbittorrent"),
+        )
+
+
+def companions_running():
+    with _LOCK:
+        processes = tuple(_PROCESSES.get(name) for name in ("sonarr", "qbittorrent"))
+        return not _STOP.is_set() and all(process is not None and process.poll() is None for process in processes)
 
 
 def _is_enabled(profile):
@@ -151,7 +199,7 @@ def _claim_profile(root):
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as error:
         handle.close()
-        raise RuntimeError("Complete profile is already owned by another process") from error
+        raise CompanionSetupError("Another AniBase process already owns the Complete profile.") from error
     _OWNER_FILE = handle
 
 
@@ -190,19 +238,85 @@ def _command(name, bundle, profile, key):
     return args, env
 
 
+def _qbittorrent_password(profile, *, create=False):
+    vault = profile / "webui-password.json"
+    if vault.is_file():
+        password = decrypt_auth_payload(json.loads(vault.read_text(encoding="utf-8"))).get("password")
+        if isinstance(password, str) and len(password) >= 24:
+            return password
+        raise ValueError("The qBittorrent credential could not be read.")
+    if not create:
+        raise FileNotFoundError(vault)
+    password = secrets.token_urlsafe(32)
+    atomic_write_json_file(str(vault), encrypt_auth_payload({"password": password}),
+                           "Complete qBittorrent credential", private=True)
+    return password
+
+
 def _prepare_qbittorrent(profile):
-    """Seed a private profile with a loopback WebUI before the first launch."""
+    """Seed the isolated WebUI's loopback address and private login before launch."""
     config_dir = profile / "qBittorrent" / "config"
     config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     config = config_dir / "qBittorrent.conf"
-    if config.exists():
-        content = config.read_text(encoding="utf-8")
-        if "WebUI\\Address=127.0.0.1" not in content:
-            raise ValueError("qBittorrent WebUI address is not bound to loopback")
+    content = config.read_text(encoding="utf-8") if config.is_file() else "[Preferences]\n"
+    lines = content.splitlines()
+    security = {
+        "Address": "127.0.0.1",
+        "LocalHostAuth": "true",
+        "AuthSubnetWhitelistEnabled": "false",
+        "UseUPnP": "false",
+    }
+    stored: dict[str, str] = {}
+    section = ""
+    for line in lines:
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+        name, separator, value = line.partition("=")
+        if not separator:
+            continue
+        if section == "[Preferences]" and name.startswith("WebUI\\"):
+            name = name.removeprefix("WebUI\\")
+        elif section != "[WebUI]":
+            continue
+        if name in stored:
+            raise ValueError("The qBittorrent profile has duplicate WebUI settings.")
+        stored[name] = value
+    if any(name in stored and stored[name] != expected for name, expected in security.items()):
+        raise ValueError("The qBittorrent profile is not configured for loopback authentication.")
+    password_key = "Password_PBKDF2"
+    if password_key in stored:
+        if stored.get("Username") != USERNAME or stored.get("Address") != "127.0.0.1":
+            raise ValueError("The qBittorrent profile is not managed by AniBase.")
+        _qbittorrent_password(profile)
         return
-    fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write("[Preferences]\nWebUI\\Address=127.0.0.1\n")
+    password = _qbittorrent_password(profile, create=True)
+    security.update({"Username": USERNAME, password_key: password_setting(password)})
+    target_section = "[WebUI]" if "[WebUI]" in lines else "[Preferences]"
+    prefix = "" if target_section == "[WebUI]" else "WebUI\\"
+    kept = []
+    section = ""
+    for line in lines:
+        if line.startswith("[") and line.endswith("]"):
+            section = line
+        key = line.partition("=")[0]
+        if section == "[WebUI]" and key in security:
+            continue
+        if section == "[Preferences]" and key.startswith("WebUI\\") and key.removeprefix("WebUI\\") in security:
+            continue
+        kept.append(line)
+    if target_section not in kept:
+        kept.append(target_section)
+    insertion = kept.index(target_section) + 1
+    kept[insertion:insertion] = [f"{prefix}{name}={value}" for name, value in security.items()]
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=config_dir, delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write("\n".join(kept) + "\n")
+        os.replace(staged, config)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
 
 
 def _monitor():
@@ -218,6 +332,11 @@ def _monitor():
 
 def start():
     """Start only owned processes; refuse ports already held by other programs."""
+    from anibase.desktop.complete_configuration import (
+        resume_pending_setup,
+        validate_saved_storage,
+    )
+
     with _LOCK:
         bundle = complete_bundle()
         if bundle is None:
@@ -234,12 +353,14 @@ def start():
             _MONITOR.start()
         started = []
         try:
+            if not companions_running():
+                validate_saved_storage(profile)
             for name in ("qbittorrent", "sonarr"):
                 old = _PROCESSES.get(name)
                 if old is not None and old.poll() is None:
                     continue
                 if not _available(_PORTS[name]):
-                    raise RuntimeError(f"Companion port is already occupied: {_PORTS[name]}")
+                    raise CompanionSetupError(f"Port {_PORTS[name]} is occupied. Free it and retry setup.")
                 component_profile = profile / name
                 component_profile.mkdir(parents=True, exist_ok=True, mode=0o700)
                 if name == "qbittorrent":
@@ -264,7 +385,8 @@ def start():
                 process.terminate()
                 process.wait(timeout=8)
             raise
-        return True
+    resume_pending_setup(profile)
+    return True
 
 
 def stop():
