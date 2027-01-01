@@ -28,25 +28,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const warning = document.getElementById('completeDownloadsWarning');
         const enable = document.getElementById('completeDownloadsEnable');
         const pause = document.getElementById('completeDownloadsPause');
+        const checkAgain = document.getElementById('completeDownloadsRefresh');
         let setupState = 'idle';
         let timer;
         let initialized = false;
 
         async function post(url, payload = {}) {
-            const response = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Action-Token': getSettingsActionToken() },
-                body: JSON.stringify(payload),
-            });
-            const data = await response.json();
+            let response, data;
+            try {
+                response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Action-Token': getSettingsActionToken() },
+                    body: JSON.stringify(payload),
+                });
+                data = await response.json();
+            } catch {
+                throw new Error('Could not reach AniBase. Check your connection and try again.');
+            }
             if (!response.ok || !data.ok) throw new Error(data.message || 'The request could not be completed.');
             return data;
         }
 
         function announce(text, error = false) {
             status.setAttribute('role', error ? 'alert' : 'status');
-            warning.hidden = !error;
-            message.textContent = text;
+            warning.toggleAttribute('hidden', !error);
+            if (message.textContent !== text) message.textContent = text;
         }
 
         function setBusy(busy) {
@@ -56,10 +62,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         async function refresh() {
             window.clearTimeout(timer);
+            checkAgain.hidden = true;
             try {
                 const { setup, sonarr } = await post(form.dataset.statusUrl);
                 setupState = setup.state;
-                const busy = setupState === 'setting_up' || setupState === 'pausing';
+                const busy = ['setting_up', 'pausing', 'starting'].includes(setupState);
                 if (!initialized) {
                     initialized = true;
                     window.AniBaseRssSources.init(form, setup);
@@ -76,8 +83,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     setting_up: 'Setting up downloads…',
                     pausing: 'Pausing downloads…',
                     incomplete: 'Setup is incomplete. Retry to finish configuring the services.',
-                    starting: 'Waiting for the managed services to start…',
-                    configured: 'Configuration saved. Checking the managed Sonarr service…',
+                    starting: 'Starting Sonarr and qBittorrent…',
+                    configured: 'Configuration saved. Checking Sonarr…',
                 };
                 let text = setup.message || messages[setupState] || 'Setup could not be completed.';
                 let error = ['error', 'incomplete'].includes(setupState);
@@ -93,7 +100,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         error = true;
                     } else {
                         error = sonarr.health.error > 0;
-                        text = error ? 'Configuration saved. Sonarr reports an error. Retry setup to check the services.'
+                        text = error ? 'Sonarr reports an error. Apply your configuration again to check the services.'
                             : `Automatic Downloads is ready. Using ${feed}.`;
                     }
                 } else if (setupState === 'configured' && sonarr.state === 'unavailable') {
@@ -101,11 +108,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     error = true;
                 }
                 announce(text, error);
-                if (busy || setupState === 'starting' || (setupState === 'configured' && sonarr.state === 'checking')) {
+                if (busy || (setupState === 'configured' && sonarr.state === 'checking')) {
                     timer = window.setTimeout(refresh, 1500);
                 }
             } catch (error) {
-                setBusy(false);
+                setBusy(true);
+                checkAgain.hidden = false;
                 announce(error.message || 'Automatic Downloads status is unavailable.', true);
             }
         }
@@ -125,11 +133,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         form.addEventListener('submit', (event) => {
             event.preventDefault();
+            if (enable.disabled) return;
             const payload = window.AniBaseRssSources.payload(form);
             const url = ['error', 'incomplete'].includes(setupState) ? form.dataset.retryUrl : form.dataset.enableUrl;
             change(url, payload, 'Setting up downloads…');
         });
         pause.addEventListener('click', () => change(form.dataset.disableUrl, {}, 'Pausing downloads…'));
+        checkAgain.addEventListener('click', () => {
+            announce('Checking Automatic Downloads…');
+            refresh();
+        });
         setBusy(true);
         refresh();
     })();

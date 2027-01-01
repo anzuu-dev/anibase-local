@@ -547,12 +547,73 @@ body.settings-v2-body :is(
     line-height: 1.5;
 }
 
-/* Horizontal Row */
+/* Automatic Downloads */
+.download-settings-status,
+.download-settings-actions,
+#completeDownloadsStatus {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.download-settings-status,
+.download-settings-actions {
+    flex-wrap: wrap;
+}
+
+.download-settings-status {
+    margin-bottom: 8px;
+}
+
+#completeDownloadsStatus {
+    margin: 0;
+    color: var(--v2-ink);
+    overflow-wrap: anywhere;
+}
+
+#completeDownloadsWarning {
+    flex: none;
+    color: var(--st-err);
+}
+
 #completeDownloadsForm summary {
     cursor: pointer;
     padding-block: 12px;
 }
 
+#completeDownloadsForm summary:hover {
+    color: var(--v2-accent-bright);
+}
+
+.download-settings-actions {
+    justify-content: flex-end;
+    margin-top: 16px;
+}
+
+#completeDownloadsForm .settings-ghost-btn {
+    white-space: normal;
+    max-width: 100%;
+}
+
+#completeDownloadsForm #completeDownloadsEnable {
+    background: var(--v2-ink);
+    color: var(--v2-ink-dark);
+    font-weight: 600;
+}
+
+#completeDownloadsForm .settings-ghost-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+@media (max-width: 560px) {
+    .download-settings-actions button {
+        width: 100%;
+    }
+}
+
+/* Horizontal Row */
 .settings-row {
     display: grid;
     grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.5fr);

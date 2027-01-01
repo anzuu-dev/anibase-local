@@ -5,6 +5,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from flask import render_template
+
 from anibase.desktop import download_configuration, subscription_matching, subscriptions
 from anibase.integrations import anime_ids
 from anibase.integrations.sonarr import SonarrDiagnosticError
@@ -223,6 +225,8 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(read_status(), {"state": "waiting"})
             self.queue.append({"seriesId": 8, "episodeId": 12, "sizeleft": 8})
             self.assertEqual(read_status(), {"state": "queued", "episode": 2})
+            self.queue[-1].update(size=32, status="downloading", title="private", downloadId="hidden")
+            self.assertEqual(read_status(), {"state": "downloading", "episode": 2, "progress_percent": 75})
             self.queue[-1]["sizeleft"] = 0
             self.assertEqual(read_status(), {"state": "importing", "episode": 2})
             episode = next(row for row in self.episodes if row["id"] == 12)
@@ -241,6 +245,27 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(read_status()["state"], "importing")
             self.imported_files[0]["relativePath"] = "../Example Show - S01E02.mkv"
             self.assertEqual(read_status()["state"], "importing")
+
+    def test_queue_progress_ignores_invalid_sizes_and_reports_stalled_imports(self):
+        for total, remaining in [(0, 2), (8, 9), (8, -1), (8, False), (None, 2), (8, "0"), (float("inf"), 5)]:
+            row = {"size": total, "sizeleft": remaining}
+            self.assertEqual(subscriptions._queue_status(row, 12), {"episode": 12, "state": "queued"})
+        paused = {"size": 128.0, "sizeleft": 1.0, "status": "paused"}
+        self.assertEqual(subscriptions._queue_status(paused, 1),
+                         {"episode": 1, "state": "paused", "progress_percent": 99})
+        blocked = {"sizeleft": 0, "trackedDownloadState": "importBlocked", "statusMessages": ["private"]}
+        self.assertEqual(subscriptions._queue_status(blocked, 1), {"episode": 1, "state": "blocked"})
+
+    def test_queue_distinguishes_waiting_for_peers_from_an_import_warning(self):
+        row = {"size": 100, "sizeleft": 98, "status": "warning",
+               "trackedDownloadState": "downloading", "trackedDownloadStatus": "ok"}
+        self.assertEqual(subscriptions._queue_status(row, 2),
+                         {"state": "queued", "episode": 2, "progress_percent": 2})
+        row.update(status="completed", sizeleft=0, trackedDownloadState="importPending")
+        self.assertEqual(subscriptions._queue_status(row, 2), {"state": "importing", "episode": 2})
+        for health in ("warning", "error"):
+            row.update(trackedDownloadStatus=health, statusMessages=[{"title": "private file name"}])
+            self.assertEqual(subscriptions._queue_status(row, 2), {"state": "blocked", "episode": 2})
 
     def test_import_status_after_restart_uses_saved_file_and_link(self):
         folder = self.library / "Show"
@@ -316,6 +341,17 @@ class SubscriptionFlowTests(unittest.TestCase):
 
 
 class SubscriptionRoutesTests(unittest.TestCase):
+    def test_subscription_dialog_escapes_title_and_starts_without_transfer_or_confirmation(self):
+        with create_app().test_request_context():
+            html = render_template("_anime_subscription.html", subscription_title="One <Two> & Three",
+                                   subscription_detail="fixture", action_token="host-token")
+        self.assertIn('aria-describedby="subscriptionTitle"', html)
+        self.assertIn('>One &lt;Two&gt; &amp; Three</strong>', html)
+        self.assertIn('data-subscription-meter hidden', html)
+        self.assertIn('data-subscription-confirm hidden', html)
+        self.assertIn('data-subscription-cancel', html)
+        self.assertIn('data-subscription-stop', html)
+
     def test_host_can_open_subscribe_and_diagnose_a_missing_bundle(self):
         app = create_app()
         with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):

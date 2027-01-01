@@ -5,16 +5,26 @@
     const dialog = root.querySelector('dialog');
     const open = root.querySelector('[data-subscription-open]');
     const label = root.querySelector('[data-subscription-label]');
+    const subject = dialog.querySelector('#subscriptionTitle');
+    const pageTitle = subject.textContent;
+    const season = dialog.querySelector('[data-subscription-season]');
+    const meter = dialog.querySelector('[data-subscription-meter]');
     const message = dialog.querySelector('[data-subscription-message]');
     const messageText = message.querySelector('[data-subscription-message-text]');
     const warning = message.querySelector('[data-subscription-warning]');
     const settings = dialog.querySelector('[data-subscription-settings]');
+    const manage = dialog.querySelector('[data-subscription-manage]');
     const setup = dialog.querySelector('[data-subscription-setup]');
     const search = dialog.querySelector('[data-subscription-search]');
     const choice = dialog.querySelector('[data-subscription-choice]');
     const progress = dialog.querySelector('[data-subscription-progress]');
     const play = dialog.querySelector('[data-subscription-play]');
     const remove = dialog.querySelector('[data-subscription-remove]');
+    const actions = dialog.querySelector('[data-subscription-actions]');
+    const confirmation = dialog.querySelector('[data-subscription-confirm]');
+    const cancel = dialog.querySelector('[data-subscription-cancel]');
+    const stop = dialog.querySelector('[data-subscription-stop]');
+    let lastData;
     let state = 'idle';
     let candidates = [];
     let busy = false;
@@ -24,27 +34,46 @@
     let syncSource;
 
     async function post(action, payload = {}) {
-        const response = await fetch(root.dataset[action + 'Url'], {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Action-Token': root.dataset.actionToken },
-            body: JSON.stringify({ detail: root.dataset.subscriptionDetail, ...payload }),
-        });
-        const data = await response.json();
+        let response, data;
+        try {
+            response = await fetch(root.dataset[action + 'Url'], {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Action-Token': root.dataset.actionToken },
+                body: JSON.stringify({ detail: root.dataset.subscriptionDetail, ...payload }),
+            });
+            data = await response.json();
+        } catch {
+            throw new Error('Could not reach AniBase. Check your connection and try again.');
+        }
         if (!response.ok || !data.ok) {
-            if (['missing_companions', 'invalid_companion_bundle'].includes(data.error)) {
-                state = 'unavailable';
-                search.hidden = true;
-                setup.hidden = true;
-            }
-            throw new Error(data.message || 'Could not contact Automatic Downloads.');
+            const error = new Error(data.message || 'Could not contact Automatic Downloads.');
+            error.code = data.error;
+            throw error;
         }
         return data;
     }
 
     function announce(text, error = false) {
         message.setAttribute('role', error ? 'alert' : 'status');
-        warning.hidden = !error;
-        messageText.textContent = text;
+        warning.toggleAttribute('hidden', !error);
+        if (messageText.textContent !== text) messageText.textContent = text;
+    }
+
+    function watchTransfer() {
+        if (!dialog.open || document.hidden || !confirmation.hidden) return;
+        if (!['queued', 'downloading', 'importing'].includes(lastData?.import_status?.state)) return;
+        window.clearTimeout(poll);
+        const timer = window.setTimeout(async () => {
+            if (busy || !dialog.open || document.hidden || !confirmation.hidden) return;
+            const current = () => timer === poll && !busy && dialog.open && confirmation.hidden;
+            try {
+                const next = await post('status', { include_import: true });
+                if (current()) render(next);
+            } catch (error) {
+                if (current()) announce(error.message, true);
+            }
+        }, 8000);
+        poll = timer;
     }
 
     function renderSetup(data) {
@@ -65,17 +94,27 @@
         setup.hidden = inProgress || !paths.length;
         const fallback = inProgress ? 'Preparing Automatic Downloads…'
             : setupState === 'paused' ? 'Resume downloads to subscribe to this anime.'
-                : 'Set up downloads once to follow new episodes.';
+                : 'Set up once to download new episodes as they’re released.';
         announce(paths.length ? data.message || fallback : 'Add an anime library folder in Settings to continue.',
             retry || (setupState === 'paused' && Boolean(data.message)));
     }
 
     function render(data) {
+        lastData = data;
+        window.clearTimeout(poll);
         state = data.state;
+        open.dataset.subscribed = String(state === 'active');
         label.textContent = state === 'active' ? 'Subscribed'
             : ['adding', 'removing', 'needs_attention'].includes(state) ? 'Check Subscription' : 'Subscribe';
-        const scope = data.title ? `${data.title} · Season ${data.season}` : '';
+        subject.textContent = data.title || pageTitle;
+        subject.title = subject.textContent;
+        season.hidden = !data.season;
+        season.textContent = data.season ? `Season ${data.season}` : '';
+        meter.hidden = true;
+        confirmation.hidden = true;
+        actions.hidden = false;
         settings.hidden = true;
+        manage.hidden = true;
         setup.hidden = true;
         progress.hidden = !['active', 'adding', 'removing', 'needs_attention'].includes(state);
         remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
@@ -86,6 +125,11 @@
         if (state === 'active') {
             const imported = data.import_status;
             const playable = imported?.state === 'available' ? imported : imported?.latest_available;
+            if (Number.isInteger(imported?.progress_percent)) {
+                meter.hidden = false;
+                meter.querySelector('progress').value = imported.progress_percent;
+                meter.querySelector('span').textContent = imported.progress_percent + '%';
+            }
             if (playable?.play_url) {
                 play.href = playable.play_url;
                 play.textContent = `Play Episode ${playable.episode}`;
@@ -93,34 +137,45 @@
             }
             if (imported?.state === 'available') {
                 announce(`Episode ${imported.episode} is ready to play.`);
+            } else if (imported?.state === 'downloading') {
+                announce(`Downloading episode ${imported.episode}…`);
+            } else if (imported?.state === 'paused') {
+                announce(`The download for episode ${imported.episode} is paused.`);
+            } else if (imported?.state === 'blocked') {
+                manage.hidden = false;
+                announce(`Episode ${imported.episode} needs attention. Check Automatic Downloads in Settings.`, true);
             } else if (imported?.state === 'queued') {
-                announce(`Episode ${imported.episode} is in the Sonarr download queue.`);
+                announce(`Episode ${imported.episode} is queued.`);
             } else if (imported?.state === 'importing') {
-                announce(`Waiting for Sonarr to import episode ${imported.episode}.`);
+                announce(`Importing episode ${imported.episode} into your library…`);
             } else if (imported?.state === 'library_unavailable') {
                 announce('The library folder is unavailable. Reconnect it and check again.', true);
             } else if (imported?.state === 'unavailable') {
-                announce('Could not check the Sonarr import. Try again shortly.', true);
+                announce('Could not check your downloads. Try again shortly.', true);
             } else {
-                announce(`Sonarr is monitoring future episodes of ${scope}.`);
+                announce('Subscribed. Waiting for new episodes.');
             }
+            watchTransfer();
         } else if (state === 'inactive') {
             announce(data.same_season ? 'Unsubscribed. Another subscription still monitors this season.'
                 : data.also_monitored ? 'Unsubscribed. Other subscribed seasons are still monitored.'
                 : 'Unsubscribed. Existing downloads and library files are kept.');
         } else if (state === 'adding') {
-            announce(`Waiting for Sonarr to finish preparing ${scope}.`);
+            announce('Preparing your subscription…');
         } else if (state === 'removing') {
-            announce(`Waiting for Sonarr to stop monitoring ${scope}.`);
+            announce('Stopping your subscription…');
         } else if (state === 'needs_attention') {
-            announce(`Sonarr has not confirmed monitoring for ${scope}. Check the subscription to repair it.`);
+            announce('Monitoring is off. Select Check Status to try restoring it.', true);
         } else if (state === 'disabled') {
             renderSetup(data);
+        } else {
+            announce('Looking for a matching series…');
         }
     }
 
     function fillSeasons() {
         const series = candidates[Number(choice.elements.series.value)];
+        choice.elements.series.title = choice.elements.series.selectedOptions[0].textContent;
         choice.elements.season.replaceChildren(...series.seasons.map(number => new Option(`Season ${number}`, number)));
         if (series.suggested_season !== null) {
             choice.elements.season.value = String(series.suggested_season);
@@ -137,7 +192,7 @@
         search.hidden = false;
         choice.hidden = !rows.length;
         if (!rows.length) {
-            announce('No matching series. Try another title or enter tvdb: followed by the series ID.');
+            announce('No matching series found. Try another title or a TVDB ID.');
             search.elements.query.focus();
             return;
         }
@@ -160,7 +215,9 @@
     }
 
     async function lookup(query = '') {
+        announce('Looking for a matching series…');
         const result = await post('lookup', { query });
+        if (!dialog.open) return;
         if (result.resolved && !query) {
             const [tvdb, season] = result.resolved;
             return subscribe({ choice: result.candidates.find(row => row.tvdb_id === tvdb).choice, season });
@@ -190,6 +247,7 @@
     async function run(action) {
         if (busy) return;
         window.clearTimeout(poll);
+        poll = undefined;
         busy = true;
         dialog.setAttribute('aria-busy', 'true');
         const controls = [...dialog.querySelectorAll('input, select, button:not([aria-label="Close"])')];
@@ -197,16 +255,27 @@
         try {
             await action();
         } catch (error) {
+            if (['missing_companions', 'invalid_companion_bundle'].includes(error.code)) {
+                state = 'unavailable';
+                search.hidden = true;
+                choice.hidden = true;
+                setup.hidden = true;
+            }
             announce(error.message, true);
+            meter.hidden = true;
+            confirmation.hidden = true;
+            actions.hidden = false;
             progress.hidden = false;
             if (!['adding', 'removing', 'active', 'disabled', 'unavailable'].includes(state)) search.hidden = false;
         } finally {
             dialog.removeAttribute('aria-busy');
             controls.forEach(control => { control.disabled = false; });
             syncSource?.();
-            if (!choice.hidden) choice.elements.series.focus();
-            else if (!search.hidden && candidates.length === 0) search.elements.query.focus();
             busy = false;
+            if (dialog.open) {
+                if (!choice.hidden) choice.elements.series.focus();
+                else if (!search.hidden && candidates.length === 0) search.elements.query.focus();
+            }
         }
     }
 
@@ -215,8 +284,14 @@
         run(refreshSetup);
     });
     dialog.addEventListener('close', () => {
+        if (dialog.open) return;
         window.clearTimeout(poll);
+        poll = undefined;
+        if (!confirmation.hidden) render(lastData);
         open.focus({ preventScroll: true });
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !busy) watchTransfer();
     });
     search.addEventListener('submit', event => {
         event.preventDefault();
@@ -245,7 +320,24 @@
         run(() => subscribe({ choice: candidates[Number(choice.elements.series.value)].choice,
             season: Number(choice.elements.season.value) }));
     });
-    remove.addEventListener('click', () => run(async () => render(await post('unsubscribe'))));
+    remove.addEventListener('click', () => {
+        window.clearTimeout(poll);
+        poll = undefined;
+        actions.hidden = true;
+        confirmation.hidden = false;
+        meter.hidden = true;
+        announce('Stop following this season? Existing downloads and library files will be kept.');
+        cancel.focus();
+    });
+    cancel.addEventListener('click', () => {
+        render(lastData);
+        remove.focus();
+    });
+    stop.addEventListener('click', () => run(async () => {
+        announce('Stopping your subscription…');
+        render(await post('unsubscribe'));
+        dialog.querySelector('.subscription-dialog-close').focus();
+    }));
     progress.addEventListener('click', () => run(async () => {
         if (state === 'disabled') return refreshSetup();
         const current = await post('status', { include_import: true });

@@ -266,6 +266,28 @@ def _reconcile(call, profile, links, link, series):
     return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
 
 
+def _queue_status(row, episode):
+    """Expose only the state and measured progress of this episode, never raw queue details."""
+    total, left = row.get("size"), row.get("sizeleft")
+    status = row.get("status")
+    tracked = row.get("trackedDownloadState")
+    health = row.get("trackedDownloadStatus")
+    # A torrent waiting for peers can briefly report "warning" while Sonarr
+    # still tracks a healthy transfer. Keep polling it, including its progress.
+    waiting_for_peers = status == "warning" and tracked == "downloading" and health == "ok"
+    if (status == "failed" or (status == "warning" and not waiting_for_peers)
+            or tracked in ("importBlocked", "importFailed")
+            or (tracked == "importPending" and health in ("warning", "error"))):
+        return {"state": "blocked", "episode": episode}
+    if type(left) in (int, float) and left == 0:
+        return {"state": "importing", "episode": episode}
+    state = status if status in ("paused", "downloading") else "queued"
+    result = {"state": state, "episode": episode}
+    if type(total) in (int, float) and type(left) in (int, float) and 0 < left <= total < 2**63:
+        result["progress_percent"] = min(99, int(100 * (total - left) / total))
+    return result
+
+
 def _import_status(call, link, series_id, library_path):
     root = Path(library_path)
     folder = Path(link["path"])
@@ -314,8 +336,7 @@ def _import_status(call, link, series_id, library_path):
             if row.get("seriesId") == series_id and episode and (
                 not available or episode["episodeNumber"] > available["episode"]
             ):
-                state = "importing" if row.get("sizeleft") == 0 else "queued"
-                result = {"state": state, "episode": episode["episodeNumber"]}
+                result = _queue_status(row, episode["episodeNumber"])
                 if available:
                     result["latest_available"] = available
                 return result

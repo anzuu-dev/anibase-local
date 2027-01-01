@@ -11,7 +11,9 @@ platforms: [linux-x86_64, windows-x86_64]
 
 # M15 — AniBase untuk langganan anime ongoing
 
-**Status saat ini.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
+**Status M15 awal.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F untuk paket rilis ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
+
+**M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform.
 
 ## 1. Distribusi dan cakupan
 
@@ -107,6 +109,22 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 - **Download location** menyediakan pilihan folder kerja manual sebelum aktivasi. Bila kosong, AniBase merencanakan `AniBase Downloads` di samping library pada volume yang sama. Preflight hanya memeriksa lokasi. Setelah persetujuan dan validasi alamat RSS, proses setup membuat folder baru beserta `complete` dan `incomplete`. Folder bernama sama, symlink, lokasi lintas volume atau induk yang tidak dapat ditulis memerlukan pilihan manual. Kesalahan penyimpanan membuka bagian lokasi saat retry.
 - Setup ulang mempertahankan folder yang sudah dipakai qBittorrent. **Pause** memindahkan penanda persetujuan dari `enabled.json` ke `notice-accepted.json`. Hanya `enabled.json` yang mengizinkan layanan mulai saat aplikasi dibuka. **Resume** tetap memerlukan tindakan pengguna pada host dengan token yang valid. Profil lama tanpa catatan persetujuan yang sah perlu mengonfirmasi sekali lagi.
 - Pengujian Linux memakai Sonarr dan qBittorrent dari masukan rilis, profil sementara dan RSS sintetis dalam jaringan loopback. Uji mencakup penolakan sebelum persetujuan, pembuatan folder, aktivasi, jeda, pembukaan kembali saat dijeda dan aktivasi ulang dengan ID sumber daya yang sama. Validasi HTTPS diganti khusus di pengujian ini untuk mengarah ke server lokal. Tidak ada transfer media.
+
+### M15.1 Batch F — status unduhan dan pengelolaan langganan, 1 Januari 2027
+
+- **Subscribe** menampilkan judul dan panduan mencari tautan RSS. Pengguna masih perlu mengisi satu feed torrent HTTPS publik yang diizinkan dan menyetujui pemberitahuan BitTorrent saat aktivasi pertama. Bila status awal gagal dimuat di Settings, **Check Again** memeriksa ulang sebelum aktivasi tersedia.
+- **Subscribed** menampilkan musim yang dipantau dan status episode. Saat episode mengantre, sedang diunduh atau diimpor, dialog meminta status setiap 8 detik selama tab terlihat. Persentase berasal dari ukuran total dan sisa unduhan yang valid di antrean Sonarr. Setelah transfer selesai, AniBase menunggu hasil impor dan pengindeksan sebelum menawarkan pemutaran episode baru. Episode sebelumnya tetap dapat diputar jika tersedia.
+- **Unsubscribe** meminta konfirmasi sebelum menghentikan pemantauan. **Keep Subscription** membatalkan tindakan itu. File yang sudah ada tetap tersimpan dan langganan lain tetap berlaku.
+- Uji Chromium di Linux memakai respons simulasi untuk memeriksa progres, peringatan, pembatalan dan pemutaran di empat tema. Uji ini belum mencakup transfer aktual dari paket rilis atau Windows native.
+
+### M15.1 Batch G — verifikasi sebelum build, 1 Januari 2027
+
+- Uji Linux menjalankan Sonarr `4.0.20.3014` dan qBittorrent-nox `5.3.1` dengan profil sementara di jaringan yang hanya memiliki loopback. Katalog SkyHook, RSS dan video 720p dibuat untuk pengujian. Hanya di lingkungan uji, pemeriksaan URL feed diganti agar Sonarr bisa memakai server lokal. qBittorrent mengunduh torrent privat lewat web seed lokal. Sinkronisasi RSS dan pembacaan antrean dipicu manual untuk mempercepat pengujian.
+- Melalui API AniBase, pengguna uji memilih satu musim. Episode yang sudah tayang tetap tidak dipantau. Sonarr mengambil episode kedua sekali, mengimpornya dengan hardlink, lalu Watchdog mengindeksnya di Spotlight. Halaman player terbuka dan permintaan rentang byte menghasilkan HTTP 206 dengan isi sesuai video sumber. Impor tidak mengubah riwayat tontonan atau memicu scrobble.
+- **Pause** menghentikan kedua layanan di tengah transfer. Sesudah **Resume**, permintaan pertama ke web seed dimulai dari offset 2 MiB. Identitas torrent, konfigurasi dan langganan tetap sama. Sinkronisasi ulang tidak mengambil episode yang sama.
+- Sesudah transfer, qBittorrent mencapai `stoppedUP`. Keadaan ini bisa menyusul setelah episode siap diputar. Dua permintaan **Unsubscribe** berturut-turut mematikan pemantauan tanpa menghapus berkas di folder kerja maupun library. Streaming lokal tetap tersedia. FFmpeg berhasil mendekode seluruh trek audio dan video sebelum dan sesudah **Unsubscribe**.
+- Dua kasus antrean diperbaiki dan diuji kembali. Peringatan sementara saat torrent menunggu peer tetap menampilkan progres jika Sonarr masih melacak unduhan dengan status sehat. Bila Sonarr menahan impor dengan peringatan atau kesalahan, AniBase menampilkan `blocked`. Video uji tanpa trek audio memicu kondisi ini. Respons untuk episode tersebut tidak memuat tautan putar atau rincian antrean privat. [Tes regresi](../tests/test_sonarr_subscriptions.py)
+- `scripts/release_check.py --project-only` lulus 3 dari 3 pemeriksaan dengan 835 tes, 4 dilewati. Pemeriksaan `scripts.build_arch_linux --check --all-platforms` dan `scripts.build_windows --check` lulus dari Linux, termasuk masukan pendamping dan ketersediaan Zig. Uji launcher Windows memakai direktori sementara. Batch ini belum menguji Windows native, feed publik atau paket rilis hasil ekstraksi.
 
 ## 5. Proses lokal yang dikelola AniBase
 

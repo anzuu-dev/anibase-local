@@ -3,7 +3,7 @@
 {% block title %}Settings - AniBase{% endblock %}
 {% block meta_description %}Manage library paths, playback, integrations, and automation on AniBase.{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css', v='66') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css', v='67') }}">
 {% endblock %}
 {% block body_class %}settings-body settings-v2-body{% endblock %}
 
@@ -2072,6 +2072,13 @@
                       data-retry-url="{{ url_for('api_subscription_retry') }}"
                       data-disable-url="{{ url_for('api_subscription_disable') }}"
                       data-status-url="{{ url_for('api_subscription_status') }}">
+                    <div class="download-settings-status">
+                        <p class="settings-helper" id="completeDownloadsStatus" role="status" aria-atomic="true">
+                            <svg id="completeDownloadsWarning" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="M10.3 3.9 2.6 17.2a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"></path></svg>
+                            <span id="completeDownloadsMessage">Checking Automatic Downloads…</span>
+                        </p>
+                        <button class="settings-ghost-btn" type="button" id="completeDownloadsRefresh" hidden>Check Again</button>
+                    </div>
                     <div class="settings-row">
                         <div class="settings-row-meta">
                             <label class="settings-label" for="completeLibraryPath">Library Folder</label>
@@ -2106,8 +2113,14 @@
                         </div>
                         <div class="settings-row-control">
                             <input id="completeRssUrl" name="rss_url" class="settings-input" type="url"
-                                   autocomplete="off" maxlength="2048" required>
+                                   placeholder="https://…" inputmode="url" autocomplete="off" spellcheck="false"
+                                   aria-describedby="downloadFeedHelp" maxlength="2048" required>
+                            <p class="settings-helper" id="downloadFeedHelp">Copy the torrent feed link from your provider’s RSS page. A show page or a single magnet link won’t work.</p>
                         </div>
+                    </div>
+                    <div class="settings-row">
+                        <span class="settings-label">Release Preferences</span>
+                        <p class="settings-helper">AniBase prefers Indonesian subtitles, then English. For the same language, it prefers 1080p over 720p.</p>
                     </div>
                     <details data-download-location>
                         <summary class="settings-label">Download location</summary>
@@ -2125,8 +2138,8 @@
                                 </div>
                             </div>
                         </div>
+                        <p class="settings-helper">Completed torrents pause and keep their files in the working folder.</p>
                     </details>
-                    <p class="settings-helper">Prefers Indonesian subtitles, then English. For the same subtitle preference, 1080p takes priority over 720p. Completed torrents pause and keep their files.</p>
                     <label class="settings-row settings-toggle-row" data-download-notice>
                         <span class="settings-row-meta">
                             <strong>Accept the qBittorrent notice</strong>
@@ -2137,15 +2150,9 @@
                             <span class="settings-toggle-ui" aria-hidden="true"></span>
                         </span>
                     </label>
-                    <div class="settings-row">
-                        <p class="settings-helper" id="completeDownloadsStatus" role="status" aria-live="polite">
-                            <svg id="completeDownloadsWarning" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" hidden><path d="M10.3 3.9 2.6 17.2a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"></path></svg>
-                            <span id="completeDownloadsMessage">Checking Automatic Downloads…</span>
-                        </p>
-                        <div class="settings-row-control">
-                            <button class="settings-ghost-btn" type="submit" id="completeDownloadsEnable">Enable Automatic Downloads</button>
-                            <button class="settings-ghost-btn" type="button" id="completeDownloadsPause" hidden>Pause</button>
-                        </div>
+                    <div class="download-settings-actions">
+                        <button class="settings-ghost-btn" type="button" id="completeDownloadsPause" hidden>Pause</button>
+                        <button class="settings-ghost-btn" type="submit" id="completeDownloadsEnable" disabled>Enable Automatic Downloads</button>
                     </div>
                 </form>
             </section>
@@ -2167,6 +2174,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/rss-sources.js', v='2') }}" defer></script>
-<script src="{{ url_for('static', filename='js/settings.js', v='42') }}" defer></script>
+<script src="{{ url_for('static', filename='js/rss-sources.js', v='3') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v='43') }}" defer></script>
 {% endblock %}

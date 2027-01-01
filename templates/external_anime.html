@@ -7,7 +7,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/external-anime.css', v='14') }}">
 {% if subscription_detail %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='4') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='5') }}">
 {% endif %}
 {% if anime.banner or anime.poster %}
 <link rel="preload" as="image" href="{{ anime.banner or anime.poster }}" fetchpriority="high">
@@ -106,6 +106,7 @@
 
                     {% if subscription_detail %}
                         {% set subscription_button_class = "ext-btn ext-btn-secondary" %}
+                        {% set subscription_title = anime.name or anime.title %}
                         {% include "_anime_subscription.html" %}
                     {% endif %}
 
@@ -381,7 +382,7 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/external-anime.js', v='3') }}" defer></script>
 {% if subscription_detail %}
-<script src="{{ url_for('static', filename='js/rss-sources.js', v='2') }}" defer></script>
-<script src="{{ url_for('static', filename='js/subscriptions.js', v='6') }}" defer></script>
+<script src="{{ url_for('static', filename='js/rss-sources.js', v='3') }}" defer></script>
+<script src="{{ url_for('static', filename='js/subscriptions.js', v='7') }}" defer></script>
 {% endif %}
 {% endblock %}

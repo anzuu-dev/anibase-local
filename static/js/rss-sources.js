@@ -5,6 +5,9 @@ window.AniBaseRssSources = {
         const paths = Array.from(library.options, option => option.value).filter(Boolean);
         const saved = setup.options.library_path;
         library.value = paths.includes(saved) ? saved : paths.length === 1 ? paths[0] : '';
+        const showLibraryPath = () => { library.title = library.value; };
+        library.addEventListener('change', showLibraryPath);
+        showLibraryPath();
         form.querySelectorAll('[data-library-choice]').forEach(node => {
             node.hidden = paths.length === 1;
         });
@@ -25,6 +28,8 @@ window.AniBaseRssSources = {
         selector.value = setup.rss?.selected || 'custom';
         if (!selector.value) selector.value = 'custom';
         input.value = setup.options.rss_url || '';
+        input.pattern = '[Hh][Tt][Tt][Pp][Ss]://.+';
+        input.title = 'Enter the full torrent RSS link starting with https://';
         form.querySelectorAll('[data-rss-selector]').forEach(node => {
             node.hidden = choices.length < 2;
         });

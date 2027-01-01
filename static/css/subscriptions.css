@@ -2,12 +2,20 @@
     min-width: 0;
 }
 
+[data-subscription-open]:not([data-subscribed="true"]) [data-subscription-check-icon],
+[data-subscription-open][data-subscribed="true"] [data-subscription-download-icon],
+.subscription-dialog [hidden] {
+    display: none !important;
+}
+
 .subscription-dialog {
     box-sizing: border-box;
     inset: 0;
     margin: auto;
     width: min(29rem, calc(100% - 2rem));
     max-height: calc(100% - 2rem);
+    overflow: auto;
+    overscroll-behavior: contain;
     padding: clamp(1.15rem, 4vw, 1.65rem);
     border: 1px solid var(--v2-modal-border);
     border-radius: 1rem;
@@ -15,22 +23,27 @@
     color: var(--v2-ink);
     box-shadow: var(--v2-modal-shadow);
     backdrop-filter: var(--v2-modal-blur);
-    font-family: var(--font-sans);
+    font: 400 .9375rem/1.45 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    white-space: normal;
+    color-scheme: dark;
 }
 
 .subscription-dialog::backdrop {
     background: var(--v2-modal-backdrop);
-}
-
-.subscription-dialog [hidden] {
-    display: none !important;
+    backdrop-filter: var(--v2-modal-backdrop-blur);
 }
 
 .subscription-dialog-heading,
 .subscription-search-row,
-.subscription-actions {
+.subscription-subject,
+.subscription-actions,
+.subscription-message,
+.subscription-meter {
     display: flex;
     align-items: center;
+    min-width: 0;
     gap: .65rem;
 }
 
@@ -38,81 +51,178 @@
     justify-content: space-between;
 }
 
-.subscription-actions {
-    flex-wrap: wrap;
-}
-
-.subscription-dialog-heading h2,
-.subscription-message {
-    margin: 0;
-}
-
-.subscription-message svg {
-    vertical-align: -.1em;
-}
-
 .subscription-dialog-heading h2 {
-    font-size: 1.25rem;
+    margin: 0;
+    font-size: 1.32rem;
+    line-height: 1.2;
+    letter-spacing: -.025em;
     font-weight: 600;
 }
 
 .subscription-dialog-close {
-    padding: .25rem .45rem;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: -.5rem -.6rem -.5rem 0;
     border: 0;
-    color: inherit;
+    border-radius: 50%;
+    color: var(--v2-muted);
     background: transparent;
-    font-size: 1.45rem;
-    line-height: 1;
+    cursor: pointer;
+}
+
+.subscription-dialog-close:hover {
+    color: var(--v2-ink);
+}
+
+.subscription-subject {
+    margin-top: 1.1rem;
+    font-size: .9375rem;
+}
+
+.subscription-subject strong {
+    min-width: 0;
+    font-weight: 500;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.subscription-subject span {
+    white-space: nowrap;
+    color: var(--v2-muted);
 }
 
 .subscription-message {
-    margin-block: .85rem;
+    margin: .28rem 0 0;
+    align-items: flex-start;
+    gap: .45rem;
+    font-size: .9rem;
+    color: color-mix(in srgb, var(--v2-ink) 68%, var(--v2-muted));
     overflow-wrap: anywhere;
+}
+
+.subscription-message[role="alert"] {
+    color: #f97316;
+}
+
+.subscription-message svg {
+    flex: none;
+    margin-top: .15rem;
+}
+
+.subscription-meter {
+    margin-top: .85rem;
+}
+
+.subscription-meter progress {
+    flex: 1;
+    min-width: 0;
+    height: .4rem;
+    appearance: none;
+    overflow: hidden;
+    border: 0;
+    border-radius: 1rem;
+    background: var(--v2-glass-border);
+}
+
+.subscription-meter progress::-webkit-progress-bar {
+    background: transparent;
+}
+
+.subscription-meter progress::-webkit-progress-value {
+    background: var(--v2-accent-bright);
+}
+
+.subscription-meter progress::-moz-progress-bar {
+    background: var(--v2-accent-bright);
+}
+
+.subscription-meter span {
+    width: 3.5rem;
+    text-align: right;
+    white-space: nowrap;
+    font-size: .875rem;
 }
 
 .subscription-fields {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: .45rem;
-    margin-block: 1rem;
+    margin-top: 1.2rem;
 }
 
-.subscription-fields :is(select, input),
-.subscription-dialog :is(.subscription-primary, .subscription-secondary) {
-    box-sizing: border-box;
+.subscription-fields label:not(.subscription-consent) {
+    font-size: .875rem;
+    font-weight: 500;
+}
+
+.subscription-fields :is(select, input):not([type="checkbox"]),
+.subscription-dialog :is(.subscription-primary, .subscription-secondary, .subscription-ghost) {
+    min-height: 44px;
     min-width: 0;
-    padding: .55rem .7rem;
+    padding: .6rem .8rem;
     border: 1px solid var(--v2-glass-border);
-    border-radius: .45rem;
+    border-radius: .55rem;
     font: inherit;
+    font-variant-numeric: tabular-nums;
 }
 
-.subscription-fields :is(select, input),
-.subscription-dialog .subscription-secondary {
+.subscription-fields :is(select, input):not([type="checkbox"]) {
+    width: 100%;
+    text-overflow: ellipsis;
     background: var(--v2-surface);
     color: var(--v2-ink);
 }
 
-.subscription-fields :is(select, input:not([type="checkbox"])) {
-    width: 100%;
-    text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
+.subscription-fields :is(select, input) + label {
+    margin-top: .4rem;
 }
 
-.subscription-fields small {
-    color: var(--v2-muted);
+.subscription-fields small,
+.subscription-consent {
+    color: color-mix(in srgb, var(--v2-muted) 72%, var(--v2-ink));
+    font-size: .84rem;
+    line-height: 1.45;
 }
 
-.subscription-location {
+.subscription-fields details {
     min-width: 0;
-    margin-block: .25rem;
 }
 
-.subscription-location summary {
+.subscription-fields summary {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    min-height: 36px;
     cursor: pointer;
-    padding-block: .5rem;
+    list-style: none;
+    font-size: .875rem;
+    font-weight: 500;
 }
 
-.subscription-location :is(small, label) {
+.subscription-fields summary::-webkit-details-marker {
+    display: none;
+}
+
+.subscription-fields summary::before {
+    content: "";
+    width: .38rem;
+    height: .38rem;
+    margin-inline: .15rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+}
+
+.subscription-fields details[open] summary::before {
+    transform: rotate(45deg);
+}
+
+.subscription-fields details :is(small, label) {
     display: block;
     margin-block: .45rem;
     overflow-wrap: anywhere;
@@ -121,34 +231,102 @@
 .subscription-consent {
     display: flex;
     align-items: flex-start;
-    gap: .55rem;
-    margin-block: .45rem;
+    gap: .65rem;
+    margin-top: .35rem;
+    cursor: pointer;
 }
 
 .subscription-consent input {
     flex: 0 0 1.125rem;
     width: 1.125rem;
     height: 1.125rem;
-    margin: .1rem 0 0;
-    padding: 0;
+    margin-top: .08rem;
     accent-color: var(--v2-accent);
 }
 
+.subscription-dialog :is(.subscription-primary, .subscription-secondary, .subscription-ghost) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: .9rem;
+    font-weight: 500;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    background: transparent;
+    color: var(--v2-ink);
+}
+
+.subscription-dialog .subscription-secondary {
+    background: var(--v2-glass-bg);
+}
+
 .subscription-dialog .subscription-primary {
-    justify-self: start;
     background: var(--v2-ink);
     color: var(--v2-ink-dark);
 }
 
-.subscription-dialog :is(button, a):hover:not(:disabled) {
-    border-color: var(--v2-accent-border);
+.subscription-dialog .subscription-ghost {
+    color: color-mix(in srgb, var(--v2-ink) 70%, var(--v2-muted));
+    border-color: transparent;
 }
 
-.subscription-dialog :is(button, a, select, input, summary):focus-visible {
-    outline: 2px solid var(--v2-accent);
-    outline-offset: 2px;
+.subscription-fields .subscription-primary {
+    margin-top: .8rem;
 }
 
 .subscription-actions {
     flex-wrap: wrap;
+    gap: .5rem;
+}
+
+.subscription-actions:has(> :not([hidden])),
+.subscription-dialog > a {
+    margin-top: 1.3rem;
+}
+
+.subscription-actions .subscription-primary {
+    width: 100%;
+}
+
+.subscription-actions .subscription-ghost {
+    margin-left: auto;
+}
+
+.subscription-dialog :is(.subscription-secondary, .subscription-ghost):hover:not(:disabled) {
+    border-color: var(--v2-accent-border);
+    background: var(--v2-accent-soft);
+}
+
+.subscription-dialog .subscription-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--v2-ink) 90%, var(--v2-accent-bright));
+}
+
+.subscription-fields summary:hover {
+    color: var(--v2-accent-bright);
+}
+
+.subscription-dialog :is(button, a, select, input, summary):focus-visible {
+    outline: 2px solid var(--v2-accent-bright);
+    outline-offset: 2px;
+}
+
+.subscription-dialog :disabled {
+    cursor: wait;
+    opacity: .65;
+}
+
+@media (max-width: 420px) {
+    .subscription-actions > * {
+        flex: 1 1 auto;
+    }
+    .subscription-fields summary {
+        min-height: 44px;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .subscription-dialog :is(button, a, summary) {
+        transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+    }
 }
