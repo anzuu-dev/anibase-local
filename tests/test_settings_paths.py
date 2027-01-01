@@ -57,14 +57,19 @@ class TestSettingsLibraryPaths(unittest.TestCase):
 
     def test_inspect_folder_path_valid(self):
         anime_dir = os.path.join(self.tmp_dir.name, "AnimeFolder")
-        os.makedirs(os.path.join(anime_dir, "Sousou no Frieren"))
-        os.makedirs(os.path.join(anime_dir, "One Piece"))
+        for title in ("Sousou no Frieren", "One Piece"):
+            folder = os.path.join(anime_dir, "Action", title)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "01.mkv"), "wb") as handle:
+                handle.write(b"video")
+        os.makedirs(os.path.join(anime_dir, "Empty"))
 
         res = inspect_folder_path(anime_dir, is_movie=False)
         self.assertEqual(res["status"], "valid")
         self.assertTrue(res["exists"])
         self.assertTrue(res["is_dir"])
         self.assertEqual(res["subfolders"], 2)
+        self.assertEqual([item["title"] for item in res["posters"]], ["One Piece", "Sousou no Frieren"])
         self.assertIn("2 anime folders", res["message"])
         self.assertIn("free", res["message"])
 
@@ -191,7 +196,10 @@ class TestSettingsLibraryPaths(unittest.TestCase):
     def test_inspect_folder_path_returns_posters_cap_and_disk_pct(self):
         anime_dir = os.path.join(self.tmp_dir.name, "ManyAnime")
         for i in range(10):
-            os.makedirs(os.path.join(anime_dir, f"Anime {i:02d}"))
+            folder = os.path.join(anime_dir, f"Anime {i:02d}")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "01.mp4"), "wb") as handle:
+                handle.write(b"video")
 
         res = inspect_folder_path(anime_dir, is_movie=False)
         self.assertEqual(res["status"], "valid")

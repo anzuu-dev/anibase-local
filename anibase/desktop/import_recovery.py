@@ -7,7 +7,7 @@ from pathlib import Path
 
 from anibase.desktop import companions, download_configuration as config, rss_bridge, rss_matching, subscriptions
 from anibase.integrations import qbittorrent
-from anibase.integrations.sonarr import _records, series_api
+from anibase.integrations.sonarr import _records, queue_records, series_api
 from anibase.utils import app_log, atomic_write_json_file, get_user_data_dir, is_shutdown_requested
 
 _MATCHES = "rss-matches.json"
@@ -84,10 +84,7 @@ def _verified(call, row, match, matcher, library):
 
 
 def _recover(profile, saved, source, matches, call, connection):
-    page = call("queue", query={"pageSize": 100})
-    rows = _records(page["records"])
-    if page.get("totalRecords") != len(rows):
-        return
+    rows = queue_records(call)
     matcher = None
     for row in rows:
         digest = (row.get("downloadId") or "").lower()

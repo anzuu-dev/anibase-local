@@ -177,13 +177,19 @@ def rename_completed_file(port, password, folder, info_hash, size, original, can
                 or source.resolve(strict=True) != source
                 or any(child.name.casefold() == canonical.casefold() for child in folder.iterdir())):
             return False
-        call("torrents/renameFile", fields={"hash": info_hash, "oldPath": original, "newPath": canonical})
-        # The API acknowledges asynchronously. Never repeat the write on an
-        # uncertain response. Sonarr's normal queue refresh can finish later.
+        # A disconnected WebUI can lose the reply after accepting the rename.
+        # Only repeat reads, using the same session and deadline as the write.
+        try:
+            call("torrents/renameFile", fields={"hash": info_hash, "oldPath": original, "newPath": canonical})
+        except QBittorrentSetupError:
+            if is_shutdown_requested() or time.monotonic() >= deadline:
+                raise
         for _ in range(6):
             updated = single(inventory)
-            if updated.get("name") == canonical and updated.get("size") == size:
+            if (updated.get("name") == canonical and updated.get("size") == size
+                    and updated.get("progress") == 1 and updated.get("index") == 0):
                 return (not os.path.lexists(source) and target.resolve(strict=True) == target
-                        and os.path.samestat(before, target.lstat()) and target.stat().st_size == size)
+                        and os.path.samestat(before, target.lstat()) and target.stat().st_size == size
+                        and target.stat().st_nlink == 1)
             time.sleep(0.1)
     return False

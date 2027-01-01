@@ -28,6 +28,7 @@ from anibase.integrations.sonarr import (
     _configuration_matches,
     _managed_record,
     probe_sonarr,
+    queue_records,
 )
 from anibase.web import create_app
 
@@ -67,6 +68,21 @@ def json_reply(data):
 
 
 class SonarrDiagnosticsTests(unittest.TestCase):
+    def test_queue_rejects_partial_changed_or_repeated_pages(self):
+        first = {"page": 1, "totalRecords": 101, "records": [{"id": i} for i in range(100)]}
+        second = {"page": 2, "totalRecords": 101, "records": [{"id": 100}]}
+        for change in ({"page": 1}, {"totalRecords": 102}, {"records": []},
+                       {"records": [{"id": 0}]}, {"records": [{}]}):
+            with self.subTest(change=change), self.assertRaises(SonarrDiagnosticError):
+                queue_records(Mock(side_effect=[first, {**second, **change}]))
+        for change in ({"totalRecords": 1001}, {"records": first["records"][:-1]}):
+            with self.assertRaises(SonarrDiagnosticError):
+                queue_records(Mock(side_effect=[{**first, **change}]))
+        call = Mock(side_effect=[first, second])
+        self.assertEqual(len(queue_records(call, series_id=7)), 101)
+        self.assertEqual([item.kwargs["query"] for item in call.call_args_list],
+                         [{"page": page, "pageSize": 100, "seriesIds": 7} for page in (1, 2)])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

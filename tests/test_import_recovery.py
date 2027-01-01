@@ -119,6 +119,24 @@ class ImportRecoveryTests(unittest.TestCase):
         self.assertFalse(list(self.library.rglob("*.mkv")))
         self.assertNotIn("magnet:", (self.profile / recovery._MATCHES).read_text())
 
+    def test_recover_on_second_page_but_not_if_another_page_has_same_hash(self):
+        first = [{"id": i, "downloadId": f"{i + 100:040X}"} for i in range(100)]
+        second = [{**self.row, "id": 100}]
+        original = self.sonarr
+
+        def paged(path, *, query=None, **kwargs):
+            if path == "queue":
+                page = query.get("page", 1)
+                return {"totalRecords": 101, "page": page, "records": first if page == 1 else second}
+            return original(path, query=query, **kwargs)
+
+        with patch.object(self, "sonarr", side_effect=paged):
+            with patch.dict(first[0], downloadId=self.digest):
+                self.run_check()
+            self.assertEqual(self.renames, [])
+            self.run_check()
+            self.assertEqual(len(self.renames), 1)
+
     def test_foreign_ambiguous_or_unmonitored_imports_are_untouched(self):
         for target, change in (
             (self.row, {"downloadClient": "another"}), (self.row, {"episodeId": 39}),
@@ -216,13 +234,27 @@ class ImportRecoveryTests(unittest.TestCase):
                 raise qb.QBittorrentSetupError("Lost response")
             return result
 
-        api = nullcontext((lose_response, {"save_path": str(self.folder)}))
-        with patch.object(qb, "_authenticated_api", return_value=api):
-            with self.assertRaises(qb.QBittorrentSetupError):
-                qb.rename_completed_file(18981, "pw", self.folder, self.digest, 4, self.old.name, self.new.name)
+        with patch.object(self, "qbit", side_effect=lose_response):
+            self.run_check()
         self.run_check()
         self.assertEqual(len(self.renames), 1)
         self.assertEqual(self.new.read_bytes(), b"test")
+        self.assertEqual(self.commands, [("POST", {"name": "RefreshMonitoredDownloads"})])
+
+    def test_unconfirmed_rename_does_not_request_import(self):
+        original = self.qbit
+
+        def drop_request(path, **kwargs):
+            if path == "torrents/renameFile":
+                self.renames.append(path)
+                raise qb.QBittorrentSetupError("Request interrupted")
+            return original(path, **kwargs)
+
+        with patch.object(self, "qbit", side_effect=drop_request), patch.object(qb.time, "sleep"):
+            self.run_check()
+        self.assertEqual(len(self.renames), 1)
+        self.assertEqual(self.old.read_bytes(), b"test")
+        self.assertFalse(self.new.exists())
         self.assertEqual(self.commands, [])
 
     def test_bounded_match_cache_is_scoped_to_the_preset(self):

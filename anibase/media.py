@@ -6,6 +6,7 @@ import os
 import re
 import json
 import subprocess
+import unicodedata
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 from anibase.utils import (
@@ -83,7 +84,7 @@ _EPISODE_METADATA_TRAILER_RE = re.compile(
     r"(?:1920x1080|1280x720|848x480|640x360)|"
     r"mkv|mp4|avi|webm|"
     r"end|tamat|final|"
-    r"x264|x265|h264|h265|hevc|avc|av1|10bit|8bit|hi10p?|"
+    r"x264|x265|h264|h265|hevc|avc|av1|(?:10|8)-?bit|hi10p?|dual[\s._-]?subs?|"
     r"aac|flac|mp3|opus|"
     r"sub[\s._-]?indo|subtitle[\s._-]?indonesia|dual[\s._-]?audio|raw|softsub|hardsub|"
     r"bd|bdrip|bluray|blu-ray|dvd|dvdrip|hdtv|web-?dl|webrip|"
@@ -94,6 +95,8 @@ _EPISODE_METADATA_TRAILER_RE = re.compile(
 
 def _is_bracket_metadata(bracket_inner):
     bracket_inner = bracket_inner.strip()
+    if re.fullmatch(r"[0-9a-fA-F]{8}", bracket_inner):
+        return True
     if re.match(r"^\d+(?:\.\d+)?\s*[-~]\s*\d+(?:\.\d+)?$", bracket_inner):
         return False
     num_match = re.match(r"^(\d+(?:\.\d+)?)$", bracket_inner)
@@ -119,11 +122,72 @@ def _strip_trailing_episode_metadata(s):
     return s
 
 
+_SEASON_EPISODE = re.compile(
+    r"(?i)(?<!\w)(?:s(?:eason)?[ .-]*(\d{1,3})[ .-]*e(?:p(?:isode)?)?[ .#-]*"
+    r"|(\d{1,2})x)(\d{1,5}(?:\.\d+)?)(?![\w])"
+)
+_EXPLICIT_EPISODE = re.compile(
+    r"(?i)(?:\b(?:ep(?:isode)?s?|e)[ .#-]*|(?<!\w)#\s*|第\s*)"
+    r"(\d{1,5}(?:\.\d+)?)(?:\s*[話话集]|(?!\w))"
+)
+
+
+def _episode_identity(number, season=None):
+    label = format_episode_number(number)
+    result = {"kind": "episode", "number": number, "end_number": None,
+              "label": label, "display_name": f"Episode {label}"}
+    if season is not None:
+        result["season"] = season
+    return result
+
+
 def parse_episode_identity(filename):
-    stem = os.path.splitext(os.path.basename(filename))[0]
-    normalized = re.sub(r"[_]+", " ", stem)
-    normalized = re.sub(r"[-]{2,}", " - ", normalized)
+    stem = os.path.splitext(os.path.basename(os.fspath(filename).replace("\\", "/")))[0]
+    normalized = unicodedata.normalize("NFKC", stem)
+    normalized = re.sub(r"[_]+", " ", normalized)
+    normalized = re.sub(r"-{2,}|[–—]", " - ", normalized)
     normalized = re.sub(r"\s+", " ", normalized).strip()
+    # Strip release revisions and dates before interpreting ambiguous digits.
+    normalized = re.sub(r"(?i)(?<=\d)v\d{1,2}\b", "", normalized)
+    normalized = re.sub(r"\b(?:19|20)\d{2}[-.]\d{1,2}[-.]\d{1,2}\b", " ", normalized)
+    normalized = re.sub(r"\[\s*[0-9a-fA-F]{8}\s*\]", " ", normalized)
+    normalized = re.sub(r"(?i)\b(\d{1,5})\s+of\s+\d{1,5}\b", r"EP\1", normalized)
+    normalized = re.sub(r"(?i)\b(S\d{1,3}E\d+)E(?=\d+\b)", r"\1-E", normalized)
+
+    range_patterns = (
+        r"(?i)\bS\d{1,3}[ .-]*E\s*(\d+(?:\.\d+)?)\s*[-~]\s*(?:E\s*)?(\d+(?:\.\d+)?)\b",
+        r"(?i)\b(?:EPISODES?|EPS?|E)\s*[-_. #]*(\d+(?:\.\d+)?)\s*[-~]\s*(?:EPISODES?|EPS?|E)?\s*(\d+(?:\.\d+)?)\b",
+        r"(?i)[\[\(]\s*(\d+(?:\.\d+)?)\s*[-~]\s*(\d+(?:\.\d+)?)\s*[\]\)]",
+        r"(?i)\b(\d+(?:\.\d+)?)\s*[-~]\s*(\d+(?:\.\d+)?)\b(?=.*\bBATCH\b)",
+    )
+    for pattern in range_patterns:
+        match = re.search(pattern, normalized)
+        if not match:
+            continue
+        start = normalize_episode_number(match.group(1))
+        end = normalize_episode_number(match.group(2))
+        if start is None or end is None or end < start or 1900 <= end <= 2099:
+            continue
+        start_label = format_episode_number(start)
+        end_label = format_episode_number(end)
+        return {
+            "kind": "batch",
+            "number": start,
+            "end_number": end,
+            "label": f"{start_label}-{end_label}",
+            "display_name": f"Episodes {start_label}-{end_label} \u00b7 Batch",
+        }
+
+    match = _SEASON_EPISODE.search(normalized)
+    if match:
+        season = int(match[1] or match[2])
+        number = normalize_episode_number(match[3])
+        if number and season == 0:
+            label = f"Special {format_episode_number(number)}"
+            return {"kind": "special", "number": number, "end_number": None, "season": 0,
+                    "label": label, "display_name": label}
+        if number:
+            return _episode_identity(number, season)
 
     special_patterns = (
         ("ncop", "NCOP", r"(?i)(?:^|[\s.\[\(\-])(NCOP)\s*[-_. #]*(\d+(?:\.\d+)?(?![\d.]|p\b))?\b"),
@@ -150,61 +214,28 @@ def parse_episode_identity(filename):
             "display_name": display_name,
         }
 
-    range_patterns = (
-        r"(?i)\bS\d{1,2}\s*E\s*(\d+(?:\.\d+)?)\s*[-~]\s*(?:E\s*)?(\d+(?:\.\d+)?)\b",
-        r"(?i)\b(?:EPISODES?|EPS?|E)\s*[-_. #]*(\d+(?:\.\d+)?)\s*[-~]\s*(?:EPISODES?|EPS?|E)?\s*(\d+(?:\.\d+)?)\b",
-        r"(?i)[\[\(]\s*(\d+(?:\.\d+)?)\s*[-~]\s*(\d+(?:\.\d+)?)\s*[\]\)]",
-        r"(?i)\b(\d+(?:\.\d+)?)\s*[-~]\s*(\d+(?:\.\d+)?)\b(?=.*\bBATCH\b)",
+    explicit = _EXPLICIT_EPISODE.search(normalized)
+    if explicit and (number := normalize_episode_number(explicit[1])):
+        return _episode_identity(number)
+
+    cleaned = _strip_trailing_episode_metadata(normalized)
+    # A season label, year, resolution, codec or checksum cannot identify an episode.
+    cleaned = re.sub(r"(?i)\b(?:season|part|cour|musim|vol(?:ume)?)[ .-]*\d+\s*$", "", cleaned)
+    patterns = (
+        r"(?i)S\d{1,3}[ .-]+(\d{1,5}(?:\.\d+)?)\b",
+        r"(?:^|[\s.\[\(])-\s*(\d{1,5}(?:\.\d+)?)(?=$|[\s.\]\)\[\(-])",
+        r"[\[\(]\s*(\d{1,5}(?:\.\d+)?)\s*[\]\)]",
+        r"(?:^(?=0)|(?<=\s))(\d{1,5}(?:\.\d+)?)\s+-\s+[^\d\s]",
+        r"(?:^|[\s.-])(\d{1,5}(?:\.\d+)?)\s*$",
     )
-    for pattern in range_patterns:
-        match = re.search(pattern, normalized)
-        if not match:
-            continue
-        start = normalize_episode_number(match.group(1))
-        end = normalize_episode_number(match.group(2))
-        if start is None or end is None or float(end) < float(start):
-            continue
-        start_label = format_episode_number(start)
-        end_label = format_episode_number(end)
-        return {
-            "kind": "batch",
-            "number": start,
-            "end_number": end,
-            "label": f"{start_label}-{end_label}",
-            "display_name": f"Episodes {start_label}-{end_label} \u00b7 Batch",
-        }
-
-    cleaned_stem = _strip_trailing_episode_metadata(stem)
-    cleaned_normalized = re.sub(r"[_]+", " ", cleaned_stem)
-    cleaned_normalized = re.sub(r"[-]{2,}", " - ", cleaned_normalized)
-    cleaned_normalized = re.sub(r"\s+", " ", cleaned_normalized).strip()
-
-    patterns = [
-        r"(?i)\bS\d{1,2}\s*E\s*(\d+(?:\.\d+)?)\b",
-        r"(?i)\b(?:EP|EPS|Episode)\s*[-_. #]*(\d+(?:\.\d+)?)\b",
-        r"(?i)(?:^|[\s._\-\]A-Za-z])S\d{1,2}[\s._-]+(\d+(?:\.\d+)?)\b",
-        r"(?i)(?:^|[-\s._])(\d+(?:\.\d+)?)(?=[-_.\s]+(?:(?:mkv|mp4|avi|webm)[-_.\s]*)?(?:2160|1440|1080|720|576|480|360|240)p(?:[-_.\s]|$))",
-        r"(?i)(?:^|[\s.\[\(])-\s*(\d+(?:\.\d+)?)(?=\s*(?:$|[\]\)\[\(]|[A-Za-z]))",
-        r"(?i)[\[\(]\s*(\d+(?:\.\d+)?)\s*[\]\)]",
-        r"(?i)(?:^|[\s._-])(\d+(?:\.\d+)?)(?=\s*(?:$|[\]\)\[\(]))",
-    ]
-
-    for text_to_search in [cleaned_normalized, normalized]:
-        for pattern_index, pattern in enumerate(patterns):
-            matches = list(re.finditer(pattern, text_to_search))
-            for match in reversed(matches):
-                number = normalize_episode_number(match.group(1))
-                if pattern_index >= 2 and isinstance(number, int) and 1900 <= number <= 2099:
-                    continue
-                if number is not None:
-                    label = format_episode_number(number)
-                    return {
-                        "kind": "episode",
-                        "number": number,
-                        "end_number": None,
-                        "label": label,
-                        "display_name": f"Episode {label}",
-                    }
+    for pattern in patterns:
+        for match in reversed(list(re.finditer(pattern, cleaned))):
+            number = normalize_episode_number(match[1])
+            if number is None or isinstance(number, int) and 1900 <= number <= 2099:
+                continue
+            if re.fullmatch(r"\d+", cleaned) and re.search(r"(?i)\s+-\s*\d+p\b", normalized):
+                continue
+            return _episode_identity(number)
 
     if re.search(r"(?i)\bBATCH\b", normalized):
         return {
@@ -257,6 +288,7 @@ def get_episode_sort_key(filename):
     number = identity["number"]
     return (
         kind_order.get(identity["kind"], 8),
+        identity.get("season", 0),
         float(number) if number else float("inf"),
         os.path.basename(filename).lower(),
     )

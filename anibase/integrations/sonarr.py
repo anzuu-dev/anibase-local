@@ -182,6 +182,37 @@ def series_api(port, api_key, profile):
         yield call
 
 
+def queue_records(call, *, series_id=None):
+    """Read a bounded queue. A partial or shifting result cannot establish uniqueness."""
+    query = {"pageSize": 100}
+    if series_id is not None:
+        query["seriesIds"] = series_id
+    rows = []
+    total = None
+    seen = set()
+    for page in range(1, 11):
+        response = call("queue", query={**query, "page": page})
+        if not isinstance(response, dict):
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+        count = response.get("totalRecords")
+        batch = _records(response.get("records"))
+        if (type(count) is not int or count < 0 or count > 1000
+                or (total is not None and count != total) or response.get("page", page) != page
+                or len(batch) != min(query["pageSize"], count - len(rows))):
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+        total = count
+        if page > 1 or count > len(batch):
+            for row in batch:
+                identifier = row.get("id")
+                if type(identifier) is not int or identifier in seen:
+                    raise SonarrDiagnosticError("sonarr_invalid_response")
+                seen.add(identifier)
+        rows.extend(batch)
+        if len(rows) == count:
+            return rows
+    raise SonarrDiagnosticError("sonarr_invalid_response")
+
+
 def _record_id(resource):
     value = resource.get("id") if isinstance(resource, dict) else None
     if type(value) is not int or value <= 0:

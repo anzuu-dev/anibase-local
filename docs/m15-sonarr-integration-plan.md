@@ -203,9 +203,43 @@ Regresi tanpa jaringan menggunakan `python -m unittest tests.test_rss_matching t
 | Respons WebUI sengaja diputus sesudah perubahan nama | Satu permintaan ganti nama, pemindaian antrean Sonarr berikutnya menyelesaikan impor dan video bisa diputar |
 | Nama tujuan sudah dipakai | Kedua file tetap utuh, library kosong dan status tetap `blocked` |
 
-**Batas uji.** Pemeriksaan konflik bergantung pada format peringatan Sonarr 4.0.20.3014. Pemulihan dilewati jika antrean tidak termuat seluruhnya dalam 100 baris atau identitas tidak unik. Pengujian ini memakai qBittorrent-nox 5.3.1 dan sumber simulasi. Windows native, paket rilis dan feed publik belum diuji.
+**Batas uji.** Pemeriksaan konflik bergantung pada format peringatan Sonarr 4.0.20.3014. Batch K hanya memeriksa antrean yang muat dalam 100 baris. Audit berikutnya memperluas batas ini. Pengujian ini memakai qBittorrent-nox 5.3.1 dan sumber simulasi. Windows native, paket rilis dan feed publik belum diuji.
 
 **Regresi.** Pemeriksaan `scripts/release_check.py --project-only` lulus 3/3 dengan 857 tes dan 4 dilewati. [Tes pemulihan impor](../tests/test_import_recovery.py) mencakup kegagalan identitas, pemberhentian langganan, respons yang hilang, ukuran berkas, konflik tujuan, symlink, hardlink dan beberapa berkas. Jalankan `python -m unittest tests.test_import_recovery tests.test_rss_matching tests.test_sonarr_subscriptions tests.test_sonarr`.
+
+### M15.1 Audit lanjutan — langganan dan status impor, 1 Januari 2027
+
+**Temuan.** Menutup dialog saat Sonarr masih memindai seri baru dapat meninggalkan langganan di tahap `adding`. Pada uji lain, episode sudah ada di library tetapi dialog tetap menampilkan “Waiting for new episodes”. Langkah **Check Status** dalam uji sebelumnya menyamarkan masalah kedua.
+
+- [Pemantau layanan](../anibase/desktop/companions.py) memeriksa perubahan yang tertunda saat layanan dimulai dan setelah pengguna mengonfirmasi tindakan. [Pemulihan langganan](../anibase/desktop/subscriptions.py) hanya melanjutkan perubahan dengan ID seri Sonarr yang sudah tersimpan, revisi konfigurasi yang sesuai, profil kualitas yang benar dan folder yang terverifikasi. Waktu awal langganan tetap dipakai. Pekerjaan latar belakang tidak pernah membuat seri baru. Jika identitas berubah atau ID belum tersimpan, gunakan **Check Status** untuk memeriksa ulang.
+- [Dialog](../static/js/subscriptions.js) memeriksa status selama terbuka dan terlihat. Pemeriksaan berhenti saat pengguna mengonfirmasi pembatalan langganan. Respons lama tidak boleh menutup konfirmasi. Setelah gangguan koneksi, dialog mencoba lagi dengan jeda yang bertambah hingga 60 detik. Pembaruan otomatis hanya membaca status.
+- [Pembacaan antrean](../anibase/integrations/sonarr.py) mencakup hingga 10 halaman berisi masing-masing 100 entri. Pemulihan impor dilewati jika jumlah entri berubah saat dibaca, halaman tidak lengkap, ID berulang antarhalaman, identitas unduhan ambigu atau antrean melebihi 1.000 entri. Dialog menampilkan nomor episode terbaru dalam season terpilih dan mempertahankan tautan episode sebelumnya yang sudah bisa diputar.
+
+**Uji ulang Linux.** Gunakan profil sementara dan video sintetis seperti pada Batch J. Tutup dialog segera setelah memilih season, tunggu status aktif di profil tanpa membuka dialog, lalu buka kembali. Pada percobaan lain, biarkan dialog terbuka. Picu sinkronisasi RSS untuk mempercepat uji dan hentikan pemicu pembaruan antrean begitu impor tertahan. Tunggu **Play Episode 2** tanpa menekan **Check Status**. Nomor absolut 14 masuk sebagai S02E02 dan konflik S04E02 pulih otomatis. Keduanya dapat diputar di Chromium dan pemutaran berlanjut setelah berpindah ke detik 70. Pause, Resume dan Unsubscribe mempertahankan file. Simulasi gangguan koneksi dan respons terlambat pada dialog lulus di keempat tema pada lebar 390 dan 1440 piksel.
+
+**Regresi.** Sebanyak 96 tes terarah lulus. Pemeriksaan `scripts/release_check.py --project-only` lulus 3/3 dengan 865 tes, termasuk 4 yang dilewati. Uji ini belum mencakup feed publik, paket rilis atau Windows native.
+
+### M15.1 Audit feed publik dan pemulihan transfer, 1 Januari 2027
+
+**Sampel publik.** AniBase membaca tiga preset SubsPlease satu kali per URL dengan pembaca RSS aplikasi. Ketiganya mengembalikan 50 entri valid. Pengujian mengganti GUID dan magnet dengan pengenal sintetis sebelum memutar ulang setiap feed di Sonarr 4.0.20.3014 dalam jaringan terisolasi. Katalog Sonarr memakai salinan metadata lokal. Status tayang dan alias diperiksa melalui AniList. Data uji mencakup 13 target dalam [sampel pekanan](../tests/m15_1_week.json) serta dua seri tambahan yang masih tayang. Waktu awal langganan uji ditetapkan pada 24 Desember 2026.
+
+| Preset | Rentang tanggal RSS (UTC) | Cocok langsung di Sonarr | Cocok melalui AniBase | Episode lain dilewati | Paket dilewati |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Semua resolusi | 29 Des – 1 Jan | 0 | 2 | 14 | 34 |
+| 1080p | 23 Des – 1 Jan | 5 | 13 | 21 | 16 |
+| 720p | 23 Des – 1 Jan | 5 | 13 | 21 | 16 |
+
+Angka tiap baris menghitung entri dalam feed itu. Episode dapat muncul di beberapa feed. Keempat seri berstatus `RELEASING` yang memiliki target dalam sampel 720p dan 1080p cocok dengan season dan episode yang diharapkan. Hasilnya mencakup Detective Conan S34E39 (nomor absolut 1225), Rilakkuma S01E38, Star Detective Precure! S01E47 dan Dragon Ball Super: Beerus S01E12. Mengulangi pengujian dengan waktu langganan sesudah entri terbaru menghasilkan nol unduhan lama.
+
+**Batas cakupan.** Nia Liston dan From Far Away tidak memiliki episode di sampel tersebut. Dalam uji terpisah, langganan mulai 1 Januari 2027 dengan entri sintetis berjudul `Kyouran Reijou Nia Liston` dan `Kanata Kara` menghasilkan S01E13 untuk masing-masing seri pada 720p dan 1080p. S01E12 dilewati. Simulasi ini menguji pencocokan judul dan batas waktu langganan. Ketersediaan episode pada feed publik belum dapat dipastikan.
+
+**Perubahan.** Jika tanggal tayang belum tersedia, AniBase memeriksa tanggal publikasi RSS untuk mencegah episode lama ikut terambil. Tanggal langganan yang rusak hanya menghalangi langganan terkait. Dialog menampilkan jadwal Sonarr dalam zona waktu perangkat jika tersedia. Jadwal dapat berbeda dari AniList dan waktu rilis file. Kegagalan pemeriksaan preset dan pembatasan permintaan ditampilkan dari hasil pemeriksaan terakhir tanpa menghubungi penyedia setiap kali dialog diperbarui.
+
+**Transfer Linux.** Dengan dua qBittorrent 5.3.1 dan video sintetis, hentikan transfer di tengah lalu lanjutkan. Pada uji ini transfer berhenti pada 28%, menunggu peer, lalu selesai dan dapat diputar. Simulasikan juga respons hilang setelah permintaan ganti nama diterima. AniBase memeriksa ulang daftar file serta identitas dan ukuran file di disk sebelum meminta Sonarr memperbarui antrean. Hanya satu permintaan ganti nama dikirim. Jika nama tujuan sudah dipakai, kedua file tetap utuh dan impor tetap tertahan.
+
+**Putus koneksi.** Pada uji terpisah, antarmuka jaringan menuju satu-satunya peer lokal dimatikan selama empat detik. Percobaan awal melewati batas waktu skrip saat unduhan sudah berlanjut hingga 83%. Pada uji ulang dengan batas waktu lebih panjang, transfer tertahan pada 26% selama sekitar dua menit. Setelah peer tersambung kembali, unduhan selesai tanpa memulai ulang aplikasi. Pemulihan impor menghasilkan satu S04E02 yang identik dengan sumber. Tombol Play muncul otomatis dan video tetap berjalan setelah seek ke detik 70. Waktu sambung ulang bergantung pada ketersediaan peer.
+
+**Regresi.** Sebanyak 101 tes terarah lulus dengan pengujian browser aktif. Pemeriksaan proyek lulus 3/3 dengan 870 tes, termasuk 5 yang dilewati pada konfigurasi standar. Untuk mengulangi tes dialog dengan Playwright, jalankan `ANIBASE_BROWSER_TESTS=1 python -m unittest tests.test_sonarr_subscriptions.SubscriptionBrowserTests`. Gunakan `PLAYWRIGHT_EXECUTABLE_PATH` untuk memilih Chromium yang sudah terpasang. Uji empat tema di lebar 390 dan 1440 piksel juga lulus, termasuk peringatan feed dan pemulihan setelah gangguan sementara.
 
 ## 5. Proses lokal yang dikelola AniBase
 

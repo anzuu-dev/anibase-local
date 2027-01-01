@@ -79,6 +79,8 @@ In [Linux playback tests](docs/m15-sonarr-integration-plan.md#m151-batch-j--subs
 2. **Launch** `AniBase.exe` on Windows or `./AniBase` on Linux.
 3. **Add your folders** during setup, pick a theme, and open your library.
 
+For a collection such as `Anime/Action/86/Season 01`, select `Anime` as the library root. See the [folder and episode naming guide (Indonesian)](docs/m0library-folders-and-episodes.md) for examples.
+
 ### Linux desktop launcher (optional)
 
 Inside the extracted Linux release folder, run `install-desktop.sh` once to register AniBase in your application menu and dock with its icon:

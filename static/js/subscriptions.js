@@ -29,6 +29,7 @@
     let candidates = [];
     let busy = false;
     let poll;
+    let pendingSince = 0;
     let setupInitialized = false;
     let setupState = '';
     let syncSource;
@@ -59,20 +60,32 @@
         if (messageText.textContent !== text) messageText.textContent = text;
     }
 
-    function watchTransfer() {
+    function watchTransfer(retryDelay = 0) {
         if (!dialog.open || document.hidden || !confirmation.hidden) return;
-        if (!['queued', 'downloading', 'importing'].includes(lastData?.import_status?.state)) return;
+        const pending = state === 'adding' || state === 'removing';
+        if (!pending && state !== 'active') return;
+        const stage = lastData?.import_status?.state;
+        const transfer = ['queued', 'downloading', 'importing', 'blocked'].includes(stage);
+        const delay = retryDelay || (pending && Date.now() - pendingSince < 30000 ? 2000 : transfer ? 8000 : 20000);
         window.clearTimeout(poll);
         const timer = window.setTimeout(async () => {
-            if (busy || !dialog.open || document.hidden || !confirmation.hidden) return;
-            const current = () => timer === poll && !busy && dialog.open && confirmation.hidden;
+            const current = () => timer === poll && !busy && dialog.open && !document.hidden && confirmation.hidden;
+            if (!current()) return;
             try {
                 const next = await post('status', { include_import: true });
-                if (current()) render(next);
+                if (!current()) return;
+                if (!pending && message.getAttribute('role') !== 'alert'
+                        && JSON.stringify(next) === JSON.stringify(lastData)) {
+                    watchTransfer();
+                    return;
+                }
+                render(next);
             } catch (error) {
-                if (current()) announce(error.message, true);
+                if (!current()) return;
+                announce(error.message, true);
+                if (error.code !== 'invalid_detail_choice') watchTransfer(Math.min(60000, delay * 2));
             }
-        }, 8000);
+        }, delay);
         poll = timer;
     }
 
@@ -100,6 +113,8 @@
     }
 
     function render(data) {
+        const startedWaiting = data.import_status?.state === 'waiting' && lastData?.import_status?.state !== 'waiting';
+        if (data.state !== state) pendingSince = Date.now();
         lastData = data;
         window.clearTimeout(poll);
         state = data.state;
@@ -135,7 +150,12 @@
                 play.textContent = `Play Episode ${playable.episode}`;
                 play.hidden = false;
             }
-            if (imported?.state === 'available') {
+            if (data.feed_issue && ['waiting', 'available'].includes(imported?.state)) {
+                manage.hidden = false;
+                announce(data.feed_issue === 'rate_limited'
+                    ? 'The release source is limiting requests. Sonarr will retry automatically.'
+                    : 'The last feed check failed. Your subscription is active and Sonarr will retry.', true);
+            } else if (imported?.state === 'available') {
                 announce(`Episode ${imported.episode} is ready to play.`);
             } else if (imported?.state === 'downloading') {
                 announce(`Downloading episode ${imported.episode}…`);
@@ -143,23 +163,31 @@
                 announce(`The download for episode ${imported.episode} is paused.`);
             } else if (imported?.state === 'blocked') {
                 manage.hidden = false;
-                announce(`Episode ${imported.episode} needs attention. Check Automatic Downloads in Settings.`, true);
+                announce(`Episode ${imported.episode} is on hold. AniBase will check again automatically.`, true);
             } else if (imported?.state === 'queued') {
-                announce(`Episode ${imported.episode} is queued.`);
+                announce(imported.progress_percent > 0
+                    ? `Waiting for episode ${imported.episode} to resume. You can close this window.`
+                    : `Episode ${imported.episode} is queued.`);
             } else if (imported?.state === 'importing') {
                 announce(`Importing episode ${imported.episode} into your library…`);
             } else if (imported?.state === 'library_unavailable') {
                 announce('The library folder is unavailable. Reconnect it and check again.', true);
             } else if (imported?.state === 'unavailable') {
                 announce('Could not check your downloads. Try again shortly.', true);
+            } else if (Number.isInteger(imported?.next_episode) && Date.parse(imported.airs_at) > Date.now()) {
+                const airing = new Date(imported.airs_at).toLocaleString('en-US', {
+                    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+                });
+                announce(`Subscribed. Sonarr lists episode ${imported.next_episode} for ${airing}. Download starts when a matching release appears.`);
             } else {
-                announce('Subscribed. Waiting for new episodes.');
+                announce('Subscribed. Waiting for a matching release. You can close this window.');
             }
-            watchTransfer();
         } else if (state === 'inactive') {
             announce(data.same_season ? 'Unsubscribed. Another subscription still monitors this season.'
                 : data.also_monitored ? 'Unsubscribed. Other subscribed seasons are still monitored.'
                 : 'Unsubscribed. Existing downloads and library files are kept.');
+        } else if (['adding', 'removing'].includes(state) && Date.now() - pendingSince >= 30000) {
+            announce('This change is taking longer than expected. Select Check Status to retry.', true);
         } else if (state === 'adding') {
             announce('Preparing your subscription…');
         } else if (state === 'removing') {
@@ -171,6 +199,7 @@
         } else {
             announce('Looking for a matching series…');
         }
+        watchTransfer(startedWaiting ? 5000 : 0);
     }
 
     function fillSeasons() {
@@ -203,14 +232,11 @@
         choice.elements.series.focus();
     }
 
-    async function subscribe(payload, attempts = 5) {
+    async function subscribe(payload) {
         const data = await post('subscribe', payload);
         render(data);
         if (data.state === 'active' && dialog.open) {
             render(await post('status', { include_import: true }));
-        }
-        if (data.state === 'adding' && attempts > 0 && dialog.open) {
-            poll = window.setTimeout(() => run(() => subscribe({}, attempts - 1)), 1300);
         }
     }
 
@@ -232,8 +258,6 @@
         if (!dialog.open) return;
         if (['idle', 'inactive'].includes(current.state)) {
             await lookup();
-        } else if (current.state === 'adding') {
-            await subscribe({});
         } else if (current.state === 'disabled' && ['setting_up', 'starting', 'pausing'].includes(setupState)) {
             if (attempts > 0) {
                 poll = window.setTimeout(() => run(() => refreshSetup(attempts - 1)), 1500);
@@ -266,6 +290,7 @@
             confirmation.hidden = true;
             actions.hidden = false;
             progress.hidden = false;
+            if (error.code !== 'invalid_detail_choice') watchTransfer(5000);
             if (!['adding', 'removing', 'active', 'disabled', 'unavailable'].includes(state)) search.hidden = false;
         } finally {
             dialog.removeAttribute('aria-busy');
@@ -291,7 +316,7 @@
         open.focus({ preventScroll: true });
     });
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && !busy) watchTransfer();
+        if (!document.hidden && !busy) watchTransfer(250);
     });
     search.addEventListener('submit', event => {
         event.preventDefault();

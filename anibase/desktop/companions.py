@@ -354,15 +354,19 @@ def _prepare_qbittorrent(profile):
 
 def _monitor():
     from anibase.background import start_background_job
-    from anibase.desktop import import_recovery
+    from anibase.desktop import import_recovery, subscriptions
 
+    subscriptions.pending_changes.set()
     next_check = 0
     delay = 5
     while not _STOP.wait(delay):
         try:
-            if start() and not _STOP.is_set() and time.monotonic() >= next_check:
-                start_background_job("import-recovery", "queue", 1, import_recovery.check_pending)
-                next_check = time.monotonic() + import_recovery.CHECK_INTERVAL
+            if start() and not _STOP.is_set():
+                if subscriptions.pending_changes.is_set():
+                    start_background_job("subscriptions", "pending", 1, subscriptions.resume_pending)
+                if time.monotonic() >= next_check:
+                    start_background_job("import-recovery", "queue", 1, import_recovery.check_pending)
+                    next_check = time.monotonic() + import_recovery.CHECK_INTERVAL
             delay = 5
         except Exception as error:
             app_log(f"Download service retry failed: {error}", "WARNING")

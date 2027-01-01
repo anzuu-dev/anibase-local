@@ -77,10 +77,18 @@ def _catalog(call, links):
                 except SubscriptionError:
                     continue
                 season = link["season"]
-                for title in link.get("aliases", []):
+                names = link.get("aliases", [])
+                if not isinstance(names, list):
+                    continue
+                for title in names:
                     aliases[title_key(title)].add((sid, season if season_qualified(title) else None))
                 if series.get("monitored") and _season_flags(series).get(season):
-                    since = datetime.fromisoformat(link["since"])
+                    try:
+                        since = datetime.fromisoformat(link.get("since", ""))
+                    except (ValueError, TypeError):
+                        continue
+                    if since.tzinfo is None:
+                        continue
                     if (sid, season) not in active or since < active[sid, season][1]:
                         active[sid, season] = (series, since)
     return aliases, active
@@ -113,7 +121,7 @@ class ReleaseMatcher:
         self.episodes = {}
         self.resolution = resolution
 
-    def resolve(self, original):
+    def resolve(self, original, *, published=None):
         match = _RELEASE.fullmatch(original)
         if not match or split_cour(match[1]) or not int(match[2]):
             return None
@@ -135,6 +143,10 @@ class ReleaseMatcher:
         series, since = self.active[sid, season]
         if not _future(row, since):
             return None
+        # Sonarr can monitor an episode before its air date is known. Do
+        # not treat an older item in the feed as a new release in that case.
+        if not row.get("airDateUtc") and published is not None and published < since:
+            return None
         title = f"[SubsPlease] {series['title']} S{season:02}E{episode:02}{match[3] or ''}{match[4]}"
         # Sonarr's own parser must independently agree on exactly one episode.
         parsed = self.call("parse", query={"title": title})
@@ -152,7 +164,8 @@ def _releases(items, links, call, resolution):
         guid = item.findtext("guid")
         if guid in seen or info_hash in seen:
             continue
-        result = matcher.resolve(item.findtext("title", ""))
+        result = matcher.resolve(item.findtext("title", ""),
+                                 published=parsedate_to_datetime(item.findtext("pubDate")))
         if result:
             title, row, quality = result
             identity = (row["seriesId"], row["seasonNumber"], row["episodeNumber"], quality)

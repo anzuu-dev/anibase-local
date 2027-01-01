@@ -14,6 +14,7 @@ from collections import Counter
 from flask import render_template, redirect, url_for, request, abort, send_file, make_response
 
 import anibase.constants as constants
+from anibase import library_folders
 from anibase.constants import (
     APP_VERSION,
     RESOURCE_DIR,
@@ -642,70 +643,36 @@ def anime_detail(anime_name):
         clear_media_path_cache()
         return render_template("anime_not_found.html", anime_name=anime_name), 404
 
-    seasons = []
-
     try:
-        dir_items = os.listdir(anime_path)
+        groups, has_direct = library_folders.episode_groups(anime_path)
     except OSError:
         clear_media_path_cache()
         return render_template("anime_not_found.html", anime_name=anime_name), 404
 
-    for item in dir_items:
-        item_path = os.path.join(
-            anime_path,
-            item
-        )
+    seasons = []
+    if groups and has_direct:
+        seasons.append({"name": "", "label": "Main"})
+    for item in groups:
+        short_label = re.sub(r'^season[\s._-]*', '', item, flags=re.IGNORECASE).strip()
+        seasons.append({"name": item, "label": short_label or item})
 
-        if not os.path.isdir(item_path):
-            continue
-
-        try:
-            has_video = any(
-                filename.lower().endswith(VIDEO_EXTENSIONS)
-                for filename in os.listdir(item_path)
-            )
-        except OSError:
-            has_video = False
-
-        if has_video:
-            short_label = re.sub(r'^season[\s._-]*', '', item, flags=re.IGNORECASE).strip()
-            seasons.append({
-                "name": item,
-                "label": short_label or item,
-            })
-
-    seasons.sort(key=lambda item: get_episode_sort_key(item["name"]))
     selected_season = None
     episode_source_path = anime_path
-
     if seasons:
-        requested_season = request.args.get("season", "").strip()
-        season_names = {item["name"] for item in seasons}
-        selected_season = requested_season if requested_season in season_names else seasons[0]["name"]
-        episode_source_path = safe_join_media_path(anime_path, selected_season)
-        if not episode_source_path or not os.path.isdir(episode_source_path):
-            abort(404)
+        requested = request.args.get("season", "").strip()
+        selected_season = requested if requested in {row["name"] for row in seasons} else seasons[0]["name"]
+        if selected_season:
+            episode_source_path = safe_join_media_path(anime_path, selected_season)
+            if not episode_source_path or not os.path.isdir(episode_source_path):
+                abort(404)
 
     episodes = []
-    video_files = []
-
     try:
-        source_files = os.listdir(episode_source_path)
+        video_files = sorted(library_folders.video_files(episode_source_path, os.listdir(episode_source_path)),
+                             key=get_episode_sort_key)
     except OSError:
         clear_media_path_cache()
         return render_template("anime_not_found.html", anime_name=anime_name), 404
-
-    for file in source_files:
-        if file.lower().endswith(
-            VIDEO_EXTENSIONS
-        ):
-            video_files.append(
-                file
-            )
-
-    video_files.sort(
-        key=get_episode_sort_key
-    )
     episode_name_settings = load_settings()
 
     page_data = _episode_page_data(anime_name, episode_source_path, selected_season, video_files)
@@ -879,16 +846,7 @@ def player(anime_name, episode):
             ep_dir_files = os.listdir(episode_dir)
         except OSError:
             ep_dir_files = []
-        for file in ep_dir_files:
-            if file.lower().endswith(
-                VIDEO_EXTENSIONS
-            ):
-                video_files.append(
-                    file
-                )
-        video_files.sort(
-            key=get_episode_sort_key
-        )
+        video_files = sorted(library_folders.video_files(episode_dir, ep_dir_files), key=get_episode_sort_key)
 
     episodes = []
     settings = load_settings()

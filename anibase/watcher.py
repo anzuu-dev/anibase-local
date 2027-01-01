@@ -14,6 +14,7 @@ from watchdog.events import FileSystemEventHandler
 
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
+from anibase import library_folders
 from anibase.settings import (
     load_settings,
     save_settings,
@@ -30,6 +31,7 @@ from anibase.scanner import (
     get_valid_anime_paths,
     sync_anime_to_db,
     sync_all_library,
+    queue_settings_library_sync,
     clear_media_path_cache,
 )
 
@@ -163,7 +165,11 @@ def create_auto_import_ongoing_target(clean_title, settings):
         return None
 
     target_path = os.path.join(target_root, folder_name)
-    os.makedirs(target_path, exist_ok=True)
+    if os.path.lexists(target_path):
+        # An existing title would already have matched. Never turn a category
+        # or a symlink into a download destination.
+        return None
+    os.makedirs(target_path)
     return {
         "name": folder_name,
         "path": target_path,
@@ -709,6 +715,7 @@ def run_debounced_anime_sync(anime_name):
                 _constants.LIBRARY_SYNC_TIMERS.pop(anime_name, None)
 
 
+_TREE_CHANGE = object()
 _DEBOUNCE_READY = threading.Condition(_constants.LIBRARY_SYNC_DEBOUNCE_LOCK)
 _DEBOUNCE_THREAD = None
 _DEBOUNCE_MAX_TITLES = 256
@@ -733,7 +740,14 @@ def _run_debounce_scheduler():
                     continue
                 deadlines.pop(name)
             try:
-                sync_anime_to_db(name, trigger_label=f"Watchdog sync for {name}")
+                if name is _TREE_CHANGE:
+                    # Serialize tree and title updates on the same worker. A
+                    # directory event must not start a competing metadata job.
+                    result = sync_all_library("Watchdog folder sync", enrich_metadata=False)
+                    if result.get("reason") == "sync_in_progress":
+                        queue_settings_library_sync()
+                else:
+                    sync_anime_to_db(name, trigger_label=f"Watchdog sync for {name}")
             except Exception as error:
                 app_log(f"Watchdog sync failed: {name}: {error}", "ERROR")
     finally:
@@ -772,11 +786,10 @@ def _clear_debounced_syncs():
 
 
 class LibraryHandler(FileSystemEventHandler):
-    def process_event(self, event_path):
+    def process_event(self, event_path, *, directory=False, modified=False):
         if is_shutdown_requested():
             return
 
-        clear_media_path_cache()
         event_real = os.path.realpath(os.path.abspath(event_path))
         event_norm = os.path.normcase(event_real)
 
@@ -800,29 +813,37 @@ class LibraryHandler(FileSystemEventHandler):
                 if relative in {".", ""}:
                     return
                 parts = relative.split(os.sep)
-                if parts and parts[0] not in {".", ""}:
-                    queue_anime_sync(parts[0])
+                if any(library_folders.ignored(part) for part in parts):
                     return
+                if not modified:
+                    clear_media_path_cache()
+                if directory or os.path.isdir(event_real):
+                    # A directory move may include many titles. Coalesce the
+                    # rescan outside the observer thread, even for deletions.
+                    queue_anime_sync(_TREE_CHANGE)
+                    return
+                if len(parts) < 2 or not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
+                    return
+                queue_anime_sync(parts[library_folders.owner_index(parts[:-1])])
+                return
             except ValueError:
                 continue
 
         debug_log(f"Watchdog event for {event_real} did not resolve to a specific anime; skipping synchronous full sync.")
 
     def on_created(self, event):
-        self.process_event(event.src_path)
+        self.process_event(event.src_path, directory=event.is_directory)
 
     def on_deleted(self, event):
-        self.process_event(event.src_path)
+        self.process_event(event.src_path, directory=event.is_directory)
 
     def on_moved(self, event):
-        self.process_event(event.src_path)
-        self.process_event(event.dest_path)
+        self.process_event(event.src_path, directory=event.is_directory)
+        self.process_event(event.dest_path, directory=event.is_directory)
 
     def on_modified(self, event):
-        if event.is_directory:
-            self.process_event(event.src_path)
-        elif any(event.src_path.lower().endswith(ext) for ext in _constants.VIDEO_EXTENSIONS):
-            self.process_event(event.src_path)
+        if not event.is_directory and event.src_path.lower().endswith(_constants.VIDEO_EXTENSIONS):
+            self.process_event(event.src_path, modified=True)
 
 
 def start_scanner():

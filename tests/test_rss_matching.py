@@ -112,6 +112,20 @@ class MatchingTests(unittest.TestCase):
         items = self.render("The Detective Is Already Dead - 13 (720p)", "Alias Part 2 - 25 (720p)")
         self.assertEqual([i.findtext("guid") for i in items], ["anibase-no-matches"])
 
+    def test_bad_subscription_date_cannot_interrupt_other_series(self):
+        for invalid in (None, "bad date", "2026-12-30T10:00:00"):
+            with self.subTest(invalid=invalid), patch.dict(self.links[0], since=invalid):
+                items = self.render("Tantei wa Mou, Shindeiru. S2 - 13 (1080p)", "PSYREN - 10 (1080p)")
+                self.assertEqual([item.findtext("guid") for item in items], ["release-2"])
+
+    def test_undated_episode_requires_a_release_after_subscribing(self):
+        row = self.rows[1][-1]
+        row.pop("airDateUtc")
+        name = "Tantei wa Mou, Shindeiru. S2 - 13 (1080p)"
+        with patch.dict(self.links[0], since="2027-01-01T00:00:00+00:00"):
+            self.assertEqual(self.render(name)[0].findtext("guid"), "anibase-no-matches")
+        self.assertEqual(self.render(name)[0].findtext("guid"), "release-1")
+
     def test_preserve_source_fields_and_deduplicate(self):
         name = "Black Clover - 183 (1080p)"
         items = self.render(name, name, "Black Clover - 183 (720p)")
@@ -184,6 +198,21 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(self.request()[0], 503)
             get.assert_called_once()
             self.assertEqual(get.call_args.kwargs["max_redirects"], 0)
+            self.assertEqual(rss_bridge.last_issue(self.profile, self.options), "rate_limited")
+
+    def test_feed_failure_is_scoped_and_clears_after_success_without_extra_requests(self):
+        with patch.object(rss_bridge, "_download", side_effect=[OSError("private"), feed("PSYREN - 10 (720p)")]) as fetch:
+            self.assertIsNone(rss_bridge.last_issue(self.profile, self.options))
+            self.assertEqual(self.request()[0], 503)
+            self.assertEqual(rss_bridge.last_issue(self.profile, self.options), "unavailable")
+            self.assertIsNone(rss_bridge.last_issue(self.profile, {"rss_url": self.source.url}))
+            self.assertIsNone(rss_bridge.last_issue(self.profile / "other", self.options))
+            self.assertEqual(self.request()[0], 503)
+            fetch.assert_called_once()
+            rss_bridge._server.retry = 0
+            self.assertEqual(self.request()[0], 200)
+            self.assertIsNone(rss_bridge.last_issue(self.profile, self.options))
+            self.assertEqual(fetch.call_count, 2)
 
     def test_upgrade_existing_preset_once(self):
         config._write_state(self.profile, {"schema": 1, "options": self.options, "configured": True,

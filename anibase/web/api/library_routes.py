@@ -18,10 +18,14 @@ import requests
 from flask import abort, jsonify, request, send_file
 
 from anibase.constants import RESOURCE_DIR
+from anibase.library_folders import episode_groups, safe_to_delete
 from anibase.logging import app_log
 from anibase.utils import is_shutdown_requested, open_directory_fd, open_media_file
 from anibase.background import start_background_job
-from anibase.scanner import acquire_library_sync, _schedule_pending_sync_drain, reconcile_catalog_deletion, queue_pending_anime_sync
+from anibase.scanner import (
+    acquire_library_sync, _schedule_pending_sync_drain, empty_metadata_target,
+    reconcile_catalog_deletion, queue_pending_anime_sync,
+)
 from anibase.watch import remove_episode_watch_status
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import (
@@ -190,7 +194,7 @@ def api_update_anime_metadata_match():
             return json_error("movie_not_found", "Movie file was not found.", 404)
         anime_path = None
     else:
-        anime_path = api.find_anime_path(anime_name) if anime_name else None
+        anime_path = api.find_anime_path(anime_name) or empty_metadata_target(anime_name)
         if not anime_path:
             return json_error("anime_not_found", "Anime folder was not found.", 404)
 
@@ -201,7 +205,8 @@ def api_update_anime_metadata_match():
         if (
             not season_path
             or not os.path.isdir(season_path)
-            or os.path.normcase(os.path.dirname(season_path)) != os.path.normcase(anime_path)
+            or (os.path.normcase(os.path.dirname(season_path)) != os.path.normcase(anime_path)
+                and season_name not in episode_groups(anime_path)[0])
         ):
             return json_error("season_not_found", "Season folder was not found.", 404)
         metadata_name = api.get_season_metadata_name(anime_name, season_name)
@@ -701,6 +706,9 @@ def api_delete_anime():
     target_path = api.find_anime_path(anime_name)
     if not target_path or not os.path.isdir(target_path):
         return json_error("not_found", "Anime folder not found on disk.", 404)
+
+    if not safe_to_delete(target_path):
+        return json_error("ambiguous_anime_folder", "This folder may contain other titles. Check its contents before deleting.", 409)
 
     try:
         with api.db_connection() as conn:

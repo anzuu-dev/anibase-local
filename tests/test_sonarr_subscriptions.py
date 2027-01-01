@@ -1,4 +1,5 @@
 import copy
+import os
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -184,7 +185,7 @@ class SubscriptionFlowTests(unittest.TestCase):
             return self.imported_files
         if endpoint == "queue":
             self.assertEqual(query["seriesIds"], 8)
-            return {"records": self.queue}
+            return {"records": self.queue, "totalRecords": len(self.queue)}
         self.fail(f"Unexpected Sonarr operation {method} {endpoint}")
 
     def monitored(self):
@@ -222,7 +223,13 @@ class SubscriptionFlowTests(unittest.TestCase):
             def read_status():
                 return subscriptions.status(source(), include_import=True)["import_status"]
 
-            self.assertEqual(read_status(), {"state": "waiting"})
+            self.assertEqual(read_status(), {"state": "waiting", "next_episode": 2,
+                                             "airs_at": "2099-01-01T00:00:00+00:00"})
+            with patch.object(subscriptions.rss_bridge, "last_issue", return_value="rate_limited"):
+                self.assertEqual(subscriptions.status(source(), include_import=True)["feed_issue"], "rate_limited")
+                self.assertNotIn("feed_issue", subscriptions.status(source()))
+            with patch.dict(self.episodes[3], monitored=False):
+                self.assertEqual(read_status(), {"state": "waiting"})
             self.queue.append({"seriesId": 8, "episodeId": 12, "sizeleft": 8})
             self.assertEqual(read_status(), {"state": "queued", "episode": 2})
             self.queue[-1].update(size=32, status="downloading", title="private", downloadId="hidden")
@@ -312,6 +319,91 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(subscriptions.subscribe(source(), choice)["state"], "active")
         self.assertEqual(self.posts, 1)
         self.assertEqual(self.monitored(), [12])
+
+    def test_pending_add_finishes_without_another_browser_request(self):
+        self.refresh_pending = True
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        self.assertEqual(subscriptions.subscribe(source(), choice)["state"], "adding")
+        before = subscriptions._read(self.profile)[0]
+        subscriptions.resume_pending()
+        self.assertTrue(subscriptions.pending_changes.is_set())
+        self.assertEqual(subscriptions._read(self.profile), [before])
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        subscriptions.resume_pending()
+        subscriptions.resume_pending()
+        self.assertEqual(subscriptions._read(self.profile), [{**before, "phase": "active"}])
+        self.assertFalse(subscriptions.pending_changes.is_set())
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+
+    def test_pending_change_requires_the_original_owned_series_and_configuration(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original = self.show.copy()
+        for change in ({"id": 9}, {"qualityProfileId": 42}, {"path": str(self.working)}):
+            self.show = {**original, **change}
+            subscriptions.resume_pending()
+        self.show = None
+        subscriptions.resume_pending()
+        self.show = original
+        self.config["revision"] += 1
+        subscriptions.resume_pending()
+        self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "adding")
+        self.assertEqual(self.monitored(), [])
+        self.assertEqual(self.posts, 1)
+
+    def test_invalid_pending_series_does_not_block_other_subscriptions(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        link = subscriptions._read(self.profile)[0]
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        conflict = {**link, "tvdb_id": 42002, "series_id": 9, "keys": ["anilist:998"]}
+        subscriptions._save(self.profile, [conflict, link])
+        wrong = {**self.show, "tvdbId": 42002, "id": 9, "path": str(self.working)}
+        with patch.object(subscriptions, "_existing", side_effect=[wrong, self.show]):
+            subscriptions.resume_pending()
+        self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["adding", "active"])
+        self.assertFalse(subscriptions.pending_changes.is_set())
+        self.assertEqual(self.monitored(), [12])
+
+    def test_invalid_pending_cutoff_cannot_change_monitoring(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        link = subscriptions._read(self.profile)[0]
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original = copy.deepcopy(self.show)
+        for cutoff in (None, "invalid", "2027-01-01T12:00:00"):
+            subscriptions._save(self.profile, [{**link, "since": cutoff}])
+            subscriptions.resume_pending()
+            self.assertEqual(self.show, original)
+            self.assertEqual(self.monitored(), [])
+            self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "adding")
+
+    def test_pending_remove_preserves_another_season(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        self.show["addOptions"] = {"monitor": "none"}
+        self.assertEqual(subscriptions.unsubscribe(source(1))["state"], "removing")
+        self.show["addOptions"] = None
+        subscriptions.resume_pending()
+        self.assertEqual([link["phase"] for link in subscriptions._read(self.profile)], ["inactive", "active"])
+        self.assertEqual(self.monitored(), [22])
+
+    def test_queue_order_cannot_hide_a_newer_episode(self):
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        link = subscriptions._read(self.profile)[0]
+        self.episodes.append({**self.episodes[3], "episodeNumber": 3, "id": 13})
+        self.queue = [{"seriesId": 8, "episodeId": 12, "status": "queued"},
+                      {"seriesId": 8, "episodeId": 13, "status": "downloading", "size": 40, "sizeleft": 20}]
+        for _ in range(2):
+            self.assertEqual(subscriptions._import_status(self.call, link, 8, self.library),
+                             {"state": "downloading", "episode": 3, "progress_percent": 50})
+            self.queue.reverse()
 
     def test_unsubscribe_preserves_other_links_and_resubscribe_skips_backlog(self):
         first, part, second = source(41), source(42), source(43)
@@ -454,3 +546,55 @@ class SubscriptionRoutesTests(unittest.TestCase):
                 with self.assertRaisesRegex(download_configuration.DownloadConfigurationError, "busy"), \
                      download_configuration.subscription_operation():
                     self.fail("Admitted a second tab while the first was mutating Sonarr.")
+
+
+@unittest.skipUnless(os.environ.get("ANIBASE_BROWSER_TESTS") == "1", "Opt-in browser test")
+class SubscriptionBrowserTests(unittest.TestCase):
+    def test_polling_recovers_without_resubscribing_or_dismissing_confirmation(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with create_app().test_request_context():
+            html = render_template("_anime_subscription.html", subscription_title="Test Show",
+                                   subscription_detail="fixture", action_token="host-token")
+        launch = {"headless": True}
+        if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
+            launch["executable_path"] = executable
+        elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
+            launch["channel"] = channel
+        with sync_playwright() as pw, pw.chromium.launch(**launch) as browser:
+            page = browser.new_page()
+            page.set_content(html)
+            page.clock.install()
+            page.evaluate("""() => {
+                window.requests = [];
+                window.fetch = async url => {
+                    requests.push(url);
+                    const count = requests.length;
+                    if (count === 3) throw new Error('offline');
+                    if (count === 5) await new Promise(resolve => { window.finish = resolve; });
+                    const status = count < 4 ? {state: 'waiting'} :
+                        count === 4 ? {state: 'blocked', episode: 2} :
+                        {state: 'available', episode: 2, play_url: '/watch'};
+                    return {ok: true, json: async () => ({
+                        ok: true, state: 'active', season: 1, import_status: count === 1 ? undefined : status
+                    })};
+                };
+            }""")
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/subscriptions.js"))
+            message = page.locator("[data-subscription-message]")
+            page.locator("[data-subscription-open]").click()
+            expect(message).to_contain_text("Waiting for a matching release")
+            page.clock.fast_forward(5000)
+            expect(message).to_contain_text("Could not reach AniBase")
+            page.clock.fast_forward(10000)
+            expect(message).to_contain_text("on hold")
+            page.clock.fast_forward(8000)
+            page.locator("[data-subscription-remove]").click()
+            page.evaluate("window.finish()")
+            expect(page.locator("[data-subscription-confirm]")).to_be_visible()
+            page.locator("[data-subscription-cancel]").click()
+            page.clock.fast_forward(8000)
+            expect(page.locator("[data-subscription-play]")).to_have_text("Play Episode 2")
+            page.locator(".subscription-dialog-close").click()
+            page.clock.fast_forward(60000)
+            self.assertEqual(page.evaluate("requests"), ["/api/subscriptions/status"] * 6)

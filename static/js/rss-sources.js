@@ -45,10 +45,17 @@ window.AniBaseRssSources = {
             const custom = selector.value === 'custom';
             const selected = choices.find(item => item.id === selector.value);
             selector.title = selector.selectedOptions[0]?.textContent || '';
-            help.textContent = selected?.preview
-                ? 'Sonarr will check this feed regularly. Use it only with permission. Some episodes may not match, and Indonesian subtitles are not guaranteed.'
-                : selector.value === 'auto' ? 'Automatic can try another approved source during setup.'
-                : 'One source covers all your subscriptions.';
+            if (selected?.preview) {
+                const filter = selected.id === 'subsplease-all'
+                    ? 'Checks both 1080p and 720p. A single resolution can show more episodes.'
+                    : 'Only releases at this resolution will be checked.';
+                help.textContent = filter + ' Use only with permission. Coverage and Indonesian subtitles vary.';
+            } else if (selector.value === 'auto') {
+                help.textContent = 'Automatic can try another approved source during setup.';
+            } else {
+                help.textContent = custom ? 'One source covers all your subscriptions.'
+                    : 'Choose a preset to get started without a feed URL. This choice applies to all subscriptions.';
+            }
             form.querySelectorAll('[data-rss-custom]').forEach(node => { node.hidden = !custom; });
             input.required = custom;
             input.disabled = !custom;

@@ -3,13 +3,14 @@
 import json
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from anibase.constants import VIDEO_EXTENSIONS
-from anibase.desktop import companions
-from anibase.desktop.download_configuration import subscription_operation
-from anibase.desktop.download_setup import inspect_download_paths
+from anibase.desktop import companions, rss_bridge
+from anibase.desktop.download_configuration import DownloadConfigurationError, subscription_operation
+from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
 from anibase.desktop.subscription_matching import (
     find_candidates,
     lookup_series,
@@ -20,14 +21,16 @@ from anibase.integrations.sonarr import (
     SonarrDiagnosticError,
     _record_id,
     _records,
+    queue_records,
     series_api,
 )
 from anibase.scanner import find_anime_path
 from anibase.settings import load_settings
-from anibase.utils import atomic_write_json_file, get_user_data_dir
+from anibase.utils import app_log, atomic_write_json_file, get_user_data_dir, is_shutdown_requested
 
 _FILENAME = "subscriptions.json"
 _PHASES = {"adding", "active", "removing", "inactive"}
+pending_changes = threading.Event()
 
 
 class SubscriptionError(Exception):
@@ -56,6 +59,10 @@ def _read(profile):
 def _save(profile, links):
     atomic_write_json_file(str(profile / _FILENAME), {"schema": 1, "links": links},
                            "AniBase subscriptions", private=True)
+    if any(link["phase"] in ("adding", "removing") for link in links):
+        pending_changes.set()
+    else:
+        pending_changes.clear()
 
 
 def _link_for(links, source):
@@ -200,15 +207,19 @@ def _episodes(call, identifier, season):
     return rows
 
 
-def _future(episode, cutoff):
-    air_date = episode.get("airDateUtc")
-    if not air_date:
-        return not episode.get("airDate")
+def _airtime(episode):
     try:
-        date = datetime.fromisoformat(air_date.replace("Z", "+00:00"))
-        return date.tzinfo is not None and date >= cutoff
+        date = datetime.fromisoformat(episode.get("airDateUtc", "").replace("Z", "+00:00"))
+        return date if date.tzinfo is not None else None
     except (AttributeError, ValueError):
-        return False
+        return None
+
+
+def _future(episode, cutoff):
+    if not episode.get("airDateUtc"):
+        return not episode.get("airDate")
+    date = _airtime(episode)
+    return date is not None and date >= cutoff
 
 
 def _set_episodes(call, identifier, season, cutoff):
@@ -248,6 +259,14 @@ def _reconcile(call, profile, links, link, series):
     if season not in other or (adding and not (series.get("monitored") and _season_flags(series).get(season))):
         if adding and season not in seasons(series):
             raise SubscriptionError("This season is no longer listed in Sonarr.")
+        cutoff = None
+        if adding:
+            try:
+                cutoff = datetime.fromisoformat(link.get("since", ""))
+            except (ValueError, TypeError):
+                raise SubscriptionError("Check the saved subscription start date.") from None
+            if cutoff.tzinfo is None:
+                raise SubscriptionError("Check the saved subscription start date.")
         rows = _episodes(call, identifier, season)
         if adding and not rows:
             return _show(link, "adding")
@@ -258,12 +277,60 @@ def _reconcile(call, profile, links, link, series):
             prior = {number for number, enabled in _season_flags(series).items() if enabled}
             series = _set_series(call, series, False, prior)
         series = _set_series(call, series, False, selected)
-        cutoff = datetime.fromisoformat(link["since"]) if adding else None
         _set_episodes(call, identifier, season, cutoff)
         _set_series(call, series, bool(selected), selected)
     link["phase"] = "active" if adding else "inactive"
     _save(profile, links)
     return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
+
+
+def resume_pending():
+    """Finish confirmed changes after the detail dialog closes or the app restarts.
+
+    Never add a series from the background. Sonarr must already have returned
+    its local ID and the saved choice must still belong to this configuration.
+    """
+    try:
+        with subscription_operation() as (profile, config, connection):
+            links = _read(profile)
+            pending = [link for link in links if link["phase"] in ("adding", "removing")]
+            eligible = [link for link in pending
+                        if type(link.get("series_id")) is int and link["series_id"] > 0
+                        and type(link.get("revision")) is int and link["revision"] == config["revision"]
+                        and sum(other["tvdb_id"] == link["tvdb_id"] for other in pending) == 1]
+            quality = config["resources"].get("quality_profile_id")
+            if not eligible or type(quality) is not int or quality <= 0:
+                pending_changes.clear()
+                return
+            options = config["options"]
+            paths = inspect_download_paths(load_settings(), options["library_path"], options["working_path"])
+            retry = False
+            with series_api(*connection) as call:
+                for link in eligible:
+                    if is_shutdown_requested():
+                        return
+                    if Path(link["path"]).parent != Path(paths["library_path"]):
+                        continue
+                    try:
+                        series = _existing(call, link["tvdb_id"])
+                        if (not series or series.get("qualityProfileId") != quality
+                                or series.get("id") != link["series_id"]):
+                            continue
+                        _reconcile(call, profile, links, link, series)
+                        if link["phase"] in ("adding", "removing"):
+                            retry = True
+                    except (SubscriptionError, OSError, ValueError, RuntimeError):
+                        # A changed series or invalid folder needs a manual check.
+                        continue
+                    except SonarrDiagnosticError:
+                        retry = True
+            if not retry:
+                pending_changes.clear()
+    except DownloadConfigurationError:
+        # A foreground action or Pause takes priority.
+        return
+    except (SubscriptionError, SonarrDiagnosticError, DownloadPathError, OSError, ValueError, RuntimeError, KeyError, TypeError):
+        app_log("Could not finish a pending subscription. Check Automatic Downloads.", "WARN")
 
 
 def _queue_status(row, episode):
@@ -330,22 +397,30 @@ def _import_status(call, link, series_id, library_path):
                 continue
 
     try:
-        queue = call("queue", query={"seriesIds": series_id, "pageSize": 50})
-        if not isinstance(queue, dict):
-            raise SonarrDiagnosticError("sonarr_invalid_response")
-        for row in _records(queue.get("records")):
+        pending = []
+        for row in queue_records(call, series_id=series_id):
             episode = episodes.get(row["episodeId"]) if type(row.get("episodeId")) is int else None
             if row.get("seriesId") == series_id and episode and (
                 not available or episode["episodeNumber"] > available["episode"]
             ):
-                result = _queue_status(row, episode["episodeNumber"])
-                if available:
-                    result["latest_available"] = available
-                return result
+                pending.append(_queue_status(row, episode["episodeNumber"]))
+        if pending:
+            result = max(pending, key=lambda item: item["episode"])
+            if available:
+                result["latest_available"] = available
+            return result
     except SonarrDiagnosticError:
         if not available:
             raise
-    return available or {"state": "waiting"}
+    if available:
+        return available
+    now = datetime.now(timezone.utc)
+    upcoming = min(((date, row["episodeNumber"]) for row in episodes.values()
+                    if row.get("monitored") is True and not row.get("hasFile")
+                    and (date := _airtime(row)) and date > now), default=None)
+    if upcoming:
+        return {"state": "waiting", "next_episode": upcoming[1], "airs_at": upcoming[0].isoformat()}
+    return {"state": "waiting"}
 
 
 def status(source, *, include_import=False):
@@ -353,7 +428,7 @@ def status(source, *, include_import=False):
     link = _link_for(_read(profile), source)
     if not link or link["phase"] != "active":
         return _show(link) if link else {"state": "idle"}
-    with subscription_operation() as (_, config, connection), series_api(*connection) as call:
+    with subscription_operation() as (current, config, connection), series_api(*connection) as call:
         series = _existing(call, link["tvdb_id"])
         if not series:
             return _show(link, "needs_attention")
@@ -365,6 +440,8 @@ def status(source, *, include_import=False):
             if isinstance(library_path, str) and library_path and link.get("since"):
                 try:
                     result["import_status"] = _import_status(call, link, identifier, library_path)
+                    if issue := rss_bridge.last_issue(current, config["options"]):
+                        result["feed_issue"] = issue
                 except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError):
                     result["import_status"] = {"state": "unavailable"}
         return result
@@ -479,7 +556,7 @@ def subscribe(source, choice):
 
 
 def unsubscribe(source):
-    with subscription_operation() as (profile, _, connection), series_api(*connection) as call:
+    with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
         links = _read(profile)
         link = _link_for(links, source)
         if not link or link["phase"] == "inactive":
@@ -490,6 +567,6 @@ def unsubscribe(source):
         series = _existing(call, link["tvdb_id"])
         if series:
             _owned(series, link)
-        link["phase"] = "removing"
+        link.update(phase="removing", revision=config["revision"])
         _save(profile, links)
         return _reconcile(call, profile, links, link, series)

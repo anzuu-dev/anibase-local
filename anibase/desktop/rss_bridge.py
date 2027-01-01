@@ -21,6 +21,15 @@ def preset(options):
                  if item.key == options.get("rss_source") and item.url == options.get("rss_url")), None)
 
 
+def last_issue(profile, options):
+    """Read the last preset check without making a provider request from the UI."""
+    server = _server
+    if server is None or server.profile != profile:
+        return None
+    source, issue = server.last_check
+    return issue if source and source == preset(options) else None
+
+
 def _path(key, source):
     token = hmac.digest(key.encode(), b"AniBase RSS/" + source.key.encode(), "sha256").hex()
     return f"/rss/{token}"
@@ -62,6 +71,7 @@ class _Feed(HTTPServer):
         self.key = key
         self.cache = {}
         self.retry = 0
+        self.last_check = (None, None)
         super().__init__(("127.0.0.1", _PORT), _Handler)
 
     def get_request(self):
@@ -92,8 +102,13 @@ class _Feed(HTTPServer):
             try:
                 items = rss_matching.read_items(_download(source.url))
             except _RateLimited as error:
+                self.last_check = (source, "rate_limited")
                 self.retry = now + error.delay
                 raise
+            except Exception:
+                self.last_check = (source, "unavailable")
+                raise
+            self.last_check = (source, None)
             self.cache[source.key] = now + 300, items
             self.retry = 0
         links = subscriptions._read(self.profile)

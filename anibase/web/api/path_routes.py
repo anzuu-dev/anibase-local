@@ -4,10 +4,12 @@
 import json
 import os
 import shutil
+import time
 from urllib.parse import quote
 
 from flask import jsonify, request
 
+from anibase import library_folders
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import host_only, require_action_token
 
@@ -24,7 +26,7 @@ def pick_settings_file():
     return _api().pick_native_path("file")
 
 
-def inspect_folder_path(path_str: str, is_movie: bool = False) -> dict:
+def inspect_folder_path(path_str: str, is_movie: bool = False, *, movie_path=None) -> dict:
     """Memeriksa keberadaan folder, jumlah subfolder anime/video, dan sisa kapasitas disk."""
     api = _api()
     raw = str(path_str or "").strip()
@@ -65,7 +67,7 @@ def inspect_folder_path(path_str: str, is_movie: bool = False) -> dict:
             for entry in it:
                 if entry.name.startswith((".", "$")):
                     continue
-                if entry.is_dir():
+                if entry.is_dir(follow_symlinks=False) and (is_movie or not library_folders.ignored(entry.name)):
                     subfolders += 1
                     subfolder_names.append(entry.name)
                 elif entry.is_file():
@@ -95,6 +97,26 @@ def inspect_folder_path(path_str: str, is_movie: bool = False) -> dict:
     except Exception:
         pass
 
+    preview_incomplete = False
+    if not is_movie and subfolders:
+        # Validation also runs while typing. Keep a slow drive from triggering
+        # a full metadata scan or showing category names as poster matches.
+        root = os.path.realpath(clean_p)
+        excluded = api.constants.MOVIE_PATH if movie_path is None else movie_path
+        excluded = os.path.normcase(os.path.realpath(os.path.expanduser(excluded))) if excluded else ""
+        names = set()
+        errors = []
+        deadline = time.monotonic() + 0.35
+        for name in subfolder_names:
+            if time.monotonic() >= deadline:
+                preview_incomplete = True
+                break
+            found = library_folders.discover_branch(os.path.join(root, name), excluded, errors, deadline=deadline)
+            names.update(os.path.basename(folder) for folder in found)
+        preview_incomplete = preview_incomplete or bool(errors)
+        subfolder_names = sorted(names)
+        subfolders = len(names)
+
     if is_movie:
         poster_items = [
             {"title": title, "url": f"/poster/{quote(title, safe='')}"}
@@ -116,12 +138,14 @@ def inspect_folder_path(path_str: str, is_movie: bool = False) -> dict:
         else:
             count_label = "Empty folder (0 movies)"
     else:
-        if subfolders > 0:
+        if preview_incomplete:
+            count_label = "Partial preview. Refresh the library for a full scan."
+        elif subfolders > 0:
             count_label = f"{subfolders} anime {'folder' if subfolders == 1 else 'folders'}"
         elif videos > 0:
             count_label = f"{videos} direct video {'file' if videos == 1 else 'files'}"
         else:
-            count_label = "Empty folder (0 anime)"
+            count_label = "No anime folders with videos found"
 
     full_message = f"{count_label}" + (f" • {free_label}" if free_label else "")
 
@@ -205,7 +229,7 @@ def api_settings_validate_paths():
 
     raw_movie_path = str(data.get("movie_path", "")).strip()
 
-    library_results = [inspect_folder_path(p, is_movie=False) for p in raw_library_paths]
+    library_results = [inspect_folder_path(p, movie_path=raw_movie_path) for p in raw_library_paths]
 
     hierarchy_info = analyze_path_hierarchy(raw_library_paths)
     for idx, extra in hierarchy_info.items():

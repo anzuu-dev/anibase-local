@@ -20,6 +20,7 @@ import logging
 import requests
 from flask import request, url_for
 import anibase.constants as _constants
+from anibase import library_folders
 from anibase.logging import app_log
 from anibase.utils import atomic_write_json_file, is_shutdown_requested, safe_join_media_path, sanitize_log_text
 from anibase.settings import load_settings, get_effective_mal_client_id
@@ -775,43 +776,15 @@ def _resolve_local_play_target(anime_name, season_name=None, *, local_status=Non
     if not anime_path or not os.path.isdir(anime_path):
         return None
 
-    selected_season = None
-    source_path = anime_path
-
-    if season_name:
-        candidate_path = safe_join_media_path(anime_path, season_name)
-        if candidate_path and os.path.isdir(candidate_path):
-            selected_season = season_name
-            source_path = candidate_path
-    else:
-        try:
-            dir_items = os.listdir(anime_path)
-        except OSError:
-            return None
-
-        seasons = []
-        for item in dir_items:
-            item_path = os.path.join(anime_path, item)
-            if not os.path.isdir(item_path):
-                continue
-            try:
-                if any(fname.lower().endswith(_constants.VIDEO_EXTENSIONS) for fname in os.listdir(item_path)):
-                    seasons.append(item)
-            except OSError:
-                continue
-
-        if seasons:
-            seasons.sort(key=get_episode_sort_key)
-            selected_season = seasons[0]
-            source_path = safe_join_media_path(anime_path, selected_season)
-            if not source_path or not os.path.isdir(source_path):
-                return None
-
     try:
-        video_files = [
-            fname for fname in os.listdir(source_path)
-            if fname.lower().endswith(_constants.VIDEO_EXTENSIONS)
-        ]
+        groups, direct = library_folders.episode_groups(anime_path)
+        if season_name and season_name not in groups:
+            return None
+        selected_season = season_name or (groups[0] if groups and not direct else None)
+        source_path = safe_join_media_path(anime_path, selected_season) if selected_season else anime_path
+        if not source_path:
+            return None
+        video_files = list(library_folders.video_files(source_path, os.listdir(source_path)))
     except OSError:
         return None
 
@@ -877,32 +850,13 @@ def _list_local_season_folders(anime_name):
     """Return video-containing season subfolder names inside an anime folder."""
     if not anime_name:
         return []
-    try:
-        from anibase.scanner import find_anime_path
-        from anibase.media import get_episode_sort_key
-    except Exception:
-        return []
+    from anibase.scanner import find_anime_path
 
     anime_path = find_anime_path(anime_name)
-    if not anime_path or not os.path.isdir(anime_path):
-        return []
     try:
-        dir_items = os.listdir(anime_path)
+        return library_folders.episode_groups(anime_path)[0] if anime_path else []
     except OSError:
         return []
-
-    seasons = []
-    for item in dir_items:
-        item_path = os.path.join(anime_path, item)
-        if not os.path.isdir(item_path):
-            continue
-        try:
-            if any(fname.lower().endswith(_constants.VIDEO_EXTENSIONS) for fname in os.listdir(item_path)):
-                seasons.append(item)
-        except OSError:
-            continue
-    seasons.sort(key=get_episode_sort_key)
-    return seasons
 
 
 _LOCAL_MAL_INDEX_LOCK = threading.Lock()

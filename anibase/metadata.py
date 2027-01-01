@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from flask import url_for
 import anibase.constants as _constants
+from anibase.library_folders import metadata_season
 from anibase.logging import app_log, debug_log
 from anibase.utils import (
     safe_cache_name,
@@ -324,7 +325,7 @@ def format_schedule_alert_countdown(seconds):
 
 def get_season_metadata_name(anime_name, season_name):
     anime_name = str(anime_name or "").strip()
-    season_name = str(season_name or "").strip()
+    season_name = metadata_season(str(season_name or "").strip())
     if not season_name:
         return anime_name
     if anime_name.lower() in season_name.lower():
@@ -333,6 +334,9 @@ def get_season_metadata_name(anime_name, season_name):
 
 
 def get_season_anilist_info(anime_name, season_name):
+    season_name = metadata_season(season_name)
+    if not season_name:
+        return get_cached_anilist_info(anime_name)
     metadata_name = get_season_metadata_name(anime_name, season_name)
     info = get_cached_anilist_info(metadata_name)
     mapping = get_metadata_mapping(metadata_name)
@@ -397,7 +401,7 @@ def resolve_episode_metadata(anime_name, episode, *, cache_only=False):
     parts = [p for p in norm_ep.split("/") if p and p != "."]
     if len(parts) > 1:
         # Bagian pertama path relatif adalah nama folder season
-        season_name = parts[0]
+        season_name = metadata_season("/".join(parts[:-1]))
     else:
         # Jika file berada langsung di root anime_name, cek apakah nama file mengindikasikan season
         filename = parts[0] if parts else ""

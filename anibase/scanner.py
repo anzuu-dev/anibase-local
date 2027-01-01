@@ -11,6 +11,7 @@ import threading
 from datetime import datetime
 
 import anibase.constants as _constants
+from anibase import library_folders
 from anibase.logging import app_log, debug_log
 from anibase.utils import (
     normalize_library_path,
@@ -235,13 +236,14 @@ def is_configured_movie_folder(path):
     return os.path.normcase(candidate) == os.path.normcase(movie_path)
 
 
+def _movie_key():
+    movie = normalize_library_path(_constants.MOVIE_PATH)
+    return os.path.normcase(os.path.realpath(movie)) if movie else ""
+
+
 def is_anime_library_folder(path):
-    if not os.path.isdir(path):
-        return False
-    folder_name = os.path.basename(os.path.normpath(path))
-    if folder_name.lower() == "_unmatched downloads":
-        return False
-    return not is_configured_movie_folder(path)
+    path = os.path.abspath(path)
+    return path in library_folders.discover_branch(path, _movie_key(), [])
 
 
 def is_configured_movie_folder_name(folder_name):
@@ -253,48 +255,88 @@ def is_configured_movie_folder_name(folder_name):
     return False
 
 
+# Keep filesystem paths out of URLs, SQLite names and watch-history keys.
+# Only a successful scan can populate this in-memory lookup.
+_FOLDER_LOCK = threading.Lock()
+_FOLDER_INDEX = {}
+_FOLDER_GENERATION = 0
+
+
+def clear_media_path_cache():
+    global _FOLDER_GENERATION
+    with _FOLDER_LOCK:
+        _FOLDER_INDEX.clear()
+        _FOLDER_GENERATION += 1
+
+
+def _valid_title(name):
+    return (isinstance(name, str) and bool(name) and name not in {".", ".."}
+            and not any(char in name for char in ("\x00", "/", "\\"))
+            and not os.path.isabs(name) and not re.match(r"^[a-zA-Z]:", name))
+
+
+def _scan_root(base, entries, errors):
+    root = os.path.realpath(base)
+    movie = _movie_key()
+    if os.path.normcase(root) == movie:
+        return {}
+    with _FOLDER_LOCK:
+        generation = _FOLDER_GENERATION
+    before = len(errors)
+    found = {}
+    for name in entries:
+        if is_shutdown_requested():
+            break
+        if _valid_title(name):
+            found.update(library_folders.discover_branch(os.path.join(root, name), movie, errors))
+    # The database is keyed by title. Prefer direct folders, then the shortest
+    # path, then lexical order. Configured root order takes precedence over all.
+    records = {}
+    for path in sorted(found, key=lambda path: (path.count(os.sep), os.path.normcase(path))):
+        name = os.path.basename(path)
+        if _valid_title(name):
+            records.setdefault(os.path.normcase(name), (name, path, found[path]))
+    if len(errors) == before and not is_shutdown_requested():
+        with _FOLDER_LOCK:
+            if generation == _FOLDER_GENERATION:
+                _FOLDER_INDEX[root, movie] = records
+    return records
+
+
 def get_existing_anime_names():
-    existing_names = set()
-    for base_path in get_valid_anime_paths():
-        try:
-            for name in os.listdir(base_path):
-                full_path = os.path.join(base_path, name)
-                if is_anime_library_folder(full_path):
-                    existing_names.add(name)
-        except OSError:
+    return {folder["name"] for folder in get_anime_folder_index()}
+
+
+def _resolve_anime_path(anime_name, errors=None):
+    if not _valid_title(anime_name):
+        return None
+    if errors is None:
+        errors = []
+    movie = _movie_key()
+    key = os.path.normcase(anime_name)
+    for base in get_valid_anime_paths():
+        root = os.path.realpath(base)
+        if os.path.normcase(root) == movie:
             continue
-    return existing_names
-
-
-def _anime_path_in_root(base_path, anime_name):
-    if (
-        not isinstance(anime_name, str)
-        or not anime_name
-        or anime_name in {".", ".."}
-        or "\x00" in anime_name
-        or "/" in anime_name
-        or "\\" in anime_name
-        or os.path.isabs(anime_name)
-        or re.match(r"^[a-zA-Z]:", anime_name)
-    ):
-        return None
-
-    base_real = os.path.realpath(base_path)
-    anime_path = os.path.realpath(os.path.join(base_real, anime_name))
-    if (
-        not is_resolved_path_inside(base_real, anime_path)
-        or os.path.normcase(os.path.dirname(anime_path)) != os.path.normcase(base_real)
-        or not is_anime_library_folder(anime_path)
-    ):
-        return None
-    return anime_path
-
-
-def _resolve_anime_path(anime_name):
-    for base_path in get_valid_anime_paths():
-        anime_path = _anime_path_in_root(base_path, anime_name)
-        if anime_path:
-            return anime_path
+        with _FOLDER_LOCK:
+            index = _FOLDER_INDEX.get((root, movie))
+        record = index.get(key) if index is not None else None
+        if not record:
+            direct = os.path.join(root, anime_name)
+            if os.path.isdir(direct) and direct in library_folders.discover_branch(direct, movie, errors):
+                return direct
+            if index is None:
+                try:
+                    entries = os.listdir(base)
+                except OSError as error:
+                    errors.append({"path": base, "reason": str(error)})
+                    continue
+                record = _scan_root(base, entries, errors).get(key)
+        if record:
+            path = record[1]
+            # In particular, a cached parent may have been replaced by a symlink.
+            if os.path.realpath(path) == path and os.path.isdir(path):
+                return path
     return None
 
 
@@ -302,8 +344,22 @@ def find_anime_path(anime_name):
     return _resolve_anime_path(anime_name)
 
 
-def clear_media_path_cache():
-    """Compatibility hook for callers that previously invalidated path lookups."""
+def empty_metadata_target(name):
+    """Allow an explicit metadata match before an empty series receives its first file."""
+    if not _valid_title(name):
+        return None
+    for base in get_valid_anime_paths():
+        path = os.path.join(os.path.realpath(base), name)
+        if not library_folders.usable_directory(path) or is_configured_movie_folder(path):
+            continue
+        try:
+            if all(library_folders.episode_group(child, name)
+                   and library_folders.usable_directory(os.path.join(path, child))
+                   and not os.listdir(os.path.join(path, child)) for child in os.listdir(path)):
+                return path
+        except OSError:
+            continue
+    return None
 
 
 def find_media_path(library_name):
@@ -314,20 +370,16 @@ def find_media_path(library_name):
     return find_anime_path(library_name)
 
 
-def get_anime_folder_index():
+def get_anime_folder_index(errors=None):
     folders = []
-    for base_path in get_valid_anime_paths():
-        try:
-            for name in os.listdir(base_path):
-                full_path = os.path.join(base_path, name)
-                if is_anime_library_folder(full_path):
-                    folders.append({
-                        "name": name,
-                        "path": full_path,
-                        "base_path": base_path
-                    })
-        except OSError:
-            continue
+    if errors is None:
+        errors = []
+    roots, failed = collect_library_scan_roots(get_valid_anime_paths())
+    errors.extend(failed)
+    for root in roots:
+        base = root["path"]
+        for name, path, _ in _scan_root(base, root["entries"], errors).values():
+            folders.append({"name": name, "path": path, "base_path": base})
     return folders
 
 
@@ -805,7 +857,12 @@ def get_cache_size_breakdown():
 
 def cleanup_orphan_cache():
     summary = make_cache_cleanup_summary()
-    existing_anime_names = get_existing_anime_names()
+    scan_errors = []
+    existing_anime_names = {item["name"] for item in get_anime_folder_index(scan_errors)}
+    if scan_errors:
+        summary["skipped"] += 1
+        summary["details"].append("Skipped cleanup because some library folders could not be read.")
+        return summary
     existing_safe_names = {
         safe_cache_name(name)
         for name in existing_anime_names
@@ -1199,7 +1256,23 @@ def sync_anime_to_db(anime_name, trigger_label=None, queue_if_busy=True):
         return make_library_sync_skipped_result(trigger_label, queued=queued)
 
     try:
-        anime_path = find_anime_path(anime_name)
+        lookup_errors = []
+        anime_path = _resolve_anime_path(anime_name, lookup_errors)
+        if anime_path:
+            episode_count, scan_errors = _count_anime_episodes(anime_path)
+            lookup_errors.extend(scan_errors)
+            if not episode_count and not lookup_errors and not is_shutdown_requested():
+                # The cached title may have lost its last video or become a
+                # container. Check for a second copy before dropping its row.
+                clear_media_path_cache()
+                anime_path = _resolve_anime_path(anime_name, lookup_errors)
+                if anime_path:
+                    episode_count, scan_errors = _count_anime_episodes(anime_path)
+                    lookup_errors.extend(scan_errors)
+        if lookup_errors or is_shutdown_requested():
+            if lookup_errors:
+                app_log(f"Could not scan anime folder {anime_name}: {lookup_errors[0]['reason']}", "WARN")
+            return {"ok": False, "skipped": True, "reason": "scan_failed", "anime_name": anime_name}
         if not anime_path:
             configured_paths = get_configured_anime_paths()
             _, failed_roots = collect_library_scan_roots(configured_paths)
@@ -1238,11 +1311,6 @@ def sync_anime_to_db(anime_name, trigger_label=None, queue_if_busy=True):
             )
             return {"ok": True, "skipped": False, "anime_name": anime_name}
 
-        episode_count, scan_errors = _count_anime_episodes(anime_path)
-        if scan_errors:
-            app_log(f"Could not scan anime folder {anime_name}: {scan_errors[0]['reason']}", "WARN")
-            return {"ok": False, "skipped": True, "reason": "scan_failed", "anime_name": anime_name}
-
         info = get_cached_anilist_info(anime_name)
 
         with db_connection() as conn:
@@ -1274,16 +1342,8 @@ def sync_anime_to_db(anime_name, trigger_label=None, queue_if_busy=True):
 
 def _count_anime_episodes(anime_path):
     errors = []
-
-    def record_error(error):
-        errors.append({"path": error.filename or anime_path, "reason": str(error)})
-
-    count = sum(
-        filename.lower().endswith(_constants.VIDEO_EXTENSIONS)
-        for _, _, files in os.walk(anime_path, onerror=record_error)
-        for filename in files
-    )
-    return count, errors
+    counts = library_folders.discover_branch(anime_path, _movie_key(), errors)
+    return counts.get(anime_path, 0), errors
 
 
 def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, progress_callback=None):
@@ -1303,16 +1363,17 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
 
         selected_folders = {}
         for root_info in scan_roots:
-            for name in root_info["entries"]:
-                key = os.path.normcase(name)
+            records = _scan_root(root_info["path"], root_info["entries"], scan_errors)
+            for key, (name, full_path, count) in records.items():
                 if key in selected_folders:
                     continue
-                full_path = _anime_path_in_root(root_info["path"], name)
-                if full_path:
+                if failed_roots:
                     # A root may forbid listing while still allowing access to a known child.
-                    if failed_roots:
-                        full_path = find_anime_path(name) or full_path
-                    selected_folders[key] = (name, full_path)
+                    preferred = find_anime_path(name)
+                    if preferred and preferred != full_path:
+                        count, errors = _count_anime_episodes(preferred)
+                        scan_errors.extend(errors)
+                selected_folders[key] = (name, count)
         total_anime = len(selected_folders)
         processed_anime = 0
         if progress_callback:
@@ -1325,15 +1386,11 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         can_delete_stale = not failed_roots
         aborted_for_shutdown = False
 
-        for name, full_path in selected_folders.values():
+        for name, episode_count in selected_folders.values():
             if is_shutdown_requested():
                 aborted_for_shutdown = True
                 break
             found_names.append(name)
-            episode_count, walk_errors = _count_anime_episodes(full_path)
-            if walk_errors:
-                scan_errors.extend(walk_errors)
-                continue
 
             if enrich_metadata:
                 cache_file = (
