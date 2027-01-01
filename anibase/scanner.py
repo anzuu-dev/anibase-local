@@ -8,6 +8,7 @@ import time
 import shutil
 import hashlib
 import threading
+from collections import defaultdict
 from datetime import datetime
 
 import anibase.constants as _constants
@@ -33,9 +34,11 @@ from anibase.db import (
     delete_anime_related_rows,
 )
 from anibase.watch import (
+    _schedule_watch_json_backup_flush,
     load_history_data,
     load_watch_status,
     cleanup_watch_data_for_anime,
+    rekey_named_season_watch_data,
 )
 from anibase.metadata import (
     get_cached_anilist_info,
@@ -873,7 +876,8 @@ def cleanup_orphan_cache():
         for name in existing_anime_names
     }
     existing_safe_variants_lower = set()
-    for name in existing_anime_names:
+    season_aliases = {alias for name in existing_anime_names for alias in library_folders.named_seasons(name)}
+    for name in existing_anime_names | season_aliases:
         s = safe_cache_name(name)
         existing_safe_variants_lower.add(s.lower())
         existing_safe_variants_lower.add(s.lower().replace(" ", "_"))
@@ -1382,6 +1386,43 @@ def _inventory_scan_failure(error):
             "scan_errors": [{"path": error.filename, "reason": error.strerror}]}
 
 
+def _rekey_grouped_watch_data(conn, inventories, selected_paths):
+    sources = defaultdict(set)
+    paths_by_season = defaultdict(dict)
+    for _, owners in inventories:
+        for owner, paths in owners.items():
+            title = os.path.basename(owner)
+            sources[os.path.normcase(title)].add(owner)
+            if not library_folders.named_seasons(title):
+                continue
+            for path in paths:
+                relative = os.path.relpath(path, owner).replace(os.sep, "/")
+                season, separator, old_episode = relative.partition("/")
+                if separator and library_folders.named_season_number(season, title) is not None:
+                    sources[os.path.normcase(season)].add(os.path.join(owner, season))
+                    paths_by_season[owner, season][old_episode] = relative
+
+    changed = set()
+    if not paths_by_season:
+        return changed
+    retired_paths = {os.path.normcase(os.path.join(root, relative)) for root, relative in conn.execute(
+        "SELECT root, relative_path FROM library_files WHERE retired = 1"
+    )}
+    for (owner, season), paths in paths_by_season.items():
+        title = os.path.basename(owner)
+        season_path = os.path.join(owner, season)
+        # Legacy rows carry names rather than roots. Skip names that could
+        # refer to another physical folder, and respect catalog precedence.
+        if (owner in selected_paths
+                and sources[os.path.normcase(season)] <= {owner, season_path}
+                and sources[os.path.normcase(title)] <= {owner, season_path, os.path.join(owner, title)}):
+            verified = {old: new for old, new in paths.items()
+                        if os.path.normcase(os.path.join(owner, new)) not in retired_paths}
+            if verified:
+                changed.update(rekey_named_season_watch_data(conn, title, season, verified))
+    return changed
+
+
 def sync_library_branches(branches, trigger_label="Watchdog branch sync"):
     """Rescan the touched top-level branches using the last complete scan."""
     global _BRANCH_SNAPSHOT
@@ -1496,6 +1537,7 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         scan_errors = []
 
         selected_folders = {}
+        selected_paths = set()
         identity_inventory = []
         for root_info in scan_roots:
             inventory = {}
@@ -1521,6 +1563,7 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
                         count, errors = _count_anime_episodes(preferred)
                         scan_errors.extend(errors)
                 selected_folders[key] = (name, count)
+                selected_paths.add(full_path)
         total_anime = len(selected_folders)
         if import_watch_history:
             if failed_roots or scan_errors or not scan_roots or is_shutdown_requested():
@@ -1628,9 +1671,11 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
 
         found_name_set = set(found_names)
         pending_names = []
+        watch_changes = set()
         with db_connection() as conn:
             if not (failed_roots or scan_errors or aborted_for_shutdown):
                 library_identity.update_inventory(conn, identity_inventory)
+                watch_changes = _rekey_grouped_watch_data(conn, identity_inventory, selected_paths)
                 pending_names = conn.execute("SELECT name FROM pending_catalog_deletions").fetchall()
             if can_delete_stale:
                 existing_rows = conn.execute("SELECT name FROM anime_library").fetchall()
@@ -1680,6 +1725,8 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
             elif fts_items:
                 sync_anime_fts_batch(conn, fts_items, replace_all=False)
 
+        for kind in watch_changes:
+            _schedule_watch_json_backup_flush(kind)
         for (name,) in pending_names:
             if name not in found_name_set:
                 reconcile_catalog_deletion(name)
@@ -1695,7 +1742,10 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
                 and _branch_signature(get_configured_anime_paths()) == branch_signature):
             _BRANCH_SNAPSHOT = branch_signature, branch_catalog
 
+        season_aliases = {alias for name in found_names for alias in library_folders.named_seasons(name)}
         for stale_name in stale_names:
+            if stale_name.casefold() in season_aliases:
+                continue
             summary = cleanup_anime_cache(stale_name)
             app_log(
                 f"Cleaned stale cache for {stale_name}: "

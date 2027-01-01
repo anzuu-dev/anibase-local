@@ -613,6 +613,43 @@ def db_save_episode_watch_status(anime_name, episode, entry, conn=None):
             c.execute(query, params)
 
 
+def rekey_named_season_watch_data(conn, anime_name, old_name, episodes):
+    """Move confirmed legacy paths into the grouped catalog without overwriting newer progress."""
+    changed = set()
+    if not (_use_sqlite_watch_store(_constants.WATCH_HISTORY_FILE)
+            and _use_sqlite_watch_store(_constants.WATCH_STATUS_FILE)):
+        return changed
+    _seed_history(conn)
+    _seed_status(conn)
+    for old_episode, new_episode in episodes.items():
+        old = (old_name, old_episode)
+        destination = (anime_name, new_episode)
+        moved = conn.execute("""
+            INSERT INTO episode_watch_status
+                (anime_name, episode, watched, progress, duration, current_seconds, updated_at)
+            SELECT ?, ?, watched, progress, duration, current_seconds, updated_at
+            FROM episode_watch_status WHERE anime_name = ? AND episode = ?
+            ON CONFLICT(anime_name, episode) DO UPDATE SET watched = excluded.watched,
+                progress = excluded.progress, duration = excluded.duration,
+                current_seconds = excluded.current_seconds, updated_at = excluded.updated_at
+            WHERE excluded.updated_at > episode_watch_status.updated_at
+        """, (*destination, *old)).rowcount
+        if moved or _read_episode_status(conn, *destination):
+            if db_remove_episode_watch_status(*old, conn=conn):
+                changed.add("status")
+
+    history = load_history_data(conn=conn, history_keys=(old_name, anime_name))
+    old_entry = history.get(old_name)
+    episode = episodes.get(old_entry.get("episode")) if old_entry else None
+    current = history.get(anime_name)
+    if episode and (not current or old_name == anime_name or old_entry["updated_at"] > current["updated_at"]):
+        db_save_watch_history_entry(anime_name, {**old_entry, "episode": episode, "media_name": anime_name}, conn=conn)
+        if old_name != anime_name:
+            db_remove_watch_history_entry(old_name, conn=conn)
+        changed.add("history")
+    return changed
+
+
 def db_sync_all_watch_history(history_dict, conn=None):
     if not isinstance(history_dict, dict):
         return

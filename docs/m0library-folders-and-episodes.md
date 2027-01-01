@@ -33,6 +33,8 @@ Sekarang AniBase mencari file video, lalu membaca nama folder dari bawah ke atas
 3. Kalau ada beberapa judul di dalam satu kategori, video lepas di tingkat kategori diabaikan. Simpan video tiap seri di folder judulnya sendiri. Kalau satu judul memiliki video langsung sekaligus subfolder musim, video langsung muncul di **Main**.
 4. Folder kosong, folder tersembunyi, tautan simbolis, folder Movies yang dikonfigurasi, `_Unmatched Downloads`, `Trailers`, `Extras`, `Samples` dan `Featurettes` dilewati. Ekstensi yang dibaca adalah MKV, MP4, AVI, WEBM, MOV dan WMV.
 
+Susunan `Clannad/Clannad/` dan `Clannad/Clannad After Story/` tampil sebagai satu kartu **Clannad** dengan tab musim **1** dan **2**. Nama kedua folder dan file tetap bisa dipakai. Setelah memperbarui AniBase, jalankan **Refresh Library** untuk menerapkan pengelompokan dan memakai progres lama yang cocok dengan file yang sama. Folder `Clannad After Story` yang berdiri sendiri tetap menjadi judul tersendiri.
+
 ## Cara membaca nama file
 
 | Nama file | Hasil |

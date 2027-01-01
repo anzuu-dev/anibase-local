@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from anibase import constants, db, library_folders, media, metadata, scanner, watcher
+from anibase import constants, db, library_folders, media, metadata, scanner, watch, watcher
 from anibase.integrations import mal
 from anibase.web import create_app, routes_pages
 from tests.test_data_sync_b3 import _IsolatedScannerBase
@@ -72,6 +72,74 @@ class FolderDiscoveryTests(_IsolatedScannerBase):
         with patch.object(scanner, "get_cached_anilist_info", return_value={}):
             self.assertTrue(scanner.sync_anime_to_db("Show")["ok"])
         self.assertEqual(scanner.find_anime_path("Show"), str(first.parent))
+
+    def test_named_seasons_are_grouped_without_moving_files_or_losing_progress(self):
+        first = self.add("Watchlist/Clannad/Clannad/Clannad - 01.mkv")
+        second = self.add("Watchlist/Clannad/Clannad After Story/Clannad After Story - 01.mkv")
+        owner = first.parent.parent
+        with patch.dict(library_folders._NAMED_SEASONS, clear=True):
+            self.assertEqual(self.scan()["anime_count"], 2)
+        with db.db_connection() as conn:
+            old_ids = dict(conn.execute("SELECT relative_path, id FROM library_files WHERE available = 1"))
+            first_series = conn.execute("SELECT series_id FROM library_sources WHERE relative_path = ?",
+                                        ("Watchlist/Clannad/Clannad",)).fetchone()[0]
+            for path, seconds, updated in ((first, 30, "2026-12-01T00:00:00"), (second, 45, "2026-12-02T00:00:00")):
+                title = path.parent.name
+                watch.db_save_watch_history_entry(title, {
+                    "episode": path.name, "last_seconds": seconds, "duration": 100, "updated_at": updated,
+                }, conn=conn)
+                watch.db_save_episode_watch_status(title, path.name, {
+                    "current_seconds": seconds, "progress": seconds, "duration": 100, "updated_at": updated,
+                }, conn=conn)
+            watch.db_save_episode_watch_status("Clannad", f"Clannad/{first.name}", {
+                "current_seconds": 10, "progress": 10, "duration": 100, "updated_at": "2026-11-30T00:00:00",
+            }, conn=conn)
+
+        with patch.object(scanner, "_schedule_watch_json_backup_flush"):
+            self.assertEqual(self.scan()["anime_count"], 1)
+            self.assertEqual(self.scan()["anime_count"], 1)
+        self.assertTrue(first.is_file() and second.is_file())
+        self.assertEqual(self.db_names(), {"Clannad"})
+        self.assertEqual(scanner.find_anime_path("Clannad"), str(owner))
+        self.assertFalse(library_folders.safe_to_delete(str(owner)))
+        self.assertEqual(library_folders.episode_groups(owner), (["Clannad", "Clannad After Story"], False))
+        self.assertEqual(metadata.get_season_metadata_name("Clannad", "Clannad After Story"), "Clannad After Story")
+        with db.db_connection() as conn:
+            self.assertEqual(dict(conn.execute("SELECT relative_path, id FROM library_files WHERE available = 1")), old_ids)
+            self.assertEqual(set(conn.execute("""
+                SELECT s.series_id, f.episode_key FROM library_files f JOIN library_sources s ON s.id = f.source_id
+                WHERE f.available = 1
+            """)), {(first_series, "1:1"), (first_series, "2:1")})
+        first_episode = first.relative_to(owner).as_posix()
+        second_episode = second.relative_to(owner).as_posix()
+        self.assertEqual(watch.load_history_data()["Clannad"]["episode"], second_episode)
+        self.assertEqual(watch.get_episode_watch_status("Clannad", first_episode)["current_seconds"], 30)
+        self.assertEqual(watch.get_episode_watch_status("Clannad", second_episode)["current_seconds"], 45)
+        with patch.object(routes_pages, "get_episode_cache", return_value={"duration": "", "resolution": ""}), \
+             patch.object(routes_pages, "get_season_anilist_info", return_value={}), \
+             patch.object(routes_pages, "render_template", side_effect=lambda _, **context: context):
+            with self.app.test_request_context("/anime/Clannad?season=Clannad%20After%20Story"):
+                detail = routes_pages.anime_detail("Clannad")
+            self.assertEqual(detail["seasons"], [{"name": "Clannad", "label": "1"},
+                                                 {"name": "Clannad After Story", "label": "2"}])
+            self.assertEqual(detail["resume_episode"]["file"], second_episode)
+            with self.app.test_request_context(f"/player/Clannad/{first_episode}"):
+                player = routes_pages.player("Clannad", first_episode)
+            self.assertEqual(player["resume_time"], 30)
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True):
+            with self.app.test_client().get(f"/stream/Clannad/{second_episode}") as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, b"video")
+
+    def test_standalone_named_sequel_prevents_ambiguous_progress_remap(self):
+        standalone = self.add("Standalone/Clannad After Story/Episode 01.mkv")
+        self.add("Watchlist/Clannad/Clannad/Episode 01.mkv")
+        self.add("Watchlist/Clannad/Clannad After Story/Episode 01.mkv")
+        watch.db_save_episode_watch_status("Clannad After Story", standalone.name, {"current_seconds": 45})
+        self.assertEqual(self.scan()["anime_count"], 2)
+        self.assertEqual(scanner.find_anime_path("Clannad After Story"), str(standalone.parent))
+        self.assertEqual(watch.get_episode_watch_status("Clannad After Story", standalone.name)["current_seconds"], 45)
+        self.assertEqual(watch.get_episode_watch_status("Clannad", f"Clannad After Story/{standalone.name}"), {})
 
     def test_last_episode_removed_without_an_observer(self):
         path = self.add("A/AS1/01.mp4")

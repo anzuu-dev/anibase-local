@@ -10,6 +10,9 @@ from anibase.utils import is_shutdown_requested
 
 _IGNORED = {"_unmatched downloads", "@eadir", "$recycle.bin", "system volume information",
             "lost+found", "trailers", "samples", "extras", "featurettes"}
+# Some seasons have their own title on disk. Scope each alias to its series
+# folder so a standalone sequel still has its own catalog entry.
+_NAMED_SEASONS = {"clannad": {"clannad": 1, "clannad after story": 2}}
 _GROUP = re.compile(
     r"(?:s(?:eason)?|musim|cour|part|disc|disk)[ ._-]*[0-9]{1,3}"
     r"|[0-9]{1,3}(?:st|nd|rd|th)[ ._-]+season|第[0-9]{1,3}期"
@@ -22,9 +25,17 @@ def ignored(name):
     return name.startswith(".") or name.casefold() in _IGNORED
 
 
+def named_seasons(parent):
+    return _NAMED_SEASONS.get(parent.casefold(), {})
+
+
+def named_season_number(name, parent):
+    return named_seasons(parent).get(name.casefold())
+
+
 def episode_group(name, parent):
     """A numeric directory alone may be a title such as 86, never assume a season."""
-    if _GROUP.fullmatch(name.strip()):
+    if _GROUP.fullmatch(name.strip()) or named_season_number(name, parent) is not None:
         return True
     if (name.casefold().startswith(parent.casefold()) and len(name) > len(parent)
             and name[len(parent)] in " ._-"):
@@ -72,10 +83,13 @@ def video_files(folder, names):
             yield name
 
 
-def season_sort_key(name):
+def season_sort_key(name, *, title=""):
     label = metadata_season(name) or name
     numbers = re.findall(r"\d+", label)
-    return (int(numbers[-1]) if numbers else 10000, name.casefold())
+    number = named_season_number(label, title)
+    if number is None:
+        number = int(numbers[-1]) if numbers else 10000
+    return number, name.casefold()
 
 
 def episode_groups(path):
@@ -94,7 +108,7 @@ def episode_groups(path):
             if any(video_files(folder, nested)):
                 groups.append(os.path.relpath(folder, path).replace(os.sep, "/"))
             pending.append((folder, name, nested))
-    return sorted(groups, key=season_sort_key), any(video_files(path, entries))
+    return sorted(groups, key=lambda name: season_sort_key(name, title=title)), any(video_files(path, entries))
 
 
 def discover_branch(branch, movie_path, errors, *, deadline=None, inventory=None):
@@ -151,7 +165,7 @@ def safe_to_delete(path):
             if _linked(child):
                 return False
             if os.path.isdir(child):
-                if not episode_group(name, title) or os.path.ismount(child):
+                if named_season_number(name, title) is not None or not episode_group(name, title) or os.path.ismount(child):
                     return False
                 with os.scandir(child) as entries:
                     if any(not entry.is_file(follow_symlinks=False) for entry in entries):

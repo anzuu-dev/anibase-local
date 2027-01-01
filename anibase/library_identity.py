@@ -8,6 +8,7 @@ import stat
 import uuid
 
 from anibase.library_candidates import group_candidates
+from anibase.library_folders import named_season_number
 from anibase.media import parse_episode_identity
 from anibase.utils import open_media_file
 
@@ -51,13 +52,18 @@ def add_source(conn, series_id, root, relative_path):
     return identifier
 
 
-def _source_for(conn, root, relative, group, title, provider_id):
+def _source_for(conn, root, relative, group, title, provider_id, *, previous_source=None):
     row = conn.execute("""
         SELECT id FROM library_sources WHERE root = ? AND relative_path = ? AND group_key = ?
     """, (root, relative, group)).fetchone()
     if row:
         return row[0]
     series = None
+    if previous_source:
+        prior = conn.execute("""
+            SELECT series_id FROM library_sources WHERE root = ? AND relative_path = ? AND group_key = ''
+        """, (root, previous_source)).fetchone()
+        series = prior[0] if prior else None
     if provider_id:
         matches = conn.execute("SELECT id FROM library_series WHERE anilist_id = ?",
                                (provider_id,)).fetchall()
@@ -77,9 +83,10 @@ def _numbered_episode(path, owner):
     identity = parse_episode_identity(path)
     if identity["kind"] != "episode":
         return None, identity["display_name"]
-    season = identity.get("season")
+    parent = os.path.relpath(os.path.dirname(path), owner)
+    named_season = named_season_number(parent.split(os.sep)[0], os.path.basename(owner))
+    season = named_season if named_season is not None else identity.get("season")
     if season is None:
-        parent = os.path.relpath(os.path.dirname(path), owner)
         match = re.search(r"(?i)(?:^|[/\\\\])(?:season|musim|s)[ ._-]*(\d+)(?=$|[/\\\\])", parent)
         if match:
             season = int(match[1])
@@ -248,6 +255,15 @@ def _owner_files(conn, root, owner, paths, container, trusted_roots):
     tag = _ANILIST_TAG.search(title)
     if tag and title[:tag.start()].strip():
         source = _source_for(conn, root, relative, "", title[:tag.start()].strip(), int(tag[1]))
+        _record_files(conn, root, owner, paths, source, trusted_roots)
+        return
+
+    child_folders = {os.path.relpath(path, owner).split(os.sep, 1)[0] for path in paths}
+    named_folders = {name for name in child_folders if named_season_number(name, title) is not None}
+    if named_folders and not container:
+        first = sorted(name for name in named_folders if named_season_number(name, title) == 1)
+        previous_source = f"{relative}/{first[0]}" if len(first) == 1 else None
+        source = _source_for(conn, root, relative, "", title, None, previous_source=previous_source)
         _record_files(conn, root, owner, paths, source, trusted_roots)
         return
 

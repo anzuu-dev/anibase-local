@@ -659,8 +659,9 @@ def anime_detail(anime_name):
     if groups and has_direct:
         seasons.append({"name": "", "label": "Main"})
     for item in groups:
+        number = library_folders.named_season_number(library_folders.metadata_season(item), anime_name)
         short_label = re.sub(r'^season[\s._-]*', '', item, flags=re.IGNORECASE).strip()
-        seasons.append({"name": item, "label": short_label or item})
+        seasons.append({"name": item, "label": str(number) if number is not None else short_label or item})
 
     selected_season = None
     episode_source_path = anime_path
@@ -981,6 +982,11 @@ def player(anime_name, episode):
             resume_time = h_data.get("last_seconds", 0)
     if indexed is not None:
         resume_time = indexed[current_file][1]["current_seconds"]
+    elif (not resume_time and season_name and episodes
+          and library_folders.named_season_number(library_folders.metadata_season(season_name), anime_name) is not None):
+        current = episodes[current_index]
+        if not current["watched"]:
+            resume_time = current["resume_seconds"]
 
     initial_seek_time = None
     raw_start_t = request.args.get("t", "").strip()
