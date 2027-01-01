@@ -178,7 +178,13 @@ Ikuti [aturan v2](../AGENTS.md) dan tinjauan `design-taste-frontend` sesuai §6.
 - Updater memilih aset berdasarkan edisi yang terpasang dan memvalidasi marker, checksum serta executable bit saat ekstraksi Complete. Cache aset edisi lama diabaikan. `release_check.py` memvalidasi manifest pada folder Complete.
 - Pengujian kode menggunakan biner sintetis untuk staging Linux dan Windows, pemulihan proses, benturan port, pemisahan edisi updater dan ekstraksi ZIP Linux. **Belum ada build Complete dengan biner Sonarr/qBittorrent nyata yang dipin pada workspace ini.** Karena itu kriteria startup nyata, restart nyata dan distribusi paket belum dinyatakan lulus. Uji native Windows dilewati; pengujian builder Windows di sini hanya memeriksa staging sintetis.
 
-### Pengujian otomatis yang direncanakan
+### Status implementasi Batch C, 1 Januari 2027
+
+- `POST /api/subscriptions/status` menerima objek JSON dan melaporkan status Sonarr kelolaan. Probe memeriksa versi dan profil Sonarr, lalu merangkum tingkat peringatan dari API kesehatan. Satu probe berjalan pada satu waktu. Status `connected` berarti API Sonarr dapat dihubungi. Kesiapan unduhan memerlukan konfigurasi klien, kualitas, folder dan sumber. [API Sonarr v4.0.20.3014](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/openapi.json)
+- `POST /api/subscriptions/preflight` menerima `library_path` dan `working_path` yang sudah ada. Ia memeriksa root library terdaftar, konflik folder setelah resolusi link, akses tulis, sisa kapasitas dan apakah kedua folder berada pada volume yang sama. Kedua rute dibatasi ke host lokal, memerlukan action token, dan mengembalikan `Cache-Control: no-store`.
+- Regresi terarah di Linux lulus 146 tes, termasuk diagnosis Sonarr, validasi folder, dan lifecycle pendamping Batch B. Diagnosis memakai profil sementara dan HTTP Sonarr tiruan di loopback. Alur konfigurasi qBittorrent, profil kualitas, RSS, aktivasi dari Setup atau Settings, dan penerimaan paket Complete masih terbuka.
+
+### Pengujian otomatis
 
 - Tambah `tests/test_sonarr.py` untuk adapter dan route menggunakan server loopback tiruan, runtime sementara, kredensial sintetis dan permintaan bersamaan. Uji 401/403, 409, 429, 5xx, JSON tak valid, timeout, respons terlalu besar, retry aman dan kegagalan tulis.
 - Perluas pengujian terkait di `test_settings_paths`, `test_external_anime`, `test_season_matching`, `test_data_sync_b3`, `test_watch_history`, `test_ass_subtitles` dan `test_subtitle_improvements`. Simulasikan rename atomik, hardlink, copy antardrive, subtitle yang tiba terlambat, event hilang, root dilepas, restart dan folder ganda. Pastikan subscribe dan impor tidak mengubah progres atau memicu scrobble.

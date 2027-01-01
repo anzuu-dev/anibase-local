@@ -8,10 +8,17 @@ import threading
 from pathlib import Path
 
 from anibase.crypto import decrypt_auth_payload, encrypt_auth_payload
-from anibase.utils import (app_log, atomic_write_json_file, get_application_dir,
-                           get_user_data_dir, popen_hidden_subprocess)
+from anibase.integrations.sonarr import SonarrDiagnosticError, probe_sonarr
+from anibase.utils import (
+    app_log,
+    atomic_write_json_file,
+    get_application_dir,
+    get_user_data_dir,
+    popen_hidden_subprocess,
+)
 
 _LOCK = threading.RLock()
+_SONARR_PROBE_LOCK = threading.Lock()
 _PROCESSES = {}
 _PORTS = {"sonarr": 18982, "qbittorrent": 18981}
 _MONITOR = None
@@ -52,15 +59,52 @@ def _profile_root():
 def _api_key(root):
     path = root / "sonarr-api-key.json"
     if path.exists():
-        payload = decrypt_auth_payload(json.loads(path.read_text(encoding="utf-8")))
-        key = payload.get("api_key")
-        if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
-            raise ValueError("Invalid Sonarr API key")
-        return key
+        return _read_api_key(path)
     key = secrets.token_hex(32)
     atomic_write_json_file(str(path), encrypt_auth_payload({"api_key": key}),
                            "Complete Sonarr API key", private=True)
     return key
+
+
+def _read_api_key(path):
+    payload = decrypt_auth_payload(json.loads(path.read_text(encoding="utf-8")))
+    key = payload.get("api_key")
+    if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+        raise ValueError("Invalid Sonarr API key")
+    return key
+
+
+def sonarr_status():
+    """Inspect the owned, enabled process without starting it or changing its profile."""
+    with _LOCK:
+        try:
+            if complete_bundle() is None:
+                return {"state": "standard"}
+            profile = Path(get_user_data_dir()) / "complete"
+            if not _is_enabled(profile):
+                return {"state": "disabled"}
+            process = _PROCESSES.get("sonarr")
+            if _STOP.is_set() or process is None or process.poll() is not None:
+                return {"state": "stopped"}
+            key = _read_api_key(profile / "sonarr-api-key.json")
+        except (OSError, ValueError):
+            return {"state": "unavailable", "error": "invalid_companion_profile",
+                    "message": "The AniBase Complete companion profile could not be read."}
+
+    if not _SONARR_PROBE_LOCK.acquire(blocking=False):
+        return {"state": "checking"}
+    try:
+        diagnostics = probe_sonarr(_PORTS["sonarr"], key, profile / "sonarr")
+    except SonarrDiagnosticError as error:
+        diagnostics = {"error": error.code, "message": str(error)}
+    finally:
+        _SONARR_PROBE_LOCK.release()
+
+    with _LOCK:
+        if _STOP.is_set() or _PROCESSES.get("sonarr") is not process or process.poll() is not None:
+            return {"state": "stopped"}
+    state = "unavailable" if "error" in diagnostics else "connected"
+    return {"state": state, **diagnostics}
 
 
 def activate(*, legal_notice_accepted=False):

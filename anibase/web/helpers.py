@@ -1268,10 +1268,13 @@ def apply_security_headers(response):
 
 def apply_cache_headers(response):
     """Apply optimized Cache-Control headers for static assets and media."""
+    path = request.path
+    if path.startswith("/api/subscriptions/"):
+        response.headers["Cache-Control"] = "no-store"
+        return response
     if response.status_code < 200 or response.status_code >= 300:
         return response
 
-    path = request.path
     if response.headers.get("X-AniBase-Placeholder") == "1":
         response.headers.pop("X-AniBase-Placeholder", None)
         response.headers["Cache-Control"] = "no-store"
