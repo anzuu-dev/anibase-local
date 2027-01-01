@@ -13,6 +13,7 @@ import subprocess
 from datetime import datetime
 
 from werkzeug.wsgi import ClosingIterator
+from anibase.desktop.subscriptions import uses_managed_subtitles
 from anibase.utils import open_media_file
 from anibase.watch import WatchStorageError
 from anibase.player import PlayerMonitorBusy, launch_tracked_player
@@ -352,6 +353,8 @@ def get_subtitle(anime_name, episode):
         if not (is_sidecar or is_stream):
             abort(400)
         track_id = clean_track
+    elif uses_managed_subtitles(video_path):
+        track_id = api.get_available_subtitle_tracks(video_path, prefer_indonesian=True)["default_track_id"]
 
     vtt_path = api.get_subtitle_vtt_path(anime_name, episode, track_id=track_id)
 
@@ -433,12 +436,17 @@ def get_media_subtitles(anime_name, episode):
         return json_error("episode_not_found", "Episode was not found.", 404)
 
     try:
-        track_info = api.get_available_subtitle_tracks(video_path)
-        response = jsonify({
+        managed_subtitles = uses_managed_subtitles(video_path)
+        track_info = (api.get_available_subtitle_tracks(video_path, prefer_indonesian=True) if managed_subtitles
+                      else api.get_available_subtitle_tracks(video_path))
+        payload = {
             "status": "success",
             "tracks": track_info.get("tracks", []),
             "default_track_id": track_info.get("default_track_id"),
-        })
+        }
+        if managed_subtitles:
+            payload["managed_subtitles"] = True
+        response = jsonify(payload)
         response.headers["Cache-Control"] = "no-cache"
         return response
     except Exception as error:

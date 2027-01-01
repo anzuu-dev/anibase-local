@@ -7,7 +7,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/external-anime.css', v='14') }}">
 {% if subscription_detail %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='2') }}">
 {% endif %}
 {% if anime.banner or anime.poster %}
 <link rel="preload" as="image" href="{{ anime.banner or anime.poster }}" fetchpriority="high">
@@ -381,6 +381,6 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/external-anime.js', v='3') }}" defer></script>
 {% if subscription_detail %}
-<script src="{{ url_for('static', filename='js/subscriptions.js', v='1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/subscriptions.js', v='2') }}" defer></script>
 {% endif %}
 {% endblock %}

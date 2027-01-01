@@ -53,6 +53,20 @@ class AssSubtitleTests(unittest.TestCase):
     def assets(self):
         return main.get_ass_subtitle_assets(str(self.video), str(self.cache))
 
+    def test_complete_prefers_full_indonesian_then_english_across_sources(self):
+        (self.root / 'Episode.srt').write_text('unlabeled')
+        (self.root / 'Episode.ind.forced.ass').write_text(ASS_FIXTURE)
+        self.streams = [
+            {'index': 1, 'codec_name': 'subrip', 'tags': {'language': 'jpn'}, 'disposition': {'default': 1}},
+            {'index': 2, 'codec_name': 'ass', 'tags': {'language': 'eng'}},
+        ]
+        with patch.object(main, 'run_hidden_subprocess', side_effect=self.probe):
+            self.assertEqual(main.get_available_subtitle_tracks(str(self.video), prefer_indonesian=True)
+                             ['default_track_id'], '0:2')
+            self.streams.append({'index': 3, 'codec_name': 'ass', 'tags': {'language': 'und', 'title': 'Bahasa Indonesia'}})
+            self.assertEqual(main.get_available_subtitle_tracks(str(self.video), prefer_indonesian=True)
+                             ['default_track_id'], '0:3')
+
     def test_original_coordinates_layers_and_safe_font_names_are_preserved(self):
         with patch.object(main, 'run_hidden_subprocess', side_effect=self.probe), \
              patch.object(main, 'run_ffmpeg_command', side_effect=self.convert), \

@@ -69,6 +69,8 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.posts = 0
         self.lose_response = False
         self.refresh_pending = False
+        self.imported_files = []
+        self.queue = []
         self.episodes = [
             {"id": season * 10 + number, "episodeNumber": number, "seriesId": 8,
              "seasonNumber": season, "airDateUtc": date, "monitored": False}
@@ -129,10 +131,59 @@ class SubscriptionFlowTests(unittest.TestCase):
                 if row["id"] in data["episodeIds"]:
                     row["monitored"] = data["monitored"]
             return
+        if endpoint == "episodefile":
+            return self.imported_files
+        if endpoint == "queue":
+            self.assertEqual(query["seriesIds"], 8)
+            return {"records": self.queue}
         self.fail(f"Unexpected Sonarr operation {method} {endpoint}")
 
     def monitored(self):
         return [row["id"] for row in self.episodes if row["monitored"]]
+
+    def test_import_status_requires_a_complete_file_for_the_subscribed_episode(self):
+        self.assertEqual(subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})["state"],
+                         "active")
+        folder = self.library / "Example Show [42001]"
+        relative = Path("Season 01/Example Show - S01E02.mkv")
+        self.queue = [{"seriesId": 8, "episodeId": 22, "sizeleft": 8}]
+        with patch.object(subscriptions, "get_user_data_dir", return_value=self.profile.parent), \
+             patch.object(subscriptions, "_read", return_value=subscriptions._read(self.profile)), \
+             patch.object(subscriptions, "find_anime_path", return_value=str(folder)):
+            def read_status():
+                return subscriptions.status(source(), include_import=True)["import_status"]
+
+            self.assertEqual(read_status(), {"state": "waiting"})
+            self.queue.append({"seriesId": 8, "episodeId": 12, "sizeleft": 8})
+            self.assertEqual(read_status(), {"state": "queued", "episode": 2})
+            self.queue[-1]["sizeleft"] = 0
+            self.assertEqual(read_status(), {"state": "importing", "episode": 2})
+            episode = next(row for row in self.episodes if row["id"] == 12)
+            episode.update(hasFile=True, episodeFileId=5)
+            self.imported_files = [{"seriesId": 8, "seasonNumber": 1, "id": 5, "size": 5,
+                                    "relativePath": relative.as_posix(), "dateAdded": "2099-01-01T00:00:00Z"}]
+            (folder / relative.parent).mkdir(parents=True)
+            (folder / relative).write_bytes(b"xx")
+            self.assertEqual(read_status()["state"], "importing")
+            (folder / relative).write_bytes(b"video")
+            self.assertEqual(read_status(), {"state": "available", "episode": 2,
+                                             "anime_name": folder.name, "episode_path": relative.as_posix()})
+            self.imported_files[0]["relativePath"] = "../Example Show - S01E02.mkv"
+            self.assertEqual(read_status()["state"], "importing")
+
+    def test_import_status_after_restart_uses_saved_file_and_link(self):
+        folder = self.library / "Show"
+        season = folder / "Season 01"
+        season.mkdir(parents=True)
+        path = season / "Show - S01E01.mkv"
+        path.write_bytes(b"video")
+        profile = self.profile / "complete"
+        profile.mkdir()
+        subscriptions._save(profile, [dict(keys=["anilist:41"], path=str(folder), title="Show",
+                                           phase="inactive", tvdb_id=42001, series_id=8, season=1)])
+        with patch.object(subscriptions, "get_user_data_dir", return_value=str(self.profile)):
+            self.assertTrue(subscriptions.uses_managed_subtitles(path))
+            self.assertFalse(subscriptions.uses_managed_subtitles(folder / "Season 02" / path.name))
 
     def test_lost_post_response_is_recovered_with_no_duplicate(self):
         self.refresh_pending = self.lose_response = True

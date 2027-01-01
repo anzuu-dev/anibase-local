@@ -1262,12 +1262,9 @@ function toggleSubtitlesShortcut() {
             disableSubtitles();
             showScreenshotToast('Subtitles: Off', { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M7 15h4M15 15h2M7 11h2M13 11h4"></path></svg>', duration: 1500 });
         } else {
-            const preferredLang = typeof getPreferredSubtitleLang === 'function' ? getPreferredSubtitleLang() : null;
-            const track = (preferredLang && availableSubtitleTracks.find(t => normalizeSubtitleLanguage(t.language) === preferredLang)) ||
-                          availableSubtitleTracks.find(t => t.is_default) ||
-                          availableSubtitleTracks[0];
+            const track = preferredSubtitleTrack();
             if (track && typeof selectSubtitleTrack === 'function') {
-                selectSubtitleTrack(track.id, track.language);
+                selectSubtitleTrack(track.id, track.language, false);
                 showScreenshotToast(`Subtitles: ${track.title || track.language || 'On'}`, { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M7 15h4M15 15h2M7 11h2M13 11h4"></path></svg>', duration: 1500 });
             } else {
                 player.toggleCaptions();
@@ -1948,13 +1945,7 @@ function switchEpisode(episodePath, options = {}) {
     if (isSubtitleExplicitlyDisabled()) {
         disableSubtitles();
     } else {
-        const preferredLang = getPreferredSubtitleLang();
-        let targetTrackId = null;
-        if (preferredLang && availableSubtitleTracks?.length) {
-            const matched = availableSubtitleTracks.find(t => normalizeSubtitleLanguage(t.language) === preferredLang);
-            if (matched) targetTrackId = matched.id;
-        }
-        replaceSubtitleTrack(getSubtitleUrl(episodePath, targetTrackId));
+        replaceSubtitleTrack(getSubtitleUrl(episodePath));
     }
     fetchSubtitleTracks(episodePath);
     fetchSkipTimes(episodePath);
@@ -2319,6 +2310,8 @@ const subtitlePickerMenu = document.getElementById('playerSubtitleMenu');
 let availableSubtitleTracks = [];
 let currentSubtitleTrackId = null;
 let subtitleFetchController = null;
+let defaultSubtitleTrackId = null;
+let managedSubtitleTracks = false;
 
 function isSubtitleExplicitlyDisabled() {
     return window.PLAYER_DEFAULT_SUB === 'off';
@@ -2333,6 +2326,16 @@ function normalizeSubtitleLanguage(language) {
 
 function getPreferredSubtitleLang() {
     return normalizeSubtitleLanguage(localStorage.getItem('anibase_preferred_subtitle_lang') || window.PLAYER_DEFAULT_SUB || 'ind');
+}
+
+function preferredSubtitleTrack() {
+    const configuredLang = normalizeSubtitleLanguage(window.PLAYER_DEFAULT_SUB);
+    const preferredLang = managedSubtitleTracks && (!configuredLang || configuredLang === 'id')
+        ? normalizeSubtitleLanguage(localStorage.getItem('anibase_preferred_subtitle_lang'))
+        : getPreferredSubtitleLang();
+    return (preferredLang && availableSubtitleTracks.find(track => normalizeSubtitleLanguage(track.language) === preferredLang))
+        || availableSubtitleTracks.find(track => track.id === defaultSubtitleTrackId || track.is_default)
+        || availableSubtitleTracks[0];
 }
 
 function updateSubtitlePickerButton(label) {
@@ -2465,7 +2468,11 @@ function selectSubtitleTrack(trackId, trackLang = null, persistPreference = true
 
 async function fetchSubtitleTracks(episodePath) {
     subtitleFetchController?.abort();
-    subtitleFetchController = new AbortController();
+    const controller = new AbortController();
+    subtitleFetchController = controller;
+    availableSubtitleTracks = [];
+    defaultSubtitleTrackId = null;
+    managedSubtitleTracks = false;
 
     if (subtitlePickerMenu) {
         subtitlePickerMenu.innerHTML = '<div class="player-sub-loading">Loading subtitles...</div>';
@@ -2473,12 +2480,14 @@ async function fetchSubtitleTracks(episodePath) {
 
     try {
         const url = getSubtitlesListUrl(episodePath);
-        const response = await fetch(url, { signal: subtitleFetchController.signal });
+        const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error('Subtitles endpoint failed');
         const data = await response.json();
-        
+        if (controller.signal.aborted) return;
+
         availableSubtitleTracks = Array.isArray(data.tracks) ? data.tracks : [];
-        const defaultTrackId = data.default_track_id;
+        defaultSubtitleTrackId = data.default_track_id;
+        managedSubtitleTracks = data.managed_subtitles === true;
 
         if (availableSubtitleTracks.length === 0) {
             currentSubtitleTrackId = null;
@@ -2492,19 +2501,7 @@ async function fetchSubtitleTracks(episodePath) {
             return;
         }
 
-        const preferredLang = getPreferredSubtitleLang();
-        let targetTrack = null;
-
-        if (preferredLang) {
-            targetTrack = availableSubtitleTracks.find(t => normalizeSubtitleLanguage(t.language) === preferredLang);
-        }
-        if (!targetTrack && defaultTrackId) {
-            targetTrack = availableSubtitleTracks.find(t => t.id === defaultTrackId);
-        }
-        if (!targetTrack) {
-            targetTrack = availableSubtitleTracks[0];
-        }
-
+        const targetTrack = preferredSubtitleTrack();
         if (targetTrack) {
             selectSubtitleTrack(targetTrack.id, targetTrack.language, false);
         }

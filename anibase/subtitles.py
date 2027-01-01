@@ -184,32 +184,20 @@ def clean_generated_subtitle_vtt(vtt_path):
     return len(seen_cues)
 
 
+_INDONESIAN_CODES = {'id', 'ind', 'indonesian', 'id-id'}
+_ENGLISH_CODES = {'en', 'eng', 'english', 'en-us', 'en-gb'}
+_PARTIAL_SIDECAR_TAGS = {'forced', 'signs', 'songs', 'karaoke'}
+_SIDECAR_TAGS = _INDONESIAN_CODES | _ENGLISH_CODES | _PARTIAL_SIDECAR_TAGS | {'default', 'sdh', 'full'}
+
+
 def find_external_subtitle(video_path):
     """Only accept same-episode sidecars, never another episode's subtitle."""
-    folder = os.path.dirname(os.path.abspath(video_path))
-    stem = os.path.splitext(os.path.basename(video_path))[0].casefold()
-    candidates = []
-    try:
-        filenames = sorted(os.listdir(folder))
-    except OSError:
+    sidecars = find_all_external_subtitles(video_path)
+    if not sidecars:
         return None
-    for name in filenames:
-        base, ext = os.path.splitext(name)
-        if ext.casefold() not in {'.ass', '.ssa', '.srt', '.vtt'}:
-            continue
-        base = base.casefold()
-        if base != stem and not base.startswith(stem + '.'):
-            continue
-        suffix = base[len(stem):].strip('.')
-        tokens = set(suffix.split('.')) if suffix else set()
-        if tokens - {'id', 'ind', 'indonesian', 'en', 'eng', 'english', 'default', 'forced', 'sdh', 'full'}:
-            continue
-        path = os.path.join(folder, name)
-        if not os.path.isfile(path) or not is_resolved_path_inside(os.path.realpath(folder), os.path.realpath(path)):
-            continue
-        rank = (bool('forced' in tokens), 0 if tokens & {'id', 'ind', 'indonesian'} else 1 if not tokens else 2, name)
-        candidates.append((rank, path))
-    return min(candidates)[1] if candidates else None
+    return min(sidecars, key=lambda row: (bool(_PARTIAL_SIDECAR_TAGS & row['tokens']),
+                                          0 if row['language'] == 'id' else 2 if row['tokens'] else 1,
+                                          row['name']))['path']
 
 
 def find_all_external_subtitles(video_path):
@@ -234,13 +222,13 @@ def find_all_external_subtitles(video_path):
             continue
         suffix = base_clean[len(stem):].strip('.')
         tokens = set(suffix.split('.')) if suffix else set()
-        if tokens - {'id', 'ind', 'indonesian', 'en', 'eng', 'english', 'default', 'forced', 'sdh', 'full'}:
+        if tokens - _SIDECAR_TAGS:
             continue
 
         lang = 'und'
-        if tokens & {'id', 'ind', 'indonesian'}:
+        if tokens & _INDONESIAN_CODES:
             lang = 'id'
-        elif tokens & {'en', 'eng', 'english'}:
+        elif tokens & _ENGLISH_CODES:
             lang = 'en'
 
         candidates.append({
@@ -277,9 +265,10 @@ def select_subtitle_stream(video_path, streams=None, details=False):
     return f"0:{selected['index']}"
 
 
-def get_available_subtitle_tracks(video_path):
+def get_available_subtitle_tracks(video_path, *, prefer_indonesian=False):
     """Enumerate external sidecars and supported embedded subtitle streams."""
     tracks = []
+    ranks = {}
 
     # 1. External sidecars
     sidecars = find_all_external_subtitles(video_path)
@@ -293,8 +282,10 @@ def get_available_subtitle_tracks(video_path):
         if 'forced' in tokens:
             title += " [Forced]"
 
+        track_id = f"sidecar:{name}"
+        ranks[track_id] = (bool(_PARTIAL_SIDECAR_TAGS & tokens), {'id': 0, 'en': 1}.get(lang, 2), False, False)
         tracks.append({
-            'id': f"sidecar:{name}",
+            'id': track_id,
             'title': title,
             'language': lang,
             'format': fmt,
@@ -328,6 +319,13 @@ def get_available_subtitle_tracks(video_path):
         disposition = s.get('disposition') or {}
         lang_raw = str(tags.get('language', '')).lower().strip()
         raw_title = str(tags.get('title', '')).strip()
+        if prefer_indonesian:
+            lang_raw = re.split(r'[-_]', lang_raw, maxsplit=1)[0]
+            if lang_raw in {'', 'und'}:
+                if re.search(r'\b(?:indonesian|bahasa indonesia)\b', raw_title, re.I):
+                    lang_raw = 'id'
+                elif re.search(r'\benglish\b', raw_title, re.I):
+                    lang_raw = 'en'
 
         if lang_raw in {'id', 'ind', 'in', 'indonesian'}:
             lang = 'id'
@@ -354,8 +352,11 @@ def get_available_subtitle_tracks(video_path):
         else:
             display_title = f"Track {idx} ({codec.upper()})"
 
+        track_id = f"0:{idx}"
+        partial = bool(disposition.get('forced') or re.search(r'\b(signs?|songs?|karaoke)\b', raw_title, re.I))
+        ranks[track_id] = (partial, {'id': 0, 'en': 1}.get(lang, 2), True, not disposition.get('default'))
         tracks.append({
-            'id': f"0:{idx}",
+            'id': track_id,
             'title': display_title,
             'language': lang,
             'format': codec,
@@ -364,14 +365,17 @@ def get_available_subtitle_tracks(video_path):
         })
 
     # 3. Default track matching
-    external_default = find_external_subtitle(video_path)
     default_track_id = None
-    if external_default:
-        default_track_id = f"sidecar:{os.path.basename(external_default)}"
+    if prefer_indonesian:
+        tracks.sort(key=lambda track: ranks[track['id']])
     else:
-        selected = select_subtitle_stream(video_path, streams=streams, details=True)
-        if selected and isinstance(selected.get('index'), int):
-            default_track_id = f"0:{selected['index']}"
+        external_default = find_external_subtitle(video_path)
+        if external_default:
+            default_track_id = f"sidecar:{os.path.basename(external_default)}"
+        else:
+            selected = select_subtitle_stream(video_path, streams=streams, details=True)
+            if selected and isinstance(selected.get('index'), int):
+                default_track_id = f"0:{selected['index']}"
 
     if not default_track_id and tracks:
         default_track_id = tracks[0]['id']

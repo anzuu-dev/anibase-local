@@ -18,9 +18,11 @@ from anibase.integrations.qbittorrent import (
     configure_qbittorrent,
 )
 from anibase.integrations.sonarr import (
+    RELEASE_PROFILE_REVISION,
     SonarrDiagnosticError,
     configure_sonarr,
     probe_sonarr,
+    update_release_profile,
 )
 from anibase.settings import get_settings_library_paths, load_settings
 from anibase.utils import (
@@ -191,12 +193,38 @@ def resume_pending_setup(profile):
         saved = _read_state(profile)
     except CompleteConfigurationError:
         return
-    if saved and not saved.get("configured"):
+    if saved and (not saved.get("configured") or saved.get("release_profile_revision") != RELEASE_PROFILE_REVISION):
         with _LOCK:
             if _RESUME_ATTEMPTED:
                 return
             _RESUME_ATTEMPTED = True
-        request_setup(saved["options"])
+        queued = (_enqueue(_upgrade_release_profile, (profile,), "setting_up") if saved.get("configured")
+                  else request_setup(saved["options"]))
+        if not queued:
+            with _LOCK:
+                _RESUME_ATTEMPTED = False
+
+
+def _upgrade_release_profile(profile):
+    try:
+        _set_progress("setting_up", "Updating the Sonarr subtitle preferences…")
+        saved = _read_state(profile)
+        if saved.get("release_profile_revision") != RELEASE_PROFILE_REVISION:
+            identifier = saved.get("resources", {}).get("quality_profile_id")
+            if type(identifier) is not int or identifier <= 0:
+                raise CompleteConfigurationError("The saved Sonarr quality profile is missing. Retry setup in Settings.")
+            sonarr_profile, port, key = companions.sonarr_connection()
+            deadline = time.monotonic() + 35
+            _wait_for_sonarr(port, key, sonarr_profile, min(deadline, time.monotonic() + 20))
+            update_release_profile(port, key, sonarr_profile, identifier, deadline)
+            saved["release_profile_revision"] = RELEASE_PROFILE_REVISION
+            _write_state(profile, saved)
+        _set_progress("configured")
+    except (CompleteConfigurationError, SonarrDiagnosticError) as error:
+        _set_progress("error", str(error))
+    except Exception:
+        app_log("Could not update the managed Sonarr release profile.", "WARN")
+        _set_progress("error", "Could not update the Sonarr subtitle preferences. Retry setup in Settings.")
 
 
 def _verified_feed(value):
@@ -287,6 +315,7 @@ def _configure(options):
         if is_shutdown_requested() or not companions.companions_running():
             raise CompleteConfigurationError("Setup was interrupted. Start the managed services and retry.")
         state["configured"] = True
+        state["release_profile_revision"] = RELEASE_PROFILE_REVISION
         _write_state(profile, state)
         _set_progress("configured")
     except (CompleteConfigurationError, CompletePathError, companions.CompanionSetupError,

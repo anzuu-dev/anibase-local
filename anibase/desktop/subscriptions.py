@@ -246,18 +246,96 @@ def _reconcile(call, profile, links, link, series):
     return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
 
 
-def status(source):
+def _import_status(call, link, series_id, library_path):
+    root = Path(library_path)
+    folder = Path(link["path"])
+    if not root.is_dir() or folder.parent != root or folder.resolve() != folder:
+        return {"state": "library_unavailable"}
+
+    since = datetime.fromisoformat(link["since"])
+    episodes = {row["id"]: row for row in _episodes(call, series_id, link["season"])
+                if type(row.get("id")) is int and type(row.get("episodeNumber")) is int and _future(row, since)}
+    with_file = sorted((row for row in episodes.values() if row.get("hasFile") is True
+                        and type(row.get("episodeFileId")) is int and row["episodeFileId"] > 0),
+                       key=lambda row: row["episodeNumber"], reverse=True)[:24]
+    available = None
+    if with_file:
+        identifiers = sorted({row["episodeFileId"] for row in with_file})
+        files = {row.get("id"): row for row in _records(call("episodefile", query={
+            "episodeFileIds": identifiers,
+        })) if type(row.get("id")) is int}
+        for episode in with_file:
+            file = files.get(episode["episodeFileId"])
+            if not file or file.get("seriesId") != series_id or file.get("seasonNumber") != link["season"]:
+                continue
+            try:
+                added = datetime.fromisoformat(file["dateAdded"].replace("Z", "+00:00"))
+                relative = Path(file["relativePath"])
+                path = folder / relative
+                actual_folder = find_anime_path(folder.name)
+                if (added >= since and len(relative.parts) == 2
+                        and relative.parts[0] == f'Season {link["season"]:02d}'
+                        and path.suffix.lower() in VIDEO_EXTENSIONS and path.resolve() == path
+                        and path.is_file() and type(file.get("size")) is int and file["size"] > 0
+                        and path.stat().st_size == file["size"]
+                        and actual_folder and Path(actual_folder).resolve() == folder):
+                    available = {"state": "available", "episode": episode["episodeNumber"],
+                                 "anime_name": folder.name, "episode_path": relative.as_posix()}
+                    break
+            except (KeyError, TypeError, AttributeError, ValueError, OSError, RuntimeError):
+                continue
+
+    try:
+        queue = call("queue", query={"seriesIds": series_id, "pageSize": 50})
+        if not isinstance(queue, dict):
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+        for row in _records(queue.get("records")):
+            episode = episodes.get(row["episodeId"]) if type(row.get("episodeId")) is int else None
+            if row.get("seriesId") == series_id and episode and (
+                not available or episode["episodeNumber"] > available["episode"]
+            ):
+                state = "importing" if row.get("sizeleft") == 0 else "queued"
+                result = {"state": state, "episode": episode["episodeNumber"]}
+                if available:
+                    result["latest_available"] = available
+                return result
+    except SonarrDiagnosticError:
+        if not available:
+            raise
+    return available or {"state": "waiting"}
+
+
+def status(source, *, include_import=False):
     profile = Path(get_user_data_dir()) / "complete"
     link = _link_for(_read(profile), source)
     if not link or link["phase"] != "active":
         return _show(link) if link else {"state": "idle"}
-    with subscription_operation() as (_, _, connection), series_api(*connection) as call:
+    with subscription_operation() as (_, config, connection), series_api(*connection) as call:
         series = _existing(call, link["tvdb_id"])
         if not series:
             return _show(link, "needs_attention")
-        _owned(series, link)
+        identifier = _owned(series, link)
         monitored = series.get("monitored") and _season_flags(series).get(link["season"])
-        return _show(link, "active" if monitored else "needs_attention")
+        result = _show(link, "active" if monitored else "needs_attention")
+        if monitored and include_import:
+            library_path = config.get("options", {}).get("library_path")
+            if isinstance(library_path, str) and library_path and link.get("since"):
+                try:
+                    result["import_status"] = _import_status(call, link, identifier, library_path)
+                except (SonarrDiagnosticError, OSError, ValueError, RuntimeError):
+                    result["import_status"] = {"state": "unavailable"}
+        return result
+
+
+def uses_managed_subtitles(video_path):
+    """Match the exact local series and season saved for a Complete subscription."""
+    path = Path(video_path)
+    profile = Path(get_user_data_dir()) / "complete"
+    try:
+        return any(path.parent.name == f'Season {link["season"]:02d}' and Path(link["path"]) == path.parent.parent
+                   for link in _read(profile) if link.get("series_id"))
+    except SubscriptionError:
+        return False
 
 
 def lookup(source, query=""):

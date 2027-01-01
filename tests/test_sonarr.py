@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -20,7 +21,9 @@ from anibase.integrations.qbittorrent import (
     configure_qbittorrent,
 )
 from anibase.integrations.sonarr import (
+    RELEASE_PROFILE_REVISION,
     SonarrDiagnosticError,
+    _RELEASE_FORMATS,
     _configuration_matches,
     probe_sonarr,
 )
@@ -75,6 +78,15 @@ class SonarrDiagnosticsTests(unittest.TestCase):
         self.assertTrue(_configuration_matches(stored, expected))
         stored["fields"][1] = {"name": "host", "value": "********"}
         self.assertFalse(_configuration_matches(stored, expected))
+
+    def test_release_title_scores_indonesian_then_english_and_keeps_unlabeled_fallback(self):
+        def score(title, resolution):
+            return sum(points for _, implementation, value, points in _RELEASE_FORMATS
+                       if (resolution == value if implementation == "ResolutionSpecification" else re.search(value, title)))
+
+        self.assertGreater(score("Show S01E01 720p SubIndo", 720), score("Show S01E01 1080p EngSub", 1080))
+        self.assertGreater(score("Show S01E01 720p English Subs", 720), score("Show S01E01 1080p", 1080))
+        self.assertEqual(score("Show S01E01 720p English Audio", 720), 0)
 
     def test_checks_identity_and_health_over_loopback(self):
         checks = [{"type": "warning", "message": "private diagnostic"}, {"type": "error"}]
@@ -304,6 +316,28 @@ class CompleteSetupTests(unittest.TestCase):
             self.assertEqual(qbit.call_count, 2)
             self.assertTrue((self.working / "complete").is_dir())
             self.assertTrue((self.working / "incomplete").is_dir())
+
+    def test_existing_profile_upgrades_in_background_and_preserves_configuration(self):
+        from time import monotonic
+
+        profile = self.base / "complete"
+        profile.mkdir()
+        saved = {"schema": 1, "options": {"rss_url": "https://example.com/feed"}, "configured": True,
+                 "revision": 3, "resources": {"quality_profile_id": 7, "download_client_id": 9}}
+        configuration._write_state(profile, saved)
+        with patch.object(configuration, "_STATE", {"state": "idle", "message": ""}), \
+             patch.object(configuration, "_RESUME_ATTEMPTED", False), \
+             patch.object(companions, "sonarr_connection", return_value=(profile / "sonarr", 18982, _KEY)), \
+             patch.object(configuration, "_wait_for_sonarr"), \
+             patch.object(configuration, "update_release_profile") as update, \
+             patch.object(configuration, "configure_sonarr") as full_setup:
+            configuration.resume_pending_setup(profile)
+            self.assertTrue(join_background_jobs(monotonic() + 4))
+            self.assertEqual(configuration._read_state(profile), {**saved, "release_profile_revision": RELEASE_PROFILE_REVISION})
+            self.assertEqual(update.call_args.args[:4], (18982, _KEY, profile / "sonarr", 7))
+            full_setup.assert_not_called()
+            configuration.resume_pending_setup(profile)
+            self.assertEqual(update.call_count, 1)
 
     def test_qbittorrent_reuses_migrated_secure_profile(self):
         profile = self.base / "qbittorrent"

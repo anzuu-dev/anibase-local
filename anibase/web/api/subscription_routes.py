@@ -1,6 +1,6 @@
 """Host-only setup diagnostics for AniBase Complete."""
 
-from flask import jsonify
+from flask import jsonify, url_for
 from itsdangerous import BadData
 
 from anibase.desktop import subscriptions
@@ -120,10 +120,19 @@ def _detail_operation(operation, body):
         elif operation == "unsubscribe":
             result = subscriptions.unsubscribe(source)
         else:
+            include_import = body.get("include_import", False)
+            if type(include_import) is not bool:
+                raise ValueError("Invalid import status request")
             setup = configuration_status()
             if setup["state"] != "configured":
                 return jsonify(ok=True, state="disabled", message=setup["message"] or "Enable Automatic Downloads in Settings.")
-            result = subscriptions.status(source)
+            result = subscriptions.status(source, include_import=include_import)
+            imported = result.get("import_status")
+            if imported:
+                available = imported if imported["state"] == "available" else imported.get("latest_available")
+                if available:
+                    available["play_url"] = url_for("player", anime_name=available.pop("anime_name"),
+                                                    episode=available.pop("episode_path"))
         return jsonify(ok=True, **result)
     except (BadData, ValueError):
         return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)

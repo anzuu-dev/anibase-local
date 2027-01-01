@@ -15,6 +15,24 @@ _MAX_RESPONSE_BYTES = 256 * 1024
 _TIMEOUT = (1, 3)
 _PASSWORD_MASK = "********"
 _HEALTH_LEVELS = ("ok", "notice", "warning", "error")
+RELEASE_PROFILE_REVISION = 1
+_HD_GROUP_ID = 1000
+_PROFILE_NAME = "AniBase Complete 1080p / 720p"
+_SUBTITLE_LABEL = r"(?:sub(?:title)?s?|hardsub|softsub)"
+_RELEASE_SEPARATOR = r"[ ._\-]*"
+
+
+def _subtitle_release_pattern(language):
+    return rf"(?i)\b(?:{_SUBTITLE_LABEL}{_RELEASE_SEPARATOR}{language}|{language}{_RELEASE_SEPARATOR}{_SUBTITLE_LABEL})\b"
+
+
+_RELEASE_FORMATS = (
+    ("AniBase Indonesian Subtitles", "ReleaseTitleSpecification",
+     _subtitle_release_pattern(r"(?:indo(?:nesian)?|bahasa(?:[ ._\-]+indonesia)?|id|ind)"), 100),
+    ("AniBase English Subtitles", "ReleaseTitleSpecification",
+     _subtitle_release_pattern(r"(?:english|eng|en)"), 10),
+    ("AniBase 1080p", "ResolutionSpecification", 1080, 1),
+)
 _ERROR_MESSAGES = {
     "sonarr_unreachable": "The managed Sonarr service is not responding.",
     "sonarr_auth_failed": "The managed Sonarr service rejected its API key.",
@@ -125,7 +143,7 @@ def series_api(port, api_key, profile):
     deadline = time.monotonic() + 25
     with _session(api_key) as session:
         def call(path, *, query=None, method="GET", data=None):
-            suffix = "?" + urlencode(query) if query else ""
+            suffix = "?" + urlencode(query, doseq=True) if query else ""
             return _exchange(session, f"{origin}/{path}{suffix}", method=method, data=data,
                              deadline=deadline, expect_json=method == "GET", response_limit=2 * 1024 * 1024)
 
@@ -169,7 +187,7 @@ def _provider_payload(schema, implementation, fields, **options):
     }
 
 
-def _quality_profile(schema):
+def _quality_profile(schema, scores):
     if not isinstance(schema, dict):
         raise SonarrDiagnosticError("sonarr_invalid_response")
     items = []
@@ -187,16 +205,20 @@ def _quality_profile(schema):
         (allowed[resolution] if enabled else disabled).append(row)
     if not all(allowed.values()):
         raise SonarrDiagnosticError("sonarr_invalid_response")
+    formats = _records(schema.get("formatItems"))
+    if not scores.keys() <= {row.get("format") for row in formats}:
+        raise SonarrDiagnosticError("sonarr_invalid_response")
     return {
-        **schema, "name": "AniBase Complete 1080p / 720p", "upgradeAllowed": False,
-        "cutoff": _record_id(allowed[1080][-1]["quality"]),
-        "items": disabled + allowed[720] + allowed[1080],
+        **schema, "name": _PROFILE_NAME, "upgradeAllowed": False,
+        "cutoff": _HD_GROUP_ID, "minFormatScore": 0,
+        "items": disabled + [{"id": _HD_GROUP_ID, "name": "AniBase HD", "quality": None,
+                              "items": allowed[720] + allowed[1080], "allowed": True}],
+        "formatItems": [{**row, "score": scores.get(row["format"], 0)} for row in formats],
     }
 
 
-def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_username,
-                     qbit_password, category, deadline, record_progress):
-    """Reconcile owned entries. An uncertain write is discovered by the next attempt."""
+@contextmanager
+def _configuration_api(port, api_key, deadline):
     origin = _origin(port)
     with _session(api_key) as session:
         def call(path, *, method="GET", data=None, expect_json=True):
@@ -226,17 +248,60 @@ def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_u
                 raise SonarrDiagnosticError("sonarr_invalid_response")
             return identifier
 
-        def update_config(path, changes):
-            current = call(path)
-            if not isinstance(current, dict):
-                raise SonarrDiagnosticError("sonarr_invalid_response")
-            identifier = _record_id(current)
-            if any(current.get(key) != value for key, value in changes.items()):
-                call(f"{path}/{identifier}", method="PUT", data={**current, **changes}, expect_json=False)
-                confirmed = call(f"{path}/{identifier}")
-                if not isinstance(confirmed, dict) or not _configuration_matches(confirmed, changes):
-                    raise SonarrDiagnosticError("sonarr_invalid_response")
+        yield call, upsert
 
+
+def _release_profile(call, upsert, profile_id=None):
+    current = _one(_records(call("qualityprofile")), "name", _PROFILE_NAME)
+    if profile_id is not None and (current is None or _record_id(current) != profile_id):
+        raise SonarrDiagnosticError("sonarr_setup_conflict")
+
+    templates = _records(call("customformat/schema"))
+    existing = _records(call("customformat"))
+    scores = {}
+    for name, implementation, value, score in _RELEASE_FORMATS:
+        template = _one(templates, "implementation", implementation)
+        if template is None or _one(_records(template.get("fields")), "name", "value") is None:
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+        specification = {
+            **template, "name": name, "negate": False, "required": True,
+            "fields": [{**field, "value": value} if field["name"] == "value" else field
+                       for field in template["fields"]],
+        }
+        found = _one(existing, "name", name)
+        if found is not None:
+            found = call(f"customformat/{_record_id(found)}")
+        identifier = upsert("customformat", {"name": name, "includeCustomFormatWhenRenaming": False,
+                                             "specifications": [specification]}, found)
+        scores[identifier] = score
+
+    quality = _quality_profile(call("qualityprofile/schema"), scores)
+    quality.pop("id", None)
+    return upsert("qualityprofile", quality, current)
+
+
+def _update_configuration(call, path, changes):
+    current = call(path)
+    identifier = _record_id(current)
+    if any(current.get(key) != value for key, value in changes.items()):
+        call(f"{path}/{identifier}", method="PUT", data={**current, **changes}, expect_json=False)
+        confirmed = call(f"{path}/{identifier}")
+        if not isinstance(confirmed, dict) or not _configuration_matches(confirmed, changes):
+            raise SonarrDiagnosticError("sonarr_invalid_response")
+
+
+def update_release_profile(port, api_key, profile, profile_id, deadline):
+    """Upgrade an installed Complete profile in place, preserving its series assignments."""
+    with _configuration_api(port, api_key, deadline) as (call, upsert):
+        _verify_identity(call("system/status"), profile)
+        _release_profile(call, upsert, profile_id)
+        _update_configuration(call, "config/mediamanagement", {"downloadPropersAndRepacks": "doNotPrefer"})
+
+
+def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_username,
+                     qbit_password, category, deadline, record_progress):
+    """Reconcile owned entries. An uncertain write is discovered by the next attempt."""
+    with _configuration_api(port, api_key, deadline) as (call, upsert):
         version = _verify_identity(call("system/status"), profile)
         library = Path(folders["library_path"])
         roots = _records(call("rootfolder"))
@@ -249,21 +314,19 @@ def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_u
             raise SonarrDiagnosticError("sonarr_setup_conflict")
         record_progress("root_folder_id", root_id)
 
-        quality = _quality_profile(call("qualityprofile/schema"))
-        quality.pop("id", None)
-        current = _one(_records(call("qualityprofile")), "name", quality["name"])
-        record_progress("quality_profile_id", upsert("qualityprofile", quality, current))
+        record_progress("quality_profile_id", _release_profile(call, upsert))
 
-        update_config("config/naming", {
+        _update_configuration(call, "config/naming", {
             "renameEpisodes": True, "replaceIllegalCharacters": True,
             "animeEpisodeFormat": "{Series Title} - S{season:00}E{episode:00}",
             "seasonFolderFormat": "Season {season:00}",
         })
-        update_config("config/mediamanagement", {
+        _update_configuration(call, "config/mediamanagement", {
             "copyUsingHardlinks": folders["same_volume"], "importExtraFiles": True,
             "extraFileExtensions": "srt,ass,ssa", "skipFreeSpaceCheckWhenImporting": False,
+            "downloadPropersAndRepacks": "doNotPrefer",
         })
-        update_config("config/downloadclient", {"enableCompletedDownloadHandling": True})
+        _update_configuration(call, "config/downloadclient", {"enableCompletedDownloadHandling": True})
 
         client = _provider_payload(call("downloadclient/schema"), "QBittorrent", {
             "host": "127.0.0.1", "port": qbit_port, "useSsl": False, "username": qbit_username,
@@ -303,4 +366,25 @@ def _configuration_matches(current, payload):
                 continue
             if actual != field.get("value"):
                 return False
-    return all(current.get(key) == value for key, value in payload.items() if key != "fields")
+    if "specifications" in payload:
+        actual = _records(current.get("specifications"))
+        desired = payload["specifications"]
+        if len(actual) != len(desired) or any(
+            not _configuration_matches(found, {key: expected[key] for key in (
+                "name", "implementation", "negate", "required", "fields")})
+            for found, expected in zip(actual, desired)
+        ):
+            return False
+    if "items" in payload:
+        def quality_items(items):
+            return [(row.get("id", 0), row.get("name") or "", (row.get("quality") or {}).get("id"),
+                     row.get("allowed"), quality_items(row.get("items", []))) for row in _records(items)]
+
+        def format_scores(rows):
+            return {row["format"]: row["score"] for row in _records(rows)}
+
+        if (quality_items(current.get("items")) != quality_items(payload["items"])
+                or format_scores(current.get("formatItems")) != format_scores(payload["formatItems"])):
+            return False
+    return all(current.get(key) == value for key, value in payload.items()
+               if key not in ("fields", "specifications", "items", "formatItems"))

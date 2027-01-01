@@ -22,7 +22,7 @@ Pengguna mengekstrak **AniBase Complete**, memilih folder library seperti biasa,
 
 **Cakupan awal.** Serial `RELEASING` berformat TV, TV Short dan ONA episodik. Langganan berlaku untuk seri TVDB beserta musim mendatang. Tampilkan cakupan ini sebelum klik. Prioritaskan 1080p dengan 720p sebagai pilihan cadangan. Hindari unduhan episode lama dan penggantian kualitas otomatis pada konfigurasi awal.
 
-**Batas produk.** Target pertama adalah BitTorrent pada mesin lokal. Usenet, instalasi layanan sistem, server eksternal dan pemetaan volume lintas mesin ditunda. Untuk subtitle, pilih track tersedia sesuai preferensi player dan impor sidecar yang cocok. Bahasa Indonesia bergantung pada rilis. Bazarr dapat dinilai pada tahap terpisah. [Bazarr](https://www.bazarr.media/)
+**Batas produk.** Target pertama adalah BitTorrent pada mesin lokal. Usenet, instalasi layanan sistem, server eksternal dan pemetaan volume lintas mesin ditunda. Complete memprioritaskan penanda subtitle Indonesia lalu Inggris pada judul rilis. Player memeriksa track embedded dan sidecar yang benar-benar tersedia. Ketersediaan bahasa bergantung pada rilis, dan dukungan Bazarr dapat dinilai pada tahap terpisah. [Bazarr](https://www.bazarr.media/)
 
 **Radarr** mengelola Movie dan mengharapkan folder per judul. `get_movies()` di [helpers.py](../anibase/web/helpers.py) membaca file langsung dalam `MOVIE_PATH`. Integrasi Radarr perlu desain tersendiri untuk path relatif, URL playback, riwayat, subtitle dan penghapusan. [Radarr](https://wiki.servarr.com/radarr) · [Struktur folder Radarr](https://wiki.servarr.com/radarr/faq)
 
@@ -113,7 +113,7 @@ Gunakan modul `anibase/integrations/sonarr.py`, adapter klien dan `anibase/web/a
 
 | Operasi AniBase | Perilaku | Jalur Sonarr relatif ke `/api/v3` |
 | --- | --- | --- |
-| `enable`, `retry` | Aktifkan atau perbaiki konfigurasi kelolaan. Baca skema versi terpasang dan validasi respons. | `/system/status`, `/rootfolder`, `/qualityprofile`, `/config/naming`, `/config/mediamanagement`, `/downloadclient`, `/indexer`, `/health` |
+| `enable`, `retry` | Aktifkan atau perbaiki konfigurasi kelolaan, termasuk prioritas subtitle di profil kualitas. Baca skema versi terpasang dan validasi respons. | `/system/status`, `/rootfolder`, `/customformat`, `/qualityprofile`, `/config/naming`, `/config/mediamanagement`, `/downloadclient`, `/indexer`, `/health` |
 | `lookup` | Temukan seri atau tampilkan kandidat bila perlu. | `GET /series/lookup?term=…` |
 | `subscribe` | Pastikan seri ada sekali dan pantau episode mendatang. | `GET /series?tvdbId=…`, `POST /series` untuk seri baru, baca ulang. |
 | `status` | Gabungkan monitoring, transfer, impor dan pemeriksaan file lokal. | `GET /series/{id}`, `/queue`, `/episode`, `/episodefile` sesuai kebutuhan. |
@@ -168,7 +168,7 @@ Ikuti [aturan v2](../AGENTS.md) dan tinjauan `design-taste-frontend` sesuai §6.
 | B — Paket dan proses | Manifest edisi, staging, profil, startup, shutdown, isolasi dan pemulihan. | Standard berfungsi mandiri. Complete pulih setelah benturan port, restart dan crash tanpa menyentuh instalasi lain. |
 | C — Konfigurasi | Persiapan otomatis, profil kualitas, RSS, klien, folder dan diagnosis. | Ulangi setelah kegagalan parsial tanpa duplikasi. Verifikasi pemisahan folder, penggunaan disk dan kebijakan seeding. |
 | D — Langganan | Pemetaan ID, subscribe, status, unsubscribe, pemulihan dan kontrol v2. | Satu klik pada identitas pasti. Kasus ambigu meminta pilihan. Uji dua tab, respons hilang, monitoring ulang dan judul lokal. |
-| E — Library | Watchdog, Auto Import, status impor, subtitle, play dan resume. | Satu episode pada seri dan musim yang tepat. Verifikasi Spotlight, playback, resume dan impor setelah restart. |
+| E — Library | Watchdog, Auto Import, status impor, prioritas subtitle Indonesia lalu Inggris, play dan resume. | Satu episode pada seri dan musim yang tepat. Verifikasi ranking rilis, Spotlight, subtitle yang tersedia, playback, resume dan impor setelah restart. |
 | F — Rilis | Build dari commit dan versi kandidat yang sama, dokumentasi pengguna, pemisahan kanal updater dan pengujian native. | Catat versi, checksum, hasil pengujian per OS dan bukti pemulihan. Publikasi memerlukan keputusan tersendiri. |
 
 ### Status implementasi Batch B, 22 Desember 2026
@@ -196,6 +196,15 @@ Ikuti [aturan v2](../AGENTS.md) dan tinjauan `design-taste-frontend` sesuai §6.
 - **Unsubscribe** melepas satu tautan pada musim. Tautan lain pada musim yang sama tetap berlaku. Resubscribe memilih episode mendatang berdasarkan waktu mulai monitoring yang baru. Aksi langganan tidak mengubah progres tontonan.
 - Sebanyak 326 tes regresi terarah lulus. Uji Sonarr 4.0.20.3014 di Linux memakai SkyHook sintetis dengan jaringan terisolasi. Verifikasi mencakup folder lokal, dua musim, dua tautan pada satu musim, Unsubscribe, Subscribe ulang, dan isi file lama. Chromium memeriksa dialog detail lokal dan eksternal pada empat tema di lebar 390 dan 1.440 piksel, serta konfirmasi musim dan pengembalian fokus lewat Escape.
 - Pengujian transfer, status impor dan playback masuk Batch E. Validasi paket Windows dan Linux masuk Batch F.
+
+### Implementasi Batch E
+
+- Profil **AniBase Complete 1080p / 720p** menyetarakan kedua resolusi dan mematikan prioritas terpisah untuk Proper dan Repack. Judul rilis dengan penanda eksplisit seperti `Sub Indo` mendapat 100 poin, dan `English Subs` mendapat 10. Resolusi 1080p mendapat 1 poin sebagai pembanding terakhir untuk skor bahasa yang sama. Rilis tanpa penanda tetap memenuhi syarat. Preferensi berlaku untuk kandidat yang tersedia bersama. Upgrade otomatis tetap mati. Penanda judul hanya petunjuk. [Pengaturan Custom Format Sonarr](https://wiki.servarr.com/sonarr/settings#custom-formats-2)
+- Profil Complete yang sudah dikonfigurasi diperbarui di latar belakang menggunakan ID profil yang sudah dipakai seri. Setup baru dan **Retry** menerapkan aturan yang sama. Perubahan memelihara entri Sonarr milik profil Complete.
+- **Check Status** memeriksa antrean Sonarr dan mencocokkan episode baru ke seri, musim, root, path, serta ukuran berkas. **Play Episode** muncul setelah file lokal lengkap dan bisa ditemukan oleh AniBase. Watchdog dan sinkronisasi awal memperbarui katalog serta Spotlight. Folder kerja Complete tetap terpisah dari sumber Auto Import.
+- Player memilih subtitle dialog Indonesia lalu Inggris untuk episode pada musim yang terhubung ke Complete. Pemilihan mencakup subtitle embedded dan sidecar nama episode yang sama. Pemilihan manual dan pengaturan untuk mematikan subtitle tetap tersedia. Subtitle yang menyusul video dapat ditemukan pada pemuatan ulang player.
+- Uji native Linux memakai Sonarr `4.0.20.3014`, qBittorrent-nox `5.3.1`, SkyHook dan RSS sintetis, serta peer di jaringan terisolasi. Dari tiga kandidat dalam satu sinkronisasi, Sonarr memilih **720p Sub Indo** di atas **1080p English Subs** dan **1080p** tanpa penanda. qBittorrent menyelesaikan transfer, lalu Sonarr mengimpor satu video dengan hardlink beserta sidecar `.id.srt` dan `.en.srt`. AniBase memilih `.id.srt`, mengindeks episode di Spotlight, dan masih melihat file yang sama setelah Sonarr dimulai ulang.
+- Tes integrasi AniBase memverifikasi streaming, fallback Inggris, subtitle Indonesia yang datang belakangan, resume setelah restart, dan ketiadaan scrobble saat impor. Chromium memeriksa dialog di empat tema pada lebar 390 dan 1.440 piksel. Penerimaan dari paket Linux dan pengujian native Windows tetap dicatat di Batch F.
 
 ### Pengujian otomatis
 

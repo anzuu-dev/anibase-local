@@ -12,6 +12,7 @@
     const search = dialog.querySelector('[data-subscription-search]');
     const choice = dialog.querySelector('[data-subscription-choice]');
     const progress = dialog.querySelector('[data-subscription-progress]');
+    const play = dialog.querySelector('[data-subscription-play]');
     const remove = dialog.querySelector('[data-subscription-remove]');
     let state = 'idle';
     let candidates = [];
@@ -41,12 +42,33 @@
             : ['adding', 'removing', 'needs_attention'].includes(state) ? 'Check Subscription' : 'Subscribe';
         const scope = data.title ? `${data.title} · Season ${data.season}` : '';
         settings.hidden = state !== 'disabled';
-        progress.hidden = !['adding', 'removing', 'needs_attention'].includes(state);
+        progress.hidden = !['active', 'adding', 'removing', 'needs_attention'].includes(state);
         remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
+        play.hidden = true;
+        play.removeAttribute('href');
         search.hidden = true;
         choice.hidden = true;
         if (state === 'active') {
-            announce(`Sonarr is monitoring future episodes of ${scope}.`);
+            const imported = data.import_status;
+            const playable = imported?.state === 'available' ? imported : imported?.latest_available;
+            if (playable?.play_url) {
+                play.href = playable.play_url;
+                play.textContent = `Play Episode ${playable.episode}`;
+                play.hidden = false;
+            }
+            if (imported?.state === 'available') {
+                announce(`Episode ${imported.episode} is ready to play.`);
+            } else if (imported?.state === 'queued') {
+                announce(`Episode ${imported.episode} is in the Sonarr download queue.`);
+            } else if (imported?.state === 'importing') {
+                announce(`Waiting for Sonarr to import episode ${imported.episode}.`);
+            } else if (imported?.state === 'library_unavailable') {
+                announce('The library folder is unavailable. Reconnect it and check again.', true);
+            } else if (imported?.state === 'unavailable') {
+                announce('Could not check the Sonarr import. Try again shortly.', true);
+            } else {
+                announce(`Sonarr is monitoring future episodes of ${scope}.`);
+            }
         } else if (state === 'inactive') {
             announce(data.same_season ? 'Unsubscribed. Another subscription still monitors this season.'
                 : data.also_monitored ? 'Unsubscribed. Other subscribed seasons are still monitored.'
@@ -94,6 +116,9 @@
     async function subscribe(payload, attempts = 5) {
         const data = await post('subscribe', payload);
         render(data);
+        if (data.state === 'active' && dialog.open) {
+            render(await post('status', { include_import: true }));
+        }
         if (data.state === 'adding' && attempts > 0 && dialog.open) {
             poll = window.setTimeout(() => run(() => subscribe({}, attempts - 1)), 1300);
         }
@@ -134,7 +159,7 @@
     open.addEventListener('click', () => {
         if (!dialog.open) dialog.showModal();
         run(async () => {
-            const current = await post('status');
+            const current = await post('status', { include_import: true });
             render(current);
             if (['idle', 'inactive'].includes(current.state)) await lookup();
             else if (current.state === 'adding') await subscribe({});
@@ -156,7 +181,7 @@
     });
     remove.addEventListener('click', () => run(async () => render(await post('unsubscribe'))));
     progress.addEventListener('click', () => run(async () => {
-        const current = await post('status');
+        const current = await post('status', { include_import: true });
         render(current);
         if (current.state === 'removing') render(await post('unsubscribe'));
         else if (['adding', 'needs_attention'].includes(current.state)) await subscribe({});
