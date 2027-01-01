@@ -507,10 +507,10 @@ def auto_import_scan_once(force_enabled=False, blocking=None):
                 debug_log(f"Invalid auto-import downloads folder: {downloads_path}")
             return {"processed": 0, "moved": 0, "unmatched": 0, "errors": 1}
 
-        from anibase.desktop.complete_configuration import auto_import_conflicts
+        from anibase.desktop.download_configuration import auto_import_conflicts
 
         if auto_import_conflicts(downloads_path):
-            if should_log_auto_import("auto_import_settings", "complete_working_folder", downloads_path):
+            if should_log_auto_import("auto_import_settings", "managed_working_folder", downloads_path):
                 app_log("Auto Import skipped a folder managed by Automatic Downloads.", "WARN")
             return {"processed": 0, "moved": 0, "unmatched": 0, "errors": 1}
 

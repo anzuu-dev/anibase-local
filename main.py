@@ -209,7 +209,7 @@ if __name__ == "__main__":
             from anibase.desktop.companions import start as start_companions
             start_companions()
         except Exception as error:
-            app_log(f"Complete companion startup failed: {error}", "ERROR")
+            app_log(f"Download service startup failed: {error}", "ERROR")
         scanner_thread = threading.Thread(
             target=start_scanner,
             name="library-watchdog",
@@ -257,7 +257,7 @@ if __name__ == "__main__":
                 from anibase.desktop.companions import stop as stop_companions
                 stop_companions()
             except Exception as error:
-                app_log(f"Complete companion shutdown failed: {error}", "WARN")
+                app_log(f"Download service shutdown failed: {error}", "WARN")
         _ = join_background_workers({
             "library-watchdog": scanner_thread,
             "periodic-sync": periodic_sync_thread,

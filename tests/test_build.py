@@ -116,8 +116,26 @@ class BuildPackagingTests(unittest.TestCase):
             self.assertIn("PySide6.QtWebEngineCore", command)
         self.assertEqual(command[-1], str(build.PROJECT_ROOT / build.ENTRYPOINT))
 
+    def test_release_requires_both_managed_tools_before_compilation(self):
+        from scripts import build_windows
+
+        with patch.object(build, "PROJECT_ROOT", self.root), \
+             patch.object(build, "ensure_supported_build_python"), \
+             patch.object(build.sys, "argv", ["build.py", "v1.2.3"]), \
+             patch.object(build, "build_exe_release") as compile_linux, \
+             patch.object(build_windows, "download_cached") as download_windows:
+            with self.assertRaises(SystemExit):
+                build.main()
+            with self.assertRaises(FileNotFoundError):
+                build_windows.build_windows_portable("v1.2.3")
+            compile_linux.assert_not_called()
+            download_windows.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "together"):
+                build.companion_inputs("v1.2.3", "linux-x64", source=self.root)
+
     def test_check_mode_never_builds_or_cleans(self):
         with patch.object(build.sys, 'argv', ['build.py', '--check']), \
+             patch.object(build, "companion_inputs", return_value=("manifest", "source")), \
              patch.object(build, 'ensure_supported_build_python'), \
              patch.object(build, 'preflight') as preflight, \
              patch.object(build, 'build_exe_release') as compile_app, \
@@ -200,6 +218,7 @@ class BuildPackagingTests(unittest.TestCase):
 
     def test_package_existing_check_does_not_compile_or_copy(self):
         with patch.object(build.sys, 'argv', ['build.py', '--package-existing', '--check']), \
+             patch.object(build, "companion_inputs", return_value=("manifest", "source")), \
              patch.object(build, 'ensure_supported_build_python'), \
              patch.object(build, 'preflight') as preflight, \
              patch.object(build, 'validate_existing_build') as validate, \
@@ -408,6 +427,8 @@ class BuildPackagingTests(unittest.TestCase):
 
     def test_all_platforms_exe_mode_creates_local_and_builds_local_windows_zip(self):
         with patch.object(build.sys, "argv", ["build.py", "v1.5.5", "--all-platforms", "--exe-only"]), \
+             patch.object(build, "companion_inputs", return_value=("manifest", "source")), \
+             patch("scripts.m15_companions.stage") as stage, \
              patch.object(build, "ensure_supported_build_python"), \
              patch.object(build, "preflight"), \
              patch.object(build, "build_exe_release", return_value=True), \
@@ -416,28 +437,33 @@ class BuildPackagingTests(unittest.TestCase):
              patch.object(build, "create_release_archive", return_value=Path("local.zip")) as mock_archive, \
              patch.object(build, "build_local_windows_zip", return_value=Path("win64.zip")) as mock_win_local:
             self.assertEqual(build.main(), 0)
+            stage.assert_called_once()
+            self.assertEqual(stage.call_args.args[-1], "linux-x64")
             mock_archive.assert_called_once()
             mock_win_local.assert_called_once_with("v1.5.5")
 
     @unittest.skipUnless(os.name == "posix", "POSIX Path instantiation test")
     def test_default_build_produces_arch_linux_folder_and_zip(self):
         with patch("scripts.build_arch_linux.os.name", "posix"), \
-             patch.object(build, "is_arch_linux", return_value=True), \
              patch.object(build.platform, "machine", return_value="x86_64"), \
              patch.object(build.sys, "argv", ["build.py", "v1.5.7"]), \
+             patch.object(build, "companion_inputs", return_value=("manifest", "source")), \
+             patch("scripts.m15_companions.stage") as stage, \
              patch.object(build, "RELEASES_DIR", self.root), \
              patch.object(build, "ensure_supported_build_python"), \
              patch.object(build, "preflight"), \
              patch.object(build, "build_exe_release", return_value=True), \
              patch.object(build, "validate_packaged_assets"), \
              patch.object(build, "publish_release") as mock_publish, \
-             patch.object(build, "create_release_archive", return_value=self.root / "AniBase-v1.5.7-arch-linux-x86_64.zip") as mock_archive, \
+             patch.object(build, "create_release_archive", return_value=self.root / "AniBase-v1.5.7-linux-x86_64.zip") as mock_archive, \
              patch.object(build, "create_platform_source_release") as mock_companion, \
              patch.object(build, "build_local_windows_zip") as mock_win_local:
             self.assertEqual(build.main(), 0)
+            stage.assert_called_once()
+            self.assertEqual(stage.call_args.args[-1], "linux-x64")
             mock_publish.assert_called_once()
             mock_archive.assert_called_once()
-            self.assertEqual(mock_archive.call_args.kwargs.get("platform_name"), "arch-linux-x86_64")
+            self.assertEqual(mock_archive.call_args.kwargs.get("platform_name"), "linux-x86_64")
             mock_companion.assert_not_called()
             mock_win_local.assert_not_called()
 

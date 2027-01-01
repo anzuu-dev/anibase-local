@@ -1,4 +1,4 @@
-"""Diagnostics and configuration for the Sonarr instance owned by AniBase Complete."""
+"""Diagnostics and configuration for the Sonarr instance owned by AniBase."""
 
 import json
 import re
@@ -17,7 +17,7 @@ _PASSWORD_MASK = "********"
 _HEALTH_LEVELS = ("ok", "notice", "warning", "error")
 RELEASE_PROFILE_REVISION = 1
 _HD_GROUP_ID = 1000
-_PROFILE_NAME = "AniBase Complete 1080p / 720p"
+_PROFILE_NAME = "AniBase 1080p / 720p"
 _SUBTITLE_LABEL = r"(?:sub(?:title)?s?|hardsub|softsub)"
 _RELEASE_SEPARATOR = r"[ ._\-]*"
 
@@ -171,6 +171,15 @@ def _one(records, field, value):
     return matches[0] if matches else None
 
 
+def _managed_record(records, name):
+    """Reuse an older managed entry by ID when renaming it during setup."""
+    legacy_name = name.replace("AniBase ", "AniBase Complete ", 1)
+    matches = [item for item in records if item.get("name") in (name, legacy_name)]
+    if len(matches) > 1:
+        raise SonarrDiagnosticError("sonarr_setup_conflict")
+    return matches[0] if matches else None
+
+
 def _provider_payload(schema, implementation, fields, **options):
     template = _one(_records(schema), "implementation", implementation)
     if template is None or not isinstance(template.get("fields"), list):
@@ -252,7 +261,7 @@ def _configuration_api(port, api_key, deadline):
 
 
 def _release_profile(call, upsert, profile_id=None):
-    current = _one(_records(call("qualityprofile")), "name", _PROFILE_NAME)
+    current = _managed_record(_records(call("qualityprofile")), _PROFILE_NAME)
     if profile_id is not None and (current is None or _record_id(current) != profile_id):
         raise SonarrDiagnosticError("sonarr_setup_conflict")
 
@@ -291,7 +300,7 @@ def _update_configuration(call, path, changes):
 
 
 def update_release_profile(port, api_key, profile, profile_id, deadline):
-    """Upgrade an installed Complete profile in place, preserving its series assignments."""
+    """Upgrade an installed quality profile in place, preserving its series assignments."""
     with _configuration_api(port, api_key, deadline) as (call, upsert):
         _verify_identity(call("system/status"), profile)
         _release_profile(call, upsert, profile_id)
@@ -331,20 +340,20 @@ def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_u
         client = _provider_payload(call("downloadclient/schema"), "QBittorrent", {
             "host": "127.0.0.1", "port": qbit_port, "useSsl": False, "username": qbit_username,
             "password": qbit_password, "tvCategory": category,
-        }, name="AniBase Complete qBittorrent", enable=True, removeCompletedDownloads=False,
+        }, name="AniBase qBittorrent", enable=True, removeCompletedDownloads=False,
             removeFailedDownloads=False, priority=1)
-        current = _one(_records(call("downloadclient")), "name", client["name"])
+        current = _managed_record(_records(call("downloadclient")), client["name"])
         client_id = upsert("downloadclient", client, current)
         record_progress("download_client_id", client_id)
 
         rss = _provider_payload(call("indexer/schema"), "TorrentRssIndexer", {
             "baseUrl": rss_url, "allowZeroSize": False,
-        }, name="AniBase Complete RSS", enableRss=True, enableAutomaticSearch=False,
+        }, name="AniBase RSS", enableRss=True, enableAutomaticSearch=False,
             enableInteractiveSearch=False, downloadClientId=client_id, priority=25)
         indexers = _records(call("indexer"))
-        if any(item.get("enableRss") and item.get("name") != rss["name"] for item in indexers):
+        current = _managed_record(indexers, rss["name"])
+        if any(item.get("enableRss") and item is not current for item in indexers):
             raise SonarrDiagnosticError("sonarr_setup_conflict")
-        current = _one(indexers, "name", rss["name"])
         try:
             indexer_id = upsert("indexer", rss, current)
         except SonarrDiagnosticError as error:

@@ -56,13 +56,13 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 <sub>Metadata: AniList with Jikan & Tenrai fallbacks · Subtitles: SubtitlesOctopus (WASM) & Inter fallback · Sync: MyAnimeList OAuth 2.0 & Discord RPC · Storage: SQLite + FTS5</sub>
 
-### Editions
+### Automatic Downloads
 
-**Standard** is the default build. It includes the local library, player, Auto Import, schedule and optional MyAnimeList sync.
+Each Linux and Windows release includes Sonarr and qBittorrent. Both services stay off until you enable Automatic Downloads. You can use the library, player, Auto Import, schedule and MyAnimeList sync independently.
 
-**Complete** adds opt-in Automatic Downloads for subscribed anime seasons through locally managed Sonarr and qBittorrent. Set it up on the host in **Settings → Automatic Downloads** with a library folder, a separate working folder and one public HTTPS torrent RSS feed you are authorized to use. Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
+On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Choose a library folder, a separate working folder and one public HTTPS torrent RSS feed you are authorized to use. Review the BitTorrent notice before enabling downloads. Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
 
-The Complete workflow was verified on Linux with synthetic media. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
+The subscription workflow was verified on Linux with synthetic media. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
 
 ## Get started
 
@@ -161,6 +161,8 @@ The setup script installs dependencies and checks FFmpeg/FFprobe. Development wo
 
 Run these commands from the repository root in the development environment. Install the build dependencies with `python -m pip install -r requirements-build.txt`. Use Python **3.12.x** for the Linux PyInstaller build and have FFmpeg/FFprobe available. The Windows portable builder cross-compiles locally from Linux with Zig or MinGW and bundles Python **3.12.10** for Windows.
 
+Prepare the pinned Sonarr and qBittorrent inputs for each target under `.cache/v<version>-companion-inputs/`. Use `linux-x64.json` with `linux-x64/` for Linux and `win-x64.json` with `win-x64/` for Windows. To override these paths, supply both `--companion-manifest` and `--companion-source` to the respective builder. Checks and builds fail if required files, licenses or checksums are missing or invalid. See [M15 build and distribution](docs/m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan).
+
 ```bash
 python -m scripts.build_arch_linux --check
 python -m scripts.build_arch_linux --exe-only
@@ -170,15 +172,13 @@ python -m scripts.build_windows
 
 Both builders default to `APP_VERSION` in `anibase/constants.py`. Pass a version such as `v2.0.0` to override it. `--check` checks prerequisites without producing a release package.
 
-Standard outputs under `releases/` include:
+The builders write these files under `releases/`.
 
-- **Arch Linux** — `AniBase v<version>/` and `AniBase-v<version>-arch-linux-x86_64.zip`.
-- **Windows** — `AniBase-v<version>-win64.zip` with `AniBase.exe`, Python and FFmpeg/FFprobe.
+- **Arch Linux** — `AniBase v<version>/` and `AniBase-v<version>-linux-x86_64.zip`.
+- **Windows** — `AniBase-v<version>-windows-x86_64.zip` with `AniBase.exe`, Python and FFmpeg/FFprobe.
 - **Checksums** — an archive-specific `.sha256` file and `SHA256SUMS.txt`.
 
-**Complete builds** use separate commands for Linux and Windows. Each requires `--edition complete`, `--companion-manifest` and `--companion-source` for its platform. The Linux command also requires `--exe-only`. See [M15 build and distribution](docs/m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan) for the commands and manifest requirements.
-
-To retry Standard Linux packaging from an existing `dist/AniBase`:
+To retry Linux packaging from an existing `dist/AniBase`:
 
 ```bash
 python -m scripts.build_arch_linux --package-existing --check
@@ -187,7 +187,7 @@ python -m scripts.build_arch_linux --package-existing
 
 | Option                                           | Purpose                                                                  |
 | :----------------------------------------------- | :----------------------------------------------------------------------- |
-| `--source-only`                                  | Create a Standard source folder. The destination needs Python and FFmpeg/FFprobe. |
+| `--source-only`                                  | Export development sources separately. Requires Python and FFmpeg/FFprobe. The updater skips source archives. |
 | `--keep-temp`                                    | Retain Linux compilation output. `--package-existing` always preserves `dist`. |
 | `--allow-python`                                 | Override the Linux builder's Python 3.12 version check for local builds. |
 | `python scripts/release_check.py --project-only` | Run source and unit checks without a built release. |

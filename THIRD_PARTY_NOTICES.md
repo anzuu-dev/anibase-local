@@ -3,10 +3,10 @@
 This project includes third-party software and assets that remain under their
 respective licenses.
 
-## Optional AniBase Complete companions
+## Automatic Downloads
 
-Complete packages may include Sonarr and qBittorrent in `tools/complete/`.
-Each package carries `tools/complete/manifest.json` with the exact versions,
+AniBase releases include Sonarr and qBittorrent in `tools/companions/`.
+Each package carries `tools/companions/manifest.json` with the exact versions,
 source locations, build recipes, license paths and SHA-256 checksums for the
 included binaries. The corresponding license files are included beside each
 component. Sonarr and qBittorrent retain their upstream terms; consult those

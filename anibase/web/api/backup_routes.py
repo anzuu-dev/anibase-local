@@ -15,8 +15,8 @@ from flask import jsonify, redirect, request, send_file
 
 from anibase import watch
 from anibase.db import is_sqlite_busy
-from anibase.desktop.complete_configuration import (
-    CompleteConfigurationError,
+from anibase.desktop.download_configuration import (
+    DownloadConfigurationError,
     validate_settings_storage,
 )
 from anibase.integrations.mal import (
@@ -566,7 +566,7 @@ def import_settings_backup():
         if "Preferences" in settings_sections:
             try:
                 validate_settings_storage(merged)
-            except CompleteConfigurationError as error:
+            except DownloadConfigurationError as error:
                 return _backup_error_response(str(error), 409, want_json)
         files = {}
         observer_changed = False

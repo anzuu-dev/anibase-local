@@ -14,8 +14,8 @@ import requests
 
 from anibase.background import join_background_jobs
 from anibase.desktop import companions
-from anibase.desktop import complete_configuration as configuration
-from anibase.desktop.complete_setup import CompletePathError, inspect_complete_paths
+from anibase.desktop import download_configuration as configuration
+from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
 from anibase.integrations.qbittorrent import (
     QBittorrentSetupError,
     configure_qbittorrent,
@@ -25,6 +25,7 @@ from anibase.integrations.sonarr import (
     SonarrDiagnosticError,
     _RELEASE_FORMATS,
     _configuration_matches,
+    _managed_record,
     probe_sonarr,
 )
 from anibase.web import create_app
@@ -127,7 +128,7 @@ class SonarrDiagnosticsTests(unittest.TestCase):
         self.assertNotIn(_KEY, str(caught.exception))
 
 
-class CompleteSetupTests(unittest.TestCase):
+class DownloadSetupTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -139,7 +140,7 @@ class CompleteSetupTests(unittest.TestCase):
         self.settings = {"library_paths": [str(self.library)], "lan_access_enabled": True}
 
     def test_existing_library_and_working_folders_are_inspected(self):
-        result = inspect_complete_paths(self.settings, str(self.library), str(self.working))
+        result = inspect_download_paths(self.settings, str(self.library), str(self.working))
         self.assertEqual(result["working_path"], str(self.working.resolve()))
         self.assertTrue(result["same_volume"])
         self.assertGreater(result["library_free_bytes"], 0)
@@ -157,8 +158,8 @@ class CompleteSetupTests(unittest.TestCase):
         )
         for root, work, reason in cases:
             with self.subTest(root=root, work=work):
-                with self.assertRaises(CompletePathError) as caught:
-                    inspect_complete_paths(self.settings, str(root), str(work))
+                with self.assertRaises(DownloadPathError) as caught:
+                    inspect_download_paths(self.settings, str(root), str(work))
                 self.assertEqual(caught.exception.code, reason)
         self.assertFalse((self.base / "Missing").exists())
 
@@ -169,14 +170,14 @@ class CompleteSetupTests(unittest.TestCase):
         except (OSError, NotImplementedError):
             self.skipTest("Directory symlinks are unavailable")
         for key in ("movie_path", "auto_import_downloads_path"):
-            with self.subTest(key=key), self.assertRaises(CompletePathError) as caught:
-                inspect_complete_paths({**self.settings, key: str(alias)}, str(self.library), str(self.working))
+            with self.subTest(key=key), self.assertRaises(DownloadPathError) as caught:
+                inspect_download_paths({**self.settings, key: str(alias)}, str(self.library), str(self.working))
             self.assertEqual(caught.exception.code, "folder_overlap")
 
     def test_no_space_is_a_preflight_error(self):
-        with patch("anibase.desktop.complete_setup.shutil.disk_usage", return_value=Mock(free=0)), \
-             self.assertRaises(CompletePathError) as caught:
-            inspect_complete_paths(self.settings, str(self.library), str(self.working))
+        with patch("anibase.desktop.download_setup.shutil.disk_usage", return_value=Mock(free=0)), \
+             self.assertRaises(DownloadPathError) as caught:
+            inspect_download_paths(self.settings, str(self.library), str(self.working))
         self.assertEqual(caught.exception.code, "disk_full")
 
     def test_routes_preserve_host_and_action_token_requirements(self):
@@ -186,7 +187,7 @@ class CompleteSetupTests(unittest.TestCase):
         with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
              patch("anibase.web.helpers.load_settings", return_value=self.settings), \
              patch("anibase.settings.get_action_token", return_value="local-token"), \
-             patch("anibase.web.api.subscription_routes.complete_bundle", return_value=self.base), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=self.base), \
              patch("anibase.web.api.subscription_routes.load_settings", return_value=self.settings):
             headers = {"X-Action-Token": "local-token"}
             request = {"library_path": str(self.library), "working_path": str(self.working)}
@@ -207,14 +208,23 @@ class CompleteSetupTests(unittest.TestCase):
                 self.assertEqual(status.get_json()["sonarr"], {"state": "disabled"})
                 self.assertIn("setup", status.get_json())
 
-    def test_status_distinguishes_edition_activation_and_owned_sonarr(self):
+    def test_managed_entries_reuse_previous_ids_and_reject_duplicates(self):
+        for suffix in ("RSS", "qBittorrent", "1080p / 720p"):
+            current = {"id": 7, "name": f"AniBase {suffix}"}
+            legacy = {"id": 5, "name": f"AniBase Complete {suffix}"}
+            self.assertIs(_managed_record([legacy], current["name"]), legacy)
+            self.assertIs(_managed_record([current], current["name"]), current)
+            with self.assertRaises(SonarrDiagnosticError):
+                _managed_record([current, legacy], current["name"])
+
+    def test_status_distinguishes_availability_activation_and_owned_sonarr(self):
         with patch.object(companions, "get_user_data_dir", return_value=str(self.base)), \
-             patch.object(companions, "complete_bundle") as bundle, \
+             patch.object(companions, "companion_bundle") as bundle, \
              patch.object(companions, "_PROCESSES", {}), \
              patch.object(companions, "_STOP", threading.Event()), \
              patch.object(companions, "start") as start:
             bundle.return_value = None
-            self.assertEqual(companions.sonarr_status(), {"state": "standard"})
+            self.assertEqual(companions.sonarr_status()["error"], "missing_companions")
             bundle.return_value = self.base
             self.assertEqual(companions.sonarr_status(), {"state": "disabled"})
             self.assertFalse((self.base / "complete").exists())
@@ -234,7 +244,7 @@ class CompleteSetupTests(unittest.TestCase):
 
     def test_status_skips_an_already_active_probe(self):
         process = Mock(**{"poll.return_value": None})
-        with patch.object(companions, "complete_bundle", return_value=self.base), \
+        with patch.object(companions, "companion_bundle", return_value=self.base), \
              patch.object(companions, "_is_enabled", return_value=True), \
              patch.object(companions, "_read_api_key", return_value=_KEY), \
              patch.object(companions, "_PROCESSES", {"sonarr": process}), \
@@ -253,7 +263,7 @@ class CompleteSetupTests(unittest.TestCase):
         with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
              patch("anibase.web.helpers.load_settings", return_value=self.settings), \
              patch("anibase.settings.get_action_token", return_value="local-token"), \
-             patch("anibase.web.api.subscription_routes.complete_bundle", return_value=self.base), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=self.base), \
              patch("anibase.web.api.subscription_routes.request_setup", return_value=True) as schedule, \
              patch("anibase.web.api.subscription_routes.request_pause", return_value=True) as pause:
             blocked = client.post("/api/subscriptions/enable", json=values, headers=headers)
@@ -382,7 +392,7 @@ class CompleteSetupTests(unittest.TestCase):
         marker.touch()
         with patch.object(configuration, "get_user_data_dir", return_value=str(self.base)):
             configuration.validate_settings_storage(self.settings)
-            with self.assertRaisesRegex(configuration.CompleteConfigurationError, "Pause Automatic Downloads"):
+            with self.assertRaisesRegex(configuration.DownloadConfigurationError, "Pause Automatic Downloads"):
                 configuration.validate_settings_storage({"library_paths": []})
             marker.unlink()
             configuration.validate_settings_storage({"library_paths": []})
@@ -392,6 +402,6 @@ class CompleteSetupTests(unittest.TestCase):
                 ("auto_import_downloads_path", str(self.working / "complete")),
             ):
                 with self.subTest(setting=name), self.assertRaisesRegex(
-                    configuration.CompleteConfigurationError, "must stay separate",
+                    configuration.DownloadConfigurationError, "must stay separate",
                 ):
                     configuration.validate_settings_storage({**self.settings, name: value})

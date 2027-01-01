@@ -9,6 +9,7 @@
     const messageText = message.querySelector('[data-subscription-message-text]');
     const warning = message.querySelector('[data-subscription-warning]');
     const settings = dialog.querySelector('[data-subscription-settings]');
+    const setup = dialog.querySelector('[data-subscription-setup]');
     const search = dialog.querySelector('[data-subscription-search]');
     const choice = dialog.querySelector('[data-subscription-choice]');
     const progress = dialog.querySelector('[data-subscription-progress]');
@@ -18,6 +19,8 @@
     let candidates = [];
     let busy = false;
     let poll;
+    let setupInitialized = false;
+    let setupState = '';
 
     async function post(action, payload = {}) {
         const response = await fetch(root.dataset[action + 'Url'], {
@@ -26,7 +29,14 @@
             body: JSON.stringify({ detail: root.dataset.subscriptionDetail, ...payload }),
         });
         const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.message || 'Could not contact Automatic Downloads.');
+        if (!response.ok || !data.ok) {
+            if (['missing_companions', 'invalid_companion_bundle'].includes(data.error)) {
+                state = 'unavailable';
+                search.hidden = true;
+                setup.hidden = true;
+            }
+            throw new Error(data.message || 'Could not contact Automatic Downloads.');
+        }
         return data;
     }
 
@@ -36,12 +46,36 @@
         messageText.textContent = text;
     }
 
+    function renderSetup(data) {
+        const { library_paths: paths, setup: configuration } = data;
+        setupState = configuration.state;
+        const inProgress = ['setting_up', 'starting', 'pausing'].includes(setupState);
+        if (!setupInitialized && dialog.open) {
+            setupInitialized = true;
+            setup.elements.library_path.replaceChildren(new Option('Choose a library folder', ''),
+                ...paths.map(path => new Option(path, path)));
+            const { library_path: library, working_path: working, rss_url: feed } = configuration.options;
+            const selectedPath = paths.includes(library) ? library : paths.length === 1 ? paths[0] : '';
+            setup.elements.library_path.value = selectedPath;
+            setup.elements.working_path.value = working || '';
+            setup.elements.rss_url.value = feed || '';
+            setup.elements.legal_notice_accepted.checked = configuration.enabled;
+        }
+        settings.hidden = paths.length > 0;
+        setup.hidden = inProgress || !paths.length;
+        const fallback = inProgress ? 'Waiting for Automatic Downloads to be ready…'
+            : paths.length ? 'Set up Automatic Downloads to subscribe to this anime.'
+                : 'Add an anime library folder in Settings to continue.';
+        announce(data.message || fallback, ['error', 'incomplete'].includes(setupState));
+    }
+
     function render(data) {
         state = data.state;
-        label.textContent = state === 'active' ? 'Subscribed' : state === 'disabled' ? 'Automatic Downloads'
+        label.textContent = state === 'active' ? 'Subscribed'
             : ['adding', 'removing', 'needs_attention'].includes(state) ? 'Check Subscription' : 'Subscribe';
         const scope = data.title ? `${data.title} · Season ${data.season}` : '';
-        settings.hidden = state !== 'disabled';
+        settings.hidden = true;
+        setup.hidden = true;
         progress.hidden = !['active', 'adding', 'removing', 'needs_attention'].includes(state);
         remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
         play.hidden = true;
@@ -80,7 +114,7 @@
         } else if (state === 'needs_attention') {
             announce(`Sonarr has not confirmed monitoring for ${scope}. Check the subscription to repair it.`);
         } else if (state === 'disabled') {
-            announce(data.message);
+            renderSetup(data);
         }
     }
 
@@ -134,6 +168,24 @@
         showChoices(result.candidates);
     }
 
+    async function refreshSetup(attempts = 40) {
+        const current = await post('status', { include_import: true });
+        render(current);
+        if (!dialog.open) return;
+        if (['idle', 'inactive'].includes(current.state)) {
+            await lookup();
+        } else if (current.state === 'adding') {
+            await subscribe({});
+        } else if (current.state === 'disabled' && ['setting_up', 'starting'].includes(setupState)) {
+            if (attempts > 0) {
+                poll = window.setTimeout(() => run(() => refreshSetup(attempts - 1)), 1500);
+            } else {
+                announce('Setup is still running. Check its status to continue.');
+                progress.hidden = false;
+            }
+        }
+    }
+
     async function run(action) {
         if (busy) return;
         window.clearTimeout(poll);
@@ -146,7 +198,7 @@
         } catch (error) {
             announce(error.message, true);
             progress.hidden = false;
-            if (!['adding', 'removing', 'active'].includes(state)) search.hidden = false;
+            if (!['adding', 'removing', 'active', 'disabled', 'unavailable'].includes(state)) search.hidden = false;
         } finally {
             dialog.removeAttribute('aria-busy');
             controls.forEach(control => { control.disabled = false; });
@@ -158,12 +210,7 @@
 
     open.addEventListener('click', () => {
         if (!dialog.open) dialog.showModal();
-        run(async () => {
-            const current = await post('status', { include_import: true });
-            render(current);
-            if (['idle', 'inactive'].includes(current.state)) await lookup();
-            else if (current.state === 'adding') await subscribe({});
-        });
+        run(refreshSetup);
     });
     dialog.addEventListener('close', () => {
         window.clearTimeout(poll);
@@ -173,6 +220,21 @@
         event.preventDefault();
         run(() => lookup(search.elements.query.value.trim()));
     });
+    setup.addEventListener('submit', event => {
+        event.preventDefault();
+        const payload = Object.fromEntries(new FormData(setup));
+        payload.legal_notice_accepted = setup.elements.legal_notice_accepted.checked;
+        run(async () => {
+            const action = ['error', 'incomplete'].includes(setupState) ? 'retry' : 'enable';
+            await post(action, payload);
+            announce('Setting up Automatic Downloads…');
+            await refreshSetup();
+        });
+    });
+    setup.querySelector('[data-subscription-browse]').addEventListener('click', () => run(async () => {
+        const { path } = await post('folder');
+        if (path) setup.elements.working_path.value = path;
+    }));
     choice.elements.series.addEventListener('change', fillSeasons);
     choice.addEventListener('submit', event => {
         event.preventDefault();
@@ -181,6 +243,7 @@
     });
     remove.addEventListener('click', () => run(async () => render(await post('unsubscribe'))));
     progress.addEventListener('click', () => run(async () => {
+        if (state === 'disabled') return refreshSetup();
         const current = await post('status', { include_import: true });
         render(current);
         if (current.state === 'removing') render(await post('unsubscribe'));

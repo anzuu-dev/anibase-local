@@ -92,7 +92,7 @@
     color: var(--v2-ink);
 }
 
-.subscription-fields :is(select, input) {
+.subscription-fields :is(select, input:not([type="checkbox"])) {
     width: 100%;
     text-overflow: ellipsis;
     font-variant-numeric: tabular-nums;
@@ -100,6 +100,17 @@
 
 .subscription-fields small {
     color: var(--v2-muted);
+}
+
+.subscription-consent {
+    display: flex;
+    align-items: flex-start;
+    gap: .55rem;
+    margin-block: .45rem;
+}
+
+.subscription-consent input {
+    accent-color: var(--v2-accent);
 }
 
 .subscription-dialog .subscription-primary {

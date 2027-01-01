@@ -1,4 +1,4 @@
-"""Lifecycle for AniBase-owned Complete companion processes."""
+"""Lifecycle for AniBase-owned companion processes."""
 import json
 import os
 import secrets
@@ -8,6 +8,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from anibase.desktop.companion_manifest import BUNDLE_DIR, EXECUTABLES, load_manifest
 from anibase.crypto import decrypt_auth_payload, encrypt_auth_payload
 from anibase.integrations.qbittorrent import USERNAME, password_setting
 from anibase.integrations.sonarr import SonarrDiagnosticError, probe_sonarr
@@ -32,18 +33,16 @@ class CompanionSetupError(RuntimeError):
     pass
 
 
-def complete_bundle():
-    root = Path(get_application_dir())
-    marker = root / "edition.json"
-    if not marker.is_file():
+def companion_bundle():
+    """Check installed files without reading every binary on each status poll."""
+    bundle = Path(get_application_dir()) / BUNDLE_DIR
+    if not bundle.exists():
         return None
-    data = json.loads(marker.read_text(encoding="utf-8"))
     platform = "win-x64" if os.name == "nt" else "linux-x64"
-    if data != {"edition": "complete", "platform": platform, "schema": 1}:
-        raise ValueError("Invalid AniBase edition marker")
-    bundle = root / "tools" / "complete"
-    if not bundle.is_dir():
-        raise FileNotFoundError(bundle)
+    load_manifest(bundle / "manifest.json", platform)
+    for name in EXECUTABLES[platform]:
+        if not (bundle / name).is_file():
+            raise FileNotFoundError(bundle / name)
     return bundle
 
 
@@ -59,8 +58,16 @@ def _available(port):
     return True
 
 
+def profile_path(data_dir):
+    """Keep existing absolute Sonarr paths and credentials intact during upgrades."""
+    root = Path(data_dir)
+    profile = root / "automatic-downloads"
+    legacy = root / "complete"
+    return legacy if not profile.exists() and legacy.is_dir() else profile
+
+
 def _profile_root():
-    root = Path(get_user_data_dir()) / "complete"
+    root = profile_path(get_user_data_dir())
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     return root
 
@@ -71,7 +78,7 @@ def _api_key(root):
         return _read_api_key(path)
     key = secrets.token_hex(32)
     atomic_write_json_file(str(path), encrypt_auth_payload({"api_key": key}),
-                           "Complete Sonarr API key", private=True)
+                           "Sonarr API key", private=True)
     return key
 
 
@@ -87,9 +94,10 @@ def sonarr_status():
     """Inspect the owned, enabled process without starting it or changing its profile."""
     with _LOCK:
         try:
-            if complete_bundle() is None:
-                return {"state": "standard"}
-            profile = Path(get_user_data_dir()) / "complete"
+            if companion_bundle() is None:
+                return {"state": "unavailable", "error": "missing_companions",
+                        "message": "The Automatic Downloads tools are missing. Reinstall AniBase."}
+            profile = profile_path(get_user_data_dir())
             if not _is_enabled(profile):
                 return {"state": "disabled"}
             process = _PROCESSES.get("sonarr")
@@ -98,7 +106,7 @@ def sonarr_status():
             key = _read_api_key(profile / "sonarr-api-key.json")
         except (OSError, ValueError):
             return {"state": "unavailable", "error": "invalid_companion_profile",
-                    "message": "The AniBase Complete companion profile could not be read."}
+                    "message": "The Automatic Downloads profile could not be read."}
 
     if not _SONARR_PROBE_LOCK.acquire(blocking=False):
         return {"state": "checking"}
@@ -117,7 +125,7 @@ def sonarr_status():
 
 
 def activate(*, legal_notice_accepted=False):
-    """Explicitly enable Complete after its client notice has been accepted."""
+    """Explicitly enable Automatic Downloads after its client notice has been accepted."""
     if not legal_notice_accepted:
         raise ValueError("qBittorrent legal notice acceptance is required")
     with _LOCK:
@@ -127,13 +135,13 @@ def activate(*, legal_notice_accepted=False):
         marker = profile / "enabled.json"
         if not marker.exists():
             atomic_write_json_file(str(marker), {"schema": 1, "legal_notice_accepted": True},
-                                   "Complete activation", private=True)
+                                   "Automatic Downloads activation", private=True)
     return start()
 
 
 def claim_setup_profile():
     with _LOCK:
-        if complete_bundle() is None:
+        if companion_bundle() is None:
             return None
         profile = _profile_root()
         _claim_profile(profile)
@@ -143,7 +151,7 @@ def claim_setup_profile():
 def deactivate():
     """Disable automatic startup and stop only this profile's owned services."""
     with _LOCK:
-        profile = Path(get_user_data_dir()) / "complete"
+        profile = profile_path(get_user_data_dir())
         if not profile.is_dir():
             return
         _claim_profile(profile)
@@ -156,7 +164,7 @@ def sonarr_connection():
     with _LOCK:
         if not companions_running():
             raise RuntimeError("The managed services are not running.")
-        profile = Path(get_user_data_dir()) / "complete"
+        profile = profile_path(get_user_data_dir())
         return profile / "sonarr", _PORTS["sonarr"], _read_api_key(profile / "sonarr-api-key.json")
 
 
@@ -182,7 +190,7 @@ def _is_enabled(profile):
         return False
     data = json.loads(marker.read_text(encoding="utf-8"))
     if data != {"schema": 1, "legal_notice_accepted": True}:
-        raise ValueError("Invalid Complete activation state")
+        raise ValueError("Invalid Automatic Downloads activation state")
     return True
 
 
@@ -206,7 +214,7 @@ def _claim_profile(root):
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as error:
         handle.close()
-        raise CompanionSetupError("Another AniBase process already owns the Complete profile.") from error
+        raise CompanionSetupError("Another AniBase process already owns the Automatic Downloads profile.") from error
     _OWNER_FILE = handle
 
 
@@ -256,7 +264,7 @@ def _qbittorrent_password(profile, *, create=False):
         raise FileNotFoundError(vault)
     password = secrets.token_urlsafe(32)
     atomic_write_json_file(str(vault), encrypt_auth_payload({"password": password}),
-                           "Complete qBittorrent credential", private=True)
+                           "qBittorrent credential", private=True)
     return password
 
 
@@ -333,22 +341,22 @@ def _monitor():
             start()
             delay = 5
         except Exception as error:
-            app_log(f"Complete companion retry failed: {error}", "WARNING")
+            app_log(f"Download service retry failed: {error}", "WARNING")
             delay = min(delay * 2, 60)
 
 
 def start():
     """Start only owned processes; refuse ports already held by other programs."""
-    from anibase.desktop.complete_configuration import (
+    from anibase.desktop.download_configuration import (
         resume_pending_setup,
         validate_saved_storage,
     )
 
     with _LOCK:
-        bundle = complete_bundle()
+        bundle = companion_bundle()
         if bundle is None:
             return False
-        profile = _profile_root()
+        profile = profile_path(get_user_data_dir())
         if not _is_enabled(profile):
             return False
         _claim_profile(profile)
@@ -356,7 +364,7 @@ def start():
         global _MONITOR
         if _MONITOR is None or not _MONITOR.is_alive():
             _STOP.clear()
-            _MONITOR = threading.Thread(target=_monitor, name="complete-monitor", daemon=True)
+            _MONITOR = threading.Thread(target=_monitor, name="downloads-monitor", daemon=True)
             _MONITOR.start()
         started = []
         try:

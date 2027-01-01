@@ -5,26 +5,23 @@ batch_e: verified-on-linux
 batch_f: deferred
 date: 2026-12-21
 baseline: f56d354
-editions: [standard, complete]
-platforms: [arch-linux-x86_64, win64]
+distribution: single-package-per-platform
+platforms: [linux-x86_64, windows-x86_64]
 ---
 
-# M15 — AniBase Complete untuk langganan anime ongoing
+# M15 — AniBase untuk langganan anime ongoing
 
 **Status saat ini.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
 
-## 1. Edisi dan cakupan
+## 1. Distribusi dan cakupan
 
-Pengguna **AniBase Complete** memilih folder library, folder kerja terpisah, dan satu feed torrent RSS publik melalui HTTPS di **Settings → Automatic Downloads**. Setelah aktivasi, **Subscribe** memantau episode mendatang pada musim yang cocok. AniBase menyiapkan proses lokal, akses API, profil kualitas dan konfigurasi RSS.
+Pengguna **AniBase** memilih folder library, folder kerja terpisah, dan satu feed torrent RSS publik melalui HTTPS di **Settings → Automatic Downloads**. Setelah aktivasi, **Subscribe** memantau episode mendatang pada musim yang cocok. AniBase menyiapkan proses lokal, akses API, profil kualitas dan konfigurasi RSS.
 
-| Edisi | Isi dan perilaku |
-| --- | --- |
-| Standard | Edisi default. Pemutar, Auto Import, Schedule dan sinkronisasi MAL dapat dipakai mandiri. |
-| Complete | Aplikasi yang sama dengan Sonarr v4, qBittorrent headless dan pengelola proses. Otomasi bersifat opt-in dan memakai feed yang diisi pengguna. Library dan pemutaran lokal tetap tersedia saat jaringan atau pendamping bermasalah. |
+**M15.1 Batch A — 1 Januari 2027.** Setiap paket rilis menyertakan Sonarr v4 dan qBittorrent headless. Layanan hanya berjalan setelah pengguna menyetujui pemberitahuan BitTorrent dan mengaktifkan Automatic Downloads. Pemutar, Auto Import, Schedule dan sinkronisasi MAL tetap dapat digunakan secara mandiri. Setup tersedia langsung di **Subscribe** atau melalui Settings. Pemilihan RSS bawaan masih menunggu validasi sumber.
 
-**Cakupan kode.** Detail anime lokal dan eksternal menyediakan langganan pada host Complete. Bila format diketahui, aksi tersedia untuk TV, TV Short, ONA dan OVA. Langganan berlaku per musim TVDB untuk episode mendatang. Profil menerima 720p dan 1080p, dengan urutan subtitle Indonesia, Inggris, lalu resolusi sebagai pembanding skor bahasa yang sama. Upgrade otomatis dimatikan.
+**Cakupan kode.** Detail anime lokal dan eksternal menyediakan langganan pada host. Bila format diketahui, aksi tersedia untuk TV, TV Short, ONA dan OVA. Langganan berlaku per musim TVDB untuk episode mendatang. Profil menerima 720p dan 1080p, dengan urutan subtitle Indonesia, Inggris, lalu resolusi sebagai pembanding skor bahasa yang sama. Upgrade otomatis dimatikan.
 
-**Batas produk.** Target pertama adalah BitTorrent pada mesin lokal. Usenet, instalasi layanan sistem, server eksternal dan pemetaan volume lintas mesin ditunda. Complete memprioritaskan penanda subtitle Indonesia lalu Inggris pada judul rilis. Player memeriksa track embedded dan sidecar yang benar-benar tersedia. Ketersediaan bahasa bergantung pada rilis, dan dukungan Bazarr dapat dinilai pada tahap terpisah. [Bazarr](https://www.bazarr.media/)
+**Batas produk.** Target pertama adalah BitTorrent pada mesin lokal. Usenet, instalasi layanan sistem, server eksternal dan pemetaan volume lintas mesin ditunda. AniBase memprioritaskan penanda subtitle Indonesia lalu Inggris pada judul rilis. Player memeriksa track embedded dan sidecar yang benar-benar tersedia. Ketersediaan bahasa bergantung pada rilis, dan dukungan Bazarr dapat dinilai pada tahap terpisah. [Bazarr](https://www.bazarr.media/)
 
 **Radarr** mengelola Movie dan mengharapkan folder per judul. `get_movies()` di [helpers.py](../anibase/web/helpers.py) membaca file langsung dalam `MOVIE_PATH`. Integrasi Radarr perlu desain tersendiri untuk path relatif, URL playback, riwayat, subtitle dan penghapusan. [Radarr](https://wiki.servarr.com/radarr) · [Struktur folder Radarr](https://wiki.servarr.com/radarr/faq)
 
@@ -87,15 +84,15 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 
 ### Paket pendamping
 
-- **Sonarr v4.** Paket Complete menyediakan runtime di `tools/complete/sonarr/`. AniBase menjalankannya dengan profil khusus, API loopback, dan browser pendamping dinonaktifkan. Dependensi dan autentikasi awal pada mesin bersih masuk validasi Batch F. [Distribusi Sonarr](https://sonarr.tv/) · [Direktori data](https://wiki.servarr.com/sonarr/appdata-directory)
-- **qBittorrent.** Paket Complete menjalankan `qbittorrent-nox` atau `qbittorrent-nox.exe` dari `tools/complete/qbittorrent/` dengan WebUI loopback. Aktivasi memerlukan persetujuan pengguna di AniBase. Artefak headless Windows dan izin distribusinya masih perlu diverifikasi untuk kandidat rilis. [Paket resmi](https://www.qbittorrent.org/download) · [WebUI API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-%28qBittorrent-5.0%29)
+- **Sonarr v4.** Paket AniBase menyediakan runtime di `tools/companions/sonarr/`. AniBase menjalankannya dengan profil khusus, API loopback, dan browser pendamping dinonaktifkan. Dependensi dan autentikasi awal pada mesin bersih masuk validasi Batch F. [Distribusi Sonarr](https://sonarr.tv/) · [Direktori data](https://wiki.servarr.com/sonarr/appdata-directory)
+- **qBittorrent.** Paket AniBase menjalankan `qbittorrent-nox` atau `qbittorrent-nox.exe` dari `tools/companions/qbittorrent/` dengan WebUI loopback. Aktivasi memerlukan persetujuan pengguna di AniBase. Artefak headless Windows dan izin distribusinya masih perlu diverifikasi untuk kandidat rilis. [Paket resmi](https://www.qbittorrent.org/download) · [WebUI API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-%28qBittorrent-5.0%29)
 
 ### Startup, isolasi dan shutdown
 
-1. [Pengelola pendamping](../anibase/desktop/companions.py) dipanggil dari jalur worker utama [main.py](../main.py) dan [tray_ui.py](../tray_ui.py). Lock lintas proses membatasi satu pemilik profil. Layanan berjalan setelah paket Complete dan marker aktivasi terdeteksi.
-2. Biner berada di direktori instalasi. Profil, log, status dan kredensial disimpan di `USER_DATA_DIR/complete/`. Rahasia yang dibuat oleh AniBase ditulis secara atomik dalam bentuk terenkripsi. Profil pendamping berada di luar backup Settings dan paket distribusi. [Lokasi data](../anibase/constants.py)
+1. [Pengelola pendamping](../anibase/desktop/companions.py) dipanggil dari jalur worker utama [main.py](../main.py) dan [tray_ui.py](../tray_ui.py). Lock lintas proses membatasi satu pemilik profil. Layanan berjalan setelah berkas pendamping dan persetujuan aktivasi terdeteksi.
+2. Biner berada di direktori instalasi. Profil, log, status dan kredensial disimpan di `USER_DATA_DIR/automatic-downloads/`. Profil lama tetap dibaca di `USER_DATA_DIR/complete/` agar path dan kredensial tidak berubah. Rahasia yang dibuat oleh AniBase ditulis secara atomik dalam bentuk terenkripsi. Profil pendamping berada di luar backup Settings dan paket distribusi. [Lokasi data](../anibase/constants.py)
 3. API administrasi memakai `127.0.0.1:18982` untuk Sonarr dan `127.0.0.1:18981` untuk qBittorrent. AniBase membuat kredensial per profil, memeriksa apakah port tersedia, dan memverifikasi identitas Sonarr sebelum konfigurasi. Trafik peer BitTorrent memakai koneksi terpisah.
-4. Setup berjalan di latar belakang. AniBase mengonfigurasi qBittorrent, lalu memeriksa skema Sonarr dan menyiapkan root, profil kualitas, penamaan, klien dan RSS. Hasil yang terkonfirmasi disimpan agar **Retry** dapat melanjutkan konfigurasi parsial. [Konfigurasi Complete](../anibase/desktop/complete_configuration.py)
+4. Setup berjalan di latar belakang. AniBase mengonfigurasi qBittorrent, lalu memeriksa skema Sonarr dan menyiapkan root, profil kualitas, penamaan, klien dan RSS. Hasil yang terkonfirmasi disimpan agar **Retry** dapat melanjutkan konfigurasi parsial. [Konfigurasi Automatic Downloads](../anibase/desktop/download_configuration.py)
 5. Monitor mencoba menjalankan kembali proses kelolaan yang berhenti dengan jeda bertahap. Saat Quit, AniBase menghentikan Sonarr lalu qBittorrent dengan waktu tunggu terbatas. Pengujian pemulihan paket saat ada impor tertunda, file terkunci atau update gagal masuk Batch F.
 
 ## 6. Langganan dan kontrak API
@@ -140,35 +137,35 @@ AniBase menerapkan pemantauan episode reguler pada musim terpilih. Saat Subscrib
 
 ### Antarmuka
 
-Complete memakai bagian **Automatic Downloads** di Settings dan satu partial dialog pada Anime Detail serta External Anime. Schedule tetap membuka halaman detail yang sesuai. Perubahan UI mengikuti [aturan v2](../AGENTS.md), termasuk bahasa Inggris, keyboard, empat tema dan cache-buster aset.
+AniBase memakai bagian **Automatic Downloads** di Settings dan satu partial dialog pada Anime Detail serta External Anime. Schedule tetap membuka halaman detail yang sesuai. Perubahan UI mengikuti [aturan v2](../AGENTS.md), termasuk bahasa Inggris, keyboard, empat tema dan cache-buster aset.
 
 ## 7. Build, distribusi dan pembaruan
 
-**Dua edisi dari satu kode sumber.** Kedua builder menerima `--edition standard|complete` dan memakai Standard sebagai default. Untuk Complete, jalankan builder Linux dan Windows secara terpisah, masing-masing dengan manifest dan folder sumber pendamping sesuai platform. Linux memerlukan `--exe-only`. `--all-platforms` tersedia untuk Standard.
+**Satu paket per platform.** Builder memeriksa manifest dan sumber pendamping di `.cache/v<version>-companion-inputs/`. Gunakan `linux-x64.json` dan direktori `linux-x64/` untuk Linux, serta `win-x64.json` dan `win-x64/` untuk Windows. Untuk path khusus, jalankan perintah berikut dengan masukan lokal. Tambahkan `--check` untuk memeriksa masukan tanpa membuat paket.
 
 ```bash
-python -m scripts.build_arch_linux --exe-only --edition complete \
+python -m scripts.build_arch_linux --exe-only \
   --companion-manifest /path/to/linux-manifest.json \
   --companion-source /path/to/linux-companions
 
-python -m scripts.build_windows --edition complete \
+python -m scripts.build_windows \
   --companion-manifest /path/to/windows-manifest.json \
   --companion-source /path/to/windows-companions
 ```
 
-Ganti path contoh dengan masukan lokal. ZIP default Complete bernama `AniBase-v<version>-complete-arch-linux-x86_64.zip` dan `AniBase-v<version>-complete-win64.zip`.
+Nama ZIP rilis adalah `AniBase-v<version>-linux-x86_64.zip` dan `AniBase-v<version>-windows-x86_64.zip`.
 
 | Area | Implementasi dan pekerjaan Batch F |
 | --- | --- |
 | Masukan build | Kedua builder memverifikasi manifest `linux-x64` atau `win-x64`, checksum, executable serta berkas lisensi pendamping sebelum staging. Bagian `files` memetakan path relatif ke SHA-256 dan `components` mencatat asal serta resep build. |
-| Aset | Partial, CSS dan JS langganan tercantum di `REQUIRED_ASSETS`. Paket Complete menempatkan manifest dan biner di `tools/complete/`. Periksa atribusi dan izin distribusi untuk biner yang benar-benar dibundel. [Third-Party Notices](../THIRD_PARTY_NOTICES.md) |
+| Aset | Partial, CSS dan JS langganan tercantum di `REQUIRED_ASSETS`. Paket AniBase menempatkan manifest dan biner di `tools/companions/`. Periksa atribusi dan izin distribusi untuk biner yang benar-benar dibundel. [Third-Party Notices](../THIRD_PARTY_NOTICES.md) |
 | Linux | [build_arch_linux.py](../scripts/build_arch_linux.py) memakai PyInstaller onedir dengan aset di `_internal/` dan pendamping di luar direktori internal. Batch F memeriksa executable bit, dependensi native, Chromium App dan WebKit2GTK pada paket hasil ekstraksi. |
-| Windows | [build_windows.py](../scripts/build_windows.py) membuat paket portable dari Linux dengan launcher native dan Python 3.12 embeddable. `--check` memeriksa prasyarat umum dan cross-compiler. Manifest Complete diperiksa saat build. Batch F memeriksa DLL, runtime, WebView2 dan perilaku filesystem pada Windows native. |
-| Validasi | [release_check.py](../scripts/release_check.py) memeriksa edisi folder rilis terbaru. Pemeriksaan `SHA256SUMS.txt` mencakup daftar nama arsip. Pada Batch F, hitung ulang hash setiap ZIP, periksa isi serta ketiadaan data privat, dan verifikasi ekstraksi updater per edisi. |
+| Windows | [build_windows.py](../scripts/build_windows.py) membuat paket portable dari Linux dengan launcher native dan Python 3.12 embeddable. `--check` memeriksa prasyarat umum dan cross-compiler. Manifest pendamping juga diperiksa saat preflight. Batch F memeriksa DLL, runtime, WebView2 dan perilaku filesystem pada Windows native. |
+| Validasi | [release_check.py](../scripts/release_check.py) memeriksa manifest pendamping pada folder rilis terbaru. Pemeriksaan `SHA256SUMS.txt` mencakup daftar nama arsip. Pada Batch F, hitung ulang hash setiap ZIP, periksa isi serta ketiadaan data privat, dan verifikasi ekstraksi updater per platform. |
 
-**Updater.** Kode saat ini memilih ZIP berdasarkan edisi terpasang dan platform. Instalasi tanpa `edition.json` dikenali sebagai Standard. Ekstraksi memeriksa marker dan manifest Complete. Strategi kanal publikasi dan kompatibilitas dengan updater yang dirilis sebelum pemisahan edisi masuk Batch F. [Updater](../anibase/desktop/updater.py)
+**Updater.** [Updater](../anibase/desktop/updater.py) memilih ZIP sesuai platform, mengabaikan cache varian lama dan memeriksa manifest beserta checksum pendamping saat ekstraksi. Pengguna kandidat lama yang memfilter nama ZIP berdasarkan varian perlu memasang paket baru secara manual satu kali. Profil dan ID seri dipertahankan.
 
-**Izin Linux setelah update.** `safe_extract_update_zip()` memulihkan izin eksekusi untuk AniBase dan alat media. Di Complete, fungsi ini juga memulihkan izin `Sonarr` dan `qbittorrent-nox` setelah validasi manifest. Uji peluncuran dari paket hasil update masuk Batch F.
+**Izin Linux setelah update.** `safe_extract_update_zip()` memulihkan izin eksekusi untuk AniBase dan alat media. Fungsi ini juga memulihkan izin `Sonarr` dan `qbittorrent-nox` setelah validasi manifest. Uji peluncuran dari paket hasil update masuk Batch F.
 
 **Ukuran dan rollback.** Ukur ukuran ZIP, total hasil ekstraksi, jumlah entri, kebutuhan ruang sementara dan RAM ketika idle serta saat transfer. Batas updater saat ini 650 MiB terkompresi, 1.500 MiB hasil ekstraksi dan 25.000 entri. Jika paket melewati batas, evaluasi ukuran dan jalur update sebelum publikasi. Simpan snapshot konsisten profil pendamping setelah proses berhenti, lalu uji pemulihan biner beserta profil jika versi baru memigrasikan database. Pertahankan media dan riwayat pengguna.
 
@@ -177,46 +174,45 @@ Ganti path contoh dengan masukan lokal. ZIP default Complete bernama `AniBase-v<
 | Batch | Pekerjaan | Kriteria selesai |
 | --- | --- | --- |
 | A — Kelayakan | Uji feed publik dan pemetaan seri. Buktikan Sonarr dan klien headless dapat dijalankan terisolasi pada mesin bersih Linux dan Windows. | Pilih klien dan minimal satu preset yang lolos §2. Buktikan setup tanpa instalasi manual, API key pengguna atau dashboard eksternal. |
-| B — Paket dan proses | Manifest edisi, staging, profil, startup, shutdown, isolasi dan pemulihan. | Standard berfungsi mandiri. Complete pulih setelah benturan port, restart dan crash tanpa menyentuh instalasi lain. |
+| B — Paket dan proses | Manifest pendamping, staging, profil, startup, shutdown, isolasi dan pemulihan. | Library berfungsi mandiri. Layanan pulih setelah benturan port, restart dan crash tanpa menyentuh instalasi lain. |
 | C — Konfigurasi | Persiapan otomatis, profil kualitas, RSS, klien, folder dan diagnosis. | Ulangi setelah kegagalan parsial tanpa duplikasi. Verifikasi pemisahan folder, penggunaan disk dan kebijakan seeding. |
 | D — Langganan | Pemetaan ID, subscribe, status, unsubscribe, pemulihan dan kontrol v2. | Satu klik pada identitas pasti. Kasus ambigu meminta pilihan. Uji dua tab, respons hilang, monitoring ulang dan judul lokal. |
 | E — Library | Watchdog, Auto Import, status impor, prioritas subtitle Indonesia lalu Inggris, play dan resume. | Satu episode pada seri dan musim yang tepat. Verifikasi ranking rilis, Spotlight, subtitle yang tersedia, playback, resume dan impor setelah restart. |
-| F — Rilis | Build dari commit dan versi kandidat yang sama, dokumentasi pengguna, pemisahan kanal updater dan pengujian native. | Catat versi, checksum, hasil pengujian per OS dan bukti pemulihan. Publikasi memerlukan keputusan tersendiri. |
+| F — Rilis | Build dari commit dan versi kandidat yang sama, dokumentasi pengguna, validasi updater per platform dan pengujian native. | Catat versi, checksum, hasil pengujian per OS dan bukti pemulihan. Publikasi memerlukan keputusan tersendiri. |
 
 **Batch F ditunda.** Checklist paket di bawah menjadi acuan saat persiapan rilis dilanjutkan. Pekerjaan dokumentasi dapat berjalan tanpa build atau uji paket.
 
 ### Status implementasi Batch B, 22 Desember 2026
 
-- Builder Linux dan Windows menerima `--edition complete`, `--companion-manifest` dan `--companion-source`. Standard tetap menjadi default. Manifest memuat `schema: 1`, `platform` (`linux-x64` atau `win-x64`), `files` berupa path relatif dan SHA-256, serta `components` untuk Sonarr dan qBittorrent. Tiap komponen mencantumkan `version`, `source`, `build_recipe` dan `license_file`. Semua berkas dan lisensi wajib tersedia di sumber lokal dan cocok dengan checksum sebelum staging. Builder tidak mengunduh versi pendamping secara dinamis.
-- Paket Complete menaruh biner pada `tools/complete/` dan `edition.json` di root aplikasi. Profil, log, kunci terenkripsi dan persetujuan penggunaan pertama berada di data pengguna `complete/`. Startup berjalan hanya setelah aktivasi eksplisit. API administrasi diarahkan ke loopback. Proses yang diluncurkan AniBase dihentikan pada Quit. Monitor mencoba ulang setelah crash atau benturan port tanpa menghentikan proses lain.
-- Updater memilih aset berdasarkan edisi yang terpasang dan memvalidasi marker, checksum serta executable bit saat ekstraksi Complete. Cache aset edisi lama diabaikan. `release_check.py` memvalidasi manifest pada folder Complete.
-- Pengujian kode menggunakan biner sintetis untuk staging Linux dan Windows, pemulihan proses, benturan port, pemisahan edisi updater dan ekstraksi ZIP Linux. **Belum ada build Complete dengan biner Sonarr/qBittorrent nyata yang dipin pada workspace ini.** Karena itu kriteria startup nyata, restart nyata dan distribusi paket belum dinyatakan lulus. Uji native Windows dilewati; pengujian builder Windows di sini hanya memeriksa staging sintetis.
+- Builder Linux dan Windows memerlukan berkas pendamping yang cocok dengan platform. Manifest memuat `schema: 1`, `platform` (`linux-x64` atau `win-x64`), `files` berupa path relatif dan SHA-256, serta `components` untuk Sonarr dan qBittorrent. Tiap komponen mencantumkan `version`, `source`, `build_recipe` dan `license_file`. Semua berkas dan lisensi wajib tersedia di sumber lokal dan cocok dengan checksum sebelum staging. Builder tidak mengunduh versi pendamping secara dinamis.
+- Paket AniBase menaruh biner pada `tools/companions/` bersama manifest. Profil, log, kunci terenkripsi dan persetujuan penggunaan pertama berada di profil pengguna. Startup berjalan hanya setelah aktivasi eksplisit. API administrasi diarahkan ke loopback. Proses yang diluncurkan AniBase dihentikan pada Quit. Monitor mencoba ulang setelah crash atau benturan port tanpa menghentikan proses lain.
+- Pengujian kode memakai biner sintetis untuk staging, pemulihan proses, benturan port dan ekstraksi ZIP. Verifikasi paket baru di kedua OS tetap diperlukan sebelum rilis.
 
 ### Status implementasi Batch C, 1 Januari 2027
 
-- **Settings → Automatic Downloads** tersedia di AniBase Complete. Pilih root anime yang sudah terdaftar, folder kerja yang terpisah, dan satu feed torrent RSS publik lewat HTTPS. Konfirmasi pemberitahuan qBittorrent untuk memulai. Settings menampilkan tahap setup, penyebab kegagalan dan opsi retry. **Pause** menghentikan kedua proses kelolaan sambil mempertahankan konfigurasi dan file.
+- **Settings → Automatic Downloads** tersedia di AniBase. Pilih root anime yang sudah terdaftar, folder kerja yang terpisah, dan satu feed torrent RSS publik lewat HTTPS. Konfirmasi pemberitahuan qBittorrent untuk memulai. Settings menampilkan tahap setup, penyebab kegagalan dan opsi retry. **Pause** menghentikan kedua proses kelolaan sambil mempertahankan konfigurasi dan file.
 - qBittorrent memakai WebUI loopback dengan kredensial yang dibuat AniBase, kategori `anibase`, serta subfolder `incomplete` dan `complete`. Batas rasio seeding ditetapkan ke 0 dengan aksi Pause dan file dipertahankan. Port forwarding otomatis dinonaktifkan. [API qBittorrent 5](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-%28qBittorrent-5.0%29)
-- Sonarr memakai profil **AniBase Complete 1080p / 720p** tanpa upgrade otomatis. Sonarr mengimpor dengan hardlink jika folder ada pada volume yang sama dan hardlink didukung. Folder musim, penamaan `SxxEyy` dan impor subtitle `srt,ass,ssa` dikonfigurasi. Preferences dan restore mencegah folder kerja bertumpang tindih dengan library, Movie atau Auto Import. Pemeriksaan startup memvalidasi kembali folder aktif. [API Sonarr v4.0.20.3014](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/openapi.json)
+- Sonarr memakai profil **AniBase 1080p / 720p** tanpa upgrade otomatis. Sonarr mengimpor dengan hardlink jika folder ada pada volume yang sama dan hardlink didukung. Folder musim, penamaan `SxxEyy` dan impor subtitle `srt,ass,ssa` dikonfigurasi. Preferences dan restore mencegah folder kerja bertumpang tindih dengan library, Movie atau Auto Import. Pemeriksaan startup memvalidasi kembali folder aktif. [API Sonarr v4.0.20.3014](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/openapi.json)
 - Sonarr memvalidasi satu feed RSS saat konfigurasi dan retry. Pencarian otomatis dan interaktif dinonaktifkan untuk indexer ini. Feed diisi pengguna karena kandidat dari Batch A masih memerlukan penerimaan rilis. Konfigurasi yang terkonfirmasi disimpan per langkah sehingga retry dapat memakai root, profil, klien dan indexer yang sudah ada.
 - Rute `POST /api/subscriptions/{status,preflight,enable,retry,disable}` memerlukan JSON, host lokal dan action token, serta mengirim `Cache-Control: no-store`. Preflight memeriksa akses tulis, hubungan folder setelah resolusi path, ruang tersedia, dan kesamaan volume. Setup berjalan di background.
 - Uji native Linux dengan Sonarr 4.0.20.3014 dan qBittorrent 5.3.1 memakai profil sementara dan RSS sintetis di jaringan loopback terisolasi. RSS yang gagal bisa diperbaiki lewat retry. ID konfigurasi tetap sama ketika retry dan ketika aktif kembali setelah Pause. qBittorrent menghentikan torrent uji yang sudah lengkap dan mempertahankan file sintetisnya. Chromium memeriksa form, persetujuan, kegagalan feed, retry, status dan Pause pada empat tema dengan lebar 390 dan 1.440 piksel.
 - Di Linux, 352 tes regresi lulus dalam proses utama dan 40 tes sinkronisasi, backup serta shutdown lulus dalam proses terpisah. Jika digabung, tes shutdown Batch B3 terkena mock `DeferredThread` dari modul riwayat yang tertinggal di antrean. Kegagalan yang sama muncul di commit awal `b3fa19a`.
-- Uji native Windows dan penerimaan ZIP Complete masuk Batch F. Langganan seri dan pengujian transfer hingga impor dari paket tetap menjadi bagian Batch D sampai F.
+- Uji native Windows dan penerimaan ZIP masuk Batch F. Langganan seri dan pengujian transfer hingga impor dari paket tetap menjadi bagian Batch D sampai F.
 
 ### Status implementasi Batch D, 1 Januari 2027
 
-- Detail anime lokal dan eksternal menampilkan **Subscribe** di AniBase Complete pada perangkat host. Halaman memakai ID AniList dan MAL dari metadata serta daftar pemetaan Kometa yang dibaca saat diperlukan dan disimpan sementara di memori. Sonarr memverifikasi seri dan musim. Pemetaan tunggal dengan judul dan metadata yang cocok bisa dipakai langsung. Jika hasil meragukan, pengguna mengonfirmasi seri serta musim dan dapat mencari lewat judul atau TVDB ID. Split cour dipantau pada cakupan musim TVDB yang dipilih. [Kometa Anime IDs](https://github.com/Kometa-Team/Anime-IDs)
-- Tautan disimpan secara atomik di profil privat Complete. Retry membaca seri yang telah dibuat melalui TVDB ID. Status **Subscribed** memakai hasil baca ulang Sonarr. Untuk perubahan yang belum terkonfirmasi, **Check Status** melanjutkan rekonsiliasi. Sonarr memakai folder lokal yang sudah ada jika berada langsung di root yang dikelola dan memakai struktur `Season 01` serta nama episode `SxxEyy`. File lama dipertahankan.
+- Detail anime lokal dan eksternal menampilkan **Subscribe** di AniBase pada perangkat host. Halaman memakai ID AniList dan MAL dari metadata serta daftar pemetaan Kometa yang dibaca saat diperlukan dan disimpan sementara di memori. Sonarr memverifikasi seri dan musim. Pemetaan tunggal dengan judul dan metadata yang cocok bisa dipakai langsung. Jika hasil meragukan, pengguna mengonfirmasi seri serta musim dan dapat mencari lewat judul atau TVDB ID. Split cour dipantau pada cakupan musim TVDB yang dipilih. [Kometa Anime IDs](https://github.com/Kometa-Team/Anime-IDs)
+- Tautan disimpan secara atomik di profil privat AniBase. Retry membaca seri yang telah dibuat melalui TVDB ID. Status **Subscribed** memakai hasil baca ulang Sonarr. Untuk perubahan yang belum terkonfirmasi, **Check Status** melanjutkan rekonsiliasi. Sonarr memakai folder lokal yang sudah ada jika berada langsung di root yang dikelola dan memakai struktur `Season 01` serta nama episode `SxxEyy`. File lama dipertahankan.
 - **Unsubscribe** melepas satu tautan pada musim. Tautan lain pada musim yang sama tetap berlaku. Resubscribe memilih episode mendatang berdasarkan waktu mulai monitoring yang baru. Aksi langganan tidak mengubah progres tontonan.
 - Sebanyak 326 tes regresi terarah lulus. Uji Sonarr 4.0.20.3014 di Linux memakai SkyHook sintetis dengan jaringan terisolasi. Verifikasi mencakup folder lokal, dua musim, dua tautan pada satu musim, Unsubscribe, Subscribe ulang, dan isi file lama. Chromium memeriksa dialog detail lokal dan eksternal pada empat tema di lebar 390 dan 1.440 piksel, serta konfirmasi musim dan pengembalian fokus lewat Escape.
 - Pengujian transfer, status impor dan playback masuk Batch E. Validasi paket Windows dan Linux masuk Batch F.
 
 ### Implementasi Batch E
 
-- Profil **AniBase Complete 1080p / 720p** menyetarakan kedua resolusi dan mematikan prioritas terpisah untuk Proper dan Repack. Judul rilis dengan penanda eksplisit seperti `Sub Indo` mendapat 100 poin, dan `English Subs` mendapat 10. Resolusi 1080p mendapat 1 poin sebagai pembanding terakhir untuk skor bahasa yang sama. Rilis tanpa penanda tetap memenuhi syarat. Preferensi berlaku untuk kandidat yang tersedia bersama. Upgrade otomatis tetap mati. Penanda judul hanya petunjuk. [Pengaturan Custom Format Sonarr](https://wiki.servarr.com/sonarr/settings#custom-formats-2)
-- Profil Complete yang sudah dikonfigurasi diperbarui di latar belakang menggunakan ID profil yang sudah dipakai seri. Setup baru dan **Retry** menerapkan aturan yang sama. Perubahan memelihara entri Sonarr milik profil Complete.
-- **Check Status** memeriksa antrean Sonarr dan mencocokkan episode baru ke seri, musim, root, path, serta ukuran berkas. **Play Episode** muncul setelah file lokal lengkap dan bisa ditemukan oleh AniBase. Watchdog dan sinkronisasi awal memperbarui katalog serta Spotlight. Folder kerja Complete tetap terpisah dari sumber Auto Import.
-- Player memilih subtitle dialog Indonesia lalu Inggris untuk episode pada musim yang terhubung ke Complete. Pemilihan mencakup subtitle embedded dan sidecar nama episode yang sama. Pemilihan manual dan pengaturan untuk mematikan subtitle tetap tersedia. Subtitle yang menyusul video dapat ditemukan pada pemuatan ulang player.
+- Profil **AniBase 1080p / 720p** menyetarakan kedua resolusi dan mematikan prioritas terpisah untuk Proper dan Repack. Judul rilis dengan penanda eksplisit seperti `Sub Indo` mendapat 100 poin, dan `English Subs` mendapat 10. Resolusi 1080p mendapat 1 poin sebagai pembanding terakhir untuk skor bahasa yang sama. Rilis tanpa penanda tetap memenuhi syarat. Preferensi berlaku untuk kandidat yang tersedia bersama. Upgrade otomatis tetap mati. Penanda judul hanya petunjuk. [Pengaturan Custom Format Sonarr](https://wiki.servarr.com/sonarr/settings#custom-formats-2)
+- Profil AniBase yang sudah dikonfigurasi diperbarui di latar belakang menggunakan ID profil yang sudah dipakai seri. Setup baru dan **Retry** menerapkan aturan yang sama. Perubahan memelihara entri Sonarr milik profil AniBase.
+- **Check Status** memeriksa antrean Sonarr dan mencocokkan episode baru ke seri, musim, root, path, serta ukuran berkas. **Play Episode** muncul setelah file lokal lengkap dan bisa ditemukan oleh AniBase. Watchdog dan sinkronisasi awal memperbarui katalog serta Spotlight. Folder kerja Automatic Downloads tetap terpisah dari sumber Auto Import.
+- Player memilih subtitle dialog Indonesia lalu Inggris untuk episode pada musim yang terhubung ke langganan. Pemilihan mencakup subtitle embedded dan sidecar nama episode yang sama. Pemilihan manual dan pengaturan untuk mematikan subtitle tetap tersedia. Subtitle yang menyusul video dapat ditemukan pada pemuatan ulang player.
 - Uji native Linux memakai Sonarr `4.0.20.3014`, qBittorrent-nox `5.3.1`, SkyHook dan RSS sintetis, serta peer di jaringan terisolasi. Dari tiga kandidat dalam satu sinkronisasi, Sonarr memilih **720p Sub Indo** di atas **1080p English Subs** dan **1080p** tanpa penanda. qBittorrent menyelesaikan transfer, lalu Sonarr mengimpor satu video dengan hardlink beserta sidecar `.id.srt` dan `.en.srt`. AniBase memilih `.id.srt`, mengindeks episode di Spotlight, dan masih melihat file yang sama setelah Sonarr dimulai ulang.
 - Tes integrasi AniBase memverifikasi streaming, fallback Inggris, subtitle Indonesia yang datang belakangan, resume setelah restart, dan ketiadaan scrobble saat impor. Chromium memeriksa dialog di empat tema pada lebar 390 dan 1.440 piksel. Penerimaan dari paket Linux dan pengujian native Windows tetap dicatat di Batch F.
 
@@ -225,8 +221,8 @@ Ganti path contoh dengan masukan lokal. ZIP default Complete bernama `AniBase-v<
 - Tambah `tests/test_sonarr.py` untuk adapter dan route menggunakan server loopback tiruan, runtime sementara, kredensial sintetis dan permintaan bersamaan. Uji 401/403, 409, 429, 5xx, JSON tak valid, timeout, respons terlalu besar, retry aman dan kegagalan tulis.
 - Perluas pengujian terkait di `test_settings_paths`, `test_external_anime`, `test_season_matching`, `test_data_sync_b3`, `test_watch_history`, `test_ass_subtitles` dan `test_subtitle_improvements`. Simulasikan rename atomik, hardlink, copy antardrive, subtitle yang tiba terlambat, event hilang, root dilepas, restart dan folder ganda. Pastikan subscribe dan impor tidak mengubah progres atau memicu scrobble.
 - Periksa `test_arch_linux_build_m6`, `test_windows_build_m7`, `test_updater_build_b7`, `test_build` dan `test_desktop`. Buat fixture ZIP yang sengaja memuat berkas rahasia sintetis untuk membuktikan validator menolaknya. Jalankan pemeriksaan JS per file, keseimbangan kurung CSS dan tes browser yang relevan.
-- Uji lifecycle pada tray, server dan helper. Simulasikan proses ganda, port dipakai aplikasi lain, profil terkunci, penghentian saat impor, secret di log dan konfigurasi rusak. Uji pemilihan ZIP dengan urutan aset dibalik dan cache update dari edisi lain.
-- Pada batch F gunakan Python 3.12.x, pemeriksaan `scripts/release_check.py --project-only`, preflight kedua builder, build executable kedua edisi di checkout terisolasi, lalu validasi per edisi. Lingkungan studi memakai Python 3.14.10. Catat hasil cross-build terpisah dari hasil eksekusi native.
+- Uji lifecycle pada tray, server dan helper. Simulasikan proses ganda, port dipakai aplikasi lain, profil terkunci, penghentian saat impor, secret di log dan konfigurasi rusak. Uji pemilihan ZIP dengan urutan aset dibalik dan cache update dari versi lama.
+- Pada batch F gunakan Python 3.12.x, pemeriksaan `scripts/release_check.py --project-only`, preflight kedua builder, build executable kedua platform di checkout terisolasi, lalu validasi per platform. Lingkungan studi memakai Python 3.14.10. Catat hasil cross-build terpisah dari hasil eksekusi native.
 
 ### Uji alur lengkap pada paket hasil ekstraksi
 
@@ -238,20 +234,20 @@ Ganti path contoh dengan masukan lokal. ZIP default Complete bernama `AniBase-v<
 
 | Skenario paket | Linux x86_64 | Windows x64 |
 | --- | --- | --- |
-| Standard dan Complete nonaktif, library lokal offline | Belum diuji | Belum diuji |
-| Complete bersih, proses terisolasi, aktivasi tanpa key manual | Belum diuji | Belum diuji |
+| Automatic Downloads nonaktif, library lokal offline | Belum diuji | Belum diuji |
+| Instalasi bersih, proses terisolasi, aktivasi tanpa key manual | Belum diuji | Belum diuji |
 | Feed publik kompatibel, pemetaan judul dan penanganan gangguan | Belum diuji | Belum diuji |
 | Subscribe satu klik, seri lama, season ambigu, unsubscribe dan subscribe ulang | Belum diuji | Belum diuji |
 | Transfer, seeding sesuai pilihan, impor satu kali, episode dapat diputar | Belum diuji | Belum diuji |
 | ASS embedded, sidecar Indonesia, subtitle terlambat, video tanpa subtitle, resume | Belum diuji | Belum diuji |
 | Tray, Quit, restart, feed terlewat, drive dilepas dan pemulihan | Belum diuji | Belum diuji |
-| Update sesuai edisi, izin executable, perlindungan data dan rollback | Belum diuji | Belum diuji |
+| Update sesuai platform, izin executable, perlindungan data dan rollback | Belum diuji | Belum diuji |
 
-**Kriteria rilis.** Complete layak disebut siap pakai bila pengguna baru pada kedua OS bisa menyelesaikan setup sekali dan mengikuti seri yang didukung tanpa memasang alat tambahan, mengisi API key, atau membuka dashboard lain. Lampirkan bukti pengujian dan hasil tinjauan visual sebelum mengubah status M15.
+**Kriteria rilis.** AniBase layak disebut siap pakai bila pengguna baru pada kedua OS bisa menyelesaikan setup sekali dan mengikuti seri yang didukung tanpa memasang alat tambahan, mengisi API key, atau membuka dashboard lain. Lampirkan bukti pengujian dan hasil tinjauan visual sebelum mengubah status M15.
 
 ## 9. Hasil Batch A
 
-**21 Desember 2026 — lulus sebagian.** Sonarr dan qBittorrent dapat dijalankan dari hasil ekstraksi pada dua lingkungan uji. Pertahankan qBittorrent sebagai kandidat. Pencocokan langsung dari RSS masih terbatas. Normalisasi tambahan di laboratorium berhasil untuk sepuluh seri. Belum ada paket AniBase Complete atau perubahan builder.
+**21 Desember 2026 — lulus sebagian.** Sonarr dan qBittorrent dapat dijalankan dari hasil ekstraksi pada dua lingkungan uji. Pertahankan qBittorrent sebagai kandidat. Pencocokan langsung dari RSS masih terbatas. Normalisasi tambahan di laboratorium berhasil untuk sepuluh seri. Saat studi ini dilakukan, integrasi belum dikemas.
 
 ### Uji proses dan API
 

@@ -1,19 +1,19 @@
-"""Host-only setup diagnostics for AniBase Complete."""
+"""Host-only setup diagnostics for Automatic Downloads."""
 
 from flask import jsonify, url_for
 from itsdangerous import BadData
 
 from anibase.desktop import subscriptions
-from anibase.desktop.companions import complete_bundle, sonarr_status
-from anibase.desktop.complete_configuration import (
-    CompleteConfigurationError,
+from anibase.desktop.companions import companion_bundle, sonarr_status
+from anibase.desktop.download_configuration import (
+    DownloadConfigurationError,
     configuration_status,
     request_pause,
     request_setup,
 )
-from anibase.desktop.complete_setup import CompletePathError, inspect_complete_paths
+from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
 from anibase.integrations.sonarr import SonarrDiagnosticError
-from anibase.settings import load_settings
+from anibase.settings import get_settings_library_paths, load_settings
 from anibase.web.helpers import (
     get_json_body,
     host_only,
@@ -31,6 +31,9 @@ def api_subscription_status():
         return error_response
     if "detail" in body:
         return _detail_operation("status", body)
+    bundle_error = _require_companion_bundle()
+    if bundle_error:
+        return bundle_error
     setup = configuration_status()
     sonarr = {"state": "checking"} if setup["state"] in ("setting_up", "pausing") else sonarr_status()
     return jsonify(ok=True, sonarr=sonarr, setup=setup)
@@ -42,24 +45,24 @@ def api_subscription_preflight():
     body, error_response = get_json_body()
     if body is None:
         return error_response
-    bundle_error = _require_complete_bundle()
+    bundle_error = _require_companion_bundle()
     if bundle_error:
         return bundle_error
 
     try:
-        folders = inspect_complete_paths(load_settings(), body.get("library_path"), body.get("working_path"))
-    except CompletePathError as error:
+        folders = inspect_download_paths(load_settings(), body.get("library_path"), body.get("working_path"))
+    except DownloadPathError as error:
         return json_error(error.code, str(error), 400)
     return jsonify(ok=True, folders=folders)
 
 
-def _require_complete_bundle():
+def _require_companion_bundle():
     try:
-        if complete_bundle() is not None:
+        if companion_bundle() is not None:
             return None
     except (OSError, ValueError):
-        return json_error("invalid_companion_bundle", "The AniBase Complete bundle could not be opened.", 503)
-    return json_error("complete_required", "Automatic downloads require AniBase Complete.", 404)
+        return json_error("invalid_companion_bundle", "The Automatic Downloads tools are damaged. Reinstall AniBase.", 503)
+    return json_error("missing_companions", "The Automatic Downloads tools are missing. Reinstall AniBase.", 503)
 
 
 @host_only
@@ -68,14 +71,14 @@ def api_subscription_enable():
     body, error_response = get_json_body()
     if body is None:
         return error_response
-    bundle_error = _require_complete_bundle()
+    bundle_error = _require_companion_bundle()
     if bundle_error:
         return bundle_error
     if body.get("legal_notice_accepted") is not True:
         return json_error("acceptance_required", "Confirm the qBittorrent and BitTorrent notice to continue.", 400)
     fields = ("library_path", "working_path", "rss_url")
     if any(not isinstance(body.get(field), str) or not body[field].strip() for field in fields):
-        return json_error("invalid_complete_settings", "Choose a library folder, working folder, and RSS feed.", 400)
+        return json_error("invalid_download_settings", "Choose a library folder, working folder, and RSS feed.", 400)
     if not request_setup({field: body[field].strip() for field in fields}):
         return json_error("setup_busy", "Automatic Downloads setup is busy. Check its status and try again.", 409)
     return jsonify(ok=True, state="setting_up"), 202
@@ -87,7 +90,7 @@ def api_subscription_disable():
     body, error_response = get_json_body()
     if body is None:
         return error_response
-    bundle_error = _require_complete_bundle()
+    bundle_error = _require_companion_bundle()
     if bundle_error:
         return bundle_error
     if not request_pause():
@@ -96,7 +99,7 @@ def api_subscription_disable():
 
 
 def _detail_operation(operation, body):
-    bundle_error = _require_complete_bundle()
+    bundle_error = _require_companion_bundle()
     if bundle_error:
         return bundle_error
     try:
@@ -125,7 +128,10 @@ def _detail_operation(operation, body):
                 raise ValueError("Invalid import status request")
             setup = configuration_status()
             if setup["state"] != "configured":
-                return jsonify(ok=True, state="disabled", message=setup["message"] or "Enable Automatic Downloads in Settings.")
+                return jsonify(
+                    ok=True, state="disabled", message=setup["message"],
+                    setup=setup, library_paths=get_settings_library_paths(load_settings()),
+                )
             result = subscriptions.status(source, include_import=include_import)
             imported = result.get("import_status")
             if imported:
@@ -136,7 +142,7 @@ def _detail_operation(operation, body):
         return jsonify(ok=True, **result)
     except (BadData, ValueError):
         return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)
-    except (CompleteConfigurationError, CompletePathError, subscriptions.SubscriptionError) as error:
+    except (DownloadConfigurationError, DownloadPathError, subscriptions.SubscriptionError) as error:
         return json_error("subscription_conflict", str(error), 409)
     except SonarrDiagnosticError as error:
         return json_error(error.code, str(error), 503)

@@ -122,14 +122,12 @@
                             <span>Backup &amp; Restore</span>
                         </span>
                     </a>
-                    {% if show_automatic_downloads %}
                     <a href="#settings-automatic-downloads">
                         <span class="settings-nav-item">
                             <svg class="settings-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M12 3v12m-4-4 4 4 4-4"></path></svg>
                             <span>Automatic Downloads</span>
                         </span>
                     </a>
-                    {% endif %}
                 </div>
             </nav>
 
@@ -2062,12 +2060,11 @@
                 </div>
             </section>
 
-            {% if show_automatic_downloads %}
             <section class="settings-card" id="settings-automatic-downloads">
                 <div class="settings-card-head">
                     <div>
                         <h2>Automatic Downloads</h2>
-                        <p>Configure the Sonarr and qBittorrent services bundled with AniBase Complete.</p>
+                        <p>Configure the Sonarr and qBittorrent services bundled with AniBase.</p>
                         <p>Sonarr prefers releases marked with Indonesian subtitles, then English.</p>
                     </div>
                 </div>
@@ -2138,7 +2135,6 @@
                     </div>
                 </form>
             </section>
-            {% endif %}
 
             <form id="settingsCleanupForm" method="POST" action="{{ url_for('cleanup_cache_settings') }}">
                 <input type="hidden" name="action_token" value="{{ action_token }}">

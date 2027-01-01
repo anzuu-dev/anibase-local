@@ -1,4 +1,4 @@
-"""Signed detail context and Sonarr candidate choices for Complete."""
+"""Signed detail context and Sonarr candidate choices for Automatic Downloads."""
 
 import json
 import re
@@ -6,7 +6,6 @@ import secrets
 
 from itsdangerous import URLSafeTimedSerializer
 
-from anibase.desktop.companions import complete_bundle
 from anibase.metadata import normalize_provider_id
 from anibase.web.helpers import is_local_request
 
@@ -15,11 +14,6 @@ _signer = URLSafeTimedSerializer(secrets.token_urlsafe(32))
 
 def detail_context(info, *, anilist_id=None, mal_id=None, local_name=None, local_season=None):
     if not is_local_request():
-        return None
-    try:
-        if complete_bundle() is None:
-            return None
-    except (OSError, ValueError):
         return None
     info = info or {}
     kind = str(info.get("format") or "").strip().lower()

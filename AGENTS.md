@@ -9,12 +9,12 @@ Single source of truth for engineering, design, and workflow rules in this repos
 AniBase is a **local-first personal anime library** (local files, LAN streaming, external players, desktop shell) with metadata from AniList and optional MyAnimeList progress sync. Stay on the current stack; do **not** migrate to cloud hosting, hosted databases, Node/React/Tailwind frameworks, or bundlers.
 
 - **Stack:** Python 3.10+ for development (Linux release builder targets 3.12.x, Windows portable bundles 3.12.x) + Flask (`create_app()` in `anibase/web/__init__.py`, re-exported by `anibase/__init__.py`), Jinja2 (`templates/`), SQLite + FTS5 (`anibase/db.py`), Vanilla ES6+ JS & CSS (`static/`), Plyr (`static/js/plyr.js`), media pipeline (`anibase/ffmpeg.py`, `anibase/thumbnails.py`, `anibase/subtitles.py`).
-- **Editions:** Standard is the default build. Complete adds opt-in Automatic Downloads with managed Sonarr and qBittorrent. Keep companion administration on loopback and subscription actions host-only with an action token. Sonarr imports into the library, and Watchdog indexes the result. Keep the managed working folder separate from Auto Import. [M15](docs/m15-sonarr-integration-plan.md)
+- **Distribution:** Ship one AniBase Local package per platform. Always bundle managed Sonarr and qBittorrent in `tools/companions/`. Automatic Downloads requires explicit opt-in before either service runs. Keep existing user profiles and subscription IDs on upgrade. Keep companion administration on loopback and subscription actions host-only with an action token. Sonarr imports into the library, and Watchdog indexes the result. Keep the managed working folder separate from Auto Import. [M15](docs/m15-sonarr-integration-plan.md)
 - **Layout:**
   - `main.py` (web server) · `tray_ui.py` (tray app) · `anibase/desktop/` (desktop shell helpers) · `scripts/` (build, release check, dev setup).
   - `anibase/` core services: `constants.py`, `db.py`, `scanner.py`, `metadata.py`, `media.py`, `player.py`, `watch.py`, `watcher.py`, `settings.py`, `utils.py`, `crypto.py`.
   - `anibase/integrations/`: AniList, Tenrai, Jikan, MyAnimeList, AniSkip, Discord RPC, Sonarr, qBittorrent and anime ID mapping.
-  - `anibase/desktop/`: `companions.py` and `companion_manifest.py` for Complete processes and package manifests, `complete_setup.py` and `complete_configuration.py` for setup, `subscription_matching.py` and `subscriptions.py` for series and season linking.
+  - `anibase/desktop/`: `companions.py` and `companion_manifest.py` for managed processes and package manifests, `download_setup.py` and `download_configuration.py` for setup, `subscription_matching.py` and `subscriptions.py` for series and season linking.
   - `anibase/web/`: `routes_pages.py` and `pages/` (HTML), `routes_api.py` (API registry), `helpers.py`, `api/*_routes.py`, `subscription_detail.py` (signed detail context and season choices).
   - `templates/` (views + `_*.html` partials) · `static/` (`css/`, `js/`, `img/`, `vendor/`, offline `fonts/neue-montreal/`, `fonts/Noto_Serif_JP/`) · `tests/` (unittest).
 - **Commands:**
@@ -95,11 +95,11 @@ The four theme labels in Setup and Settings are **Cobalt Blue** (`:root`, defaul
 | Setup & Setup Loading | `setup.html`, `setup_loading.html` | `setup.css`, `setup-loading.css`, `setup.js`, `setup-loading.js` | `/setup`, `/setup/sync`, `routes_pages.py`, `api/settings_routes.py`, `scanner.py` |
 | About | `project-overview.html` | `about.css`, `about.js` | `/about`, `pages/profile_about_pages.py` |
 
-### Complete edition surfaces
+### Automatic Downloads surfaces
 
 | Surface | Templates | CSS / JS | Backend |
 | --- | --- | --- | --- |
-| Automatic Downloads settings | `settings.html` (`#settings-automatic-downloads`) | `settings.css`, `settings.js` | `POST /api/subscriptions/{status,preflight,enable,retry,disable}`, `api/subscription_routes.py`, `anibase/desktop/complete_configuration.py` |
+| Automatic Downloads settings | `settings.html` (`#settings-automatic-downloads`) | `settings.css`, `settings.js` | `POST /api/subscriptions/{status,preflight,enable,retry,disable}`, `api/subscription_routes.py`, `anibase/desktop/download_configuration.py` |
 | Anime subscriptions and import status | `_anime_subscription.html` on local and external anime detail | `subscriptions.css`, `subscriptions.js` | `POST /api/subscriptions/{status,lookup,subscribe,unsubscribe}`, `api/subscription_routes.py`, `subscription_detail.py`, `anibase/desktop/subscriptions.py` |
 
 ### Remaining v1 Surfaces — open for v2 redesign

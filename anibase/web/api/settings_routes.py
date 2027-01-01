@@ -9,8 +9,8 @@ import requests
 from flask import Response, jsonify, redirect, request
 
 from anibase.background import start_background_job
-from anibase.desktop.complete_configuration import (
-    CompleteConfigurationError,
+from anibase.desktop.download_configuration import (
+    DownloadConfigurationError,
     validate_settings_storage,
 )
 from anibase.scanner import claim_setup_sync, queue_settings_library_sync
@@ -217,7 +217,7 @@ def update_settings():
     with api.constants.SETTINGS_LOCK:
         try:
             validate_settings_storage(settings)
-        except CompleteConfigurationError as error:
+        except DownloadConfigurationError as error:
             return redirect(f"/settings?storage_error={quote_plus(str(error))}")
         api.save_settings(settings)
     api.apply_settings(settings)

@@ -6,6 +6,7 @@ Bundles:
   - Official Python 3.12 Windows Embeddable runtime (python/pythonw.exe + python/python.exe)
   - All win_amd64 binary wheels unpacked into python/Lib/site-packages/
   - Windows ffmpeg.exe and ffprobe.exe in tools/
+  - Managed Sonarr and qBittorrent in tools/companions/
   - AniBase application code, templates, and static assets
 
 End users on Windows simply extract the ZIP and double-click AniBase.exe.
@@ -740,40 +741,29 @@ def validate_windows_release_zip(zip_path: Path) -> None:
         versions = APP_VERSION_ASSIGNMENT.findall(constants)
         if versions != [release_version]:
             raise RuntimeError(f"Windows package runtime version {versions!r} does not match {release_version}.")
-        marker_name = f"{release_root}/edition.json"
-        if marker_name not in zf.namelist() and any(
-            n.startswith(f"{release_root}/tools/complete/") for n in zf.namelist()
-        ):
-            raise ValueError("Complete companion files lack an edition marker")
-        if marker_name in zf.namelist():
-            from scripts.m15_companions import load_manifest
-            marker = json.loads(zf.read(marker_name))
-            if marker != {"edition": "complete", "platform": "win-x64", "schema": 1}:
-                raise ValueError("Invalid Complete edition marker")
-            manifest_name = f"{release_root}/tools/complete/manifest.json"
-            with tempfile.TemporaryDirectory() as tmp:
-                manifest_path = Path(tmp) / "manifest.json"
-                manifest_path.write_bytes(zf.read(manifest_name))
-                manifest = load_manifest(manifest_path, "win-x64")
-            prefix = f"{release_root}/tools/complete/"
-            found = {n[len(prefix):] for n in zf.namelist() if n.startswith(prefix) and not n.endswith("/")}
-            if found != set(manifest["files"]) | {"manifest.json"}:
-                raise ValueError("Complete files differ from manifest")
-            for name, checksum in manifest["files"].items():
-                if hashlib.sha256(zf.read(prefix + name)).hexdigest() != checksum:
-                    raise ValueError(f"Complete ZIP checksum differs: {name}")
+        from scripts.m15_companions import BUNDLE_DIR, load_manifest
+        prefix = f"{release_root}/{BUNDLE_DIR.as_posix()}/"
+        manifest_name = prefix + "manifest.json"
+        if manifest_name not in zf.namelist():
+            raise ValueError("Missing Automatic Downloads companion manifest")
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = Path(tmp) / "manifest.json"
+            manifest_path.write_bytes(zf.read(manifest_name))
+            manifest = load_manifest(manifest_path, "win-x64")
+        found = [n[len(prefix):] for n in zf.namelist() if n.startswith(prefix) and not n.endswith("/")]
+        if sorted(found) != sorted([*manifest["files"], "manifest.json"]):
+            raise ValueError("Companion files differ from manifest")
+        for name, checksum in manifest["files"].items():
+            if hashlib.sha256(zf.read(prefix + name)).hexdigest() != checksum:
+                raise ValueError(f"Companion ZIP checksum differs: {name}")
 
 
 def build_windows_portable(version: str, refresh_wheels: bool = False, *,
-                           edition="standard", companion_manifest=None, companion_source=None) -> Path:
+                           companion_manifest=None, companion_source=None) -> Path:
     normalized_ver = base_build.normalize_version(version)
-    if edition not in ("standard", "complete"):
-        raise ValueError("Unknown edition")
-    if edition == "complete":
-        if companion_manifest is None or companion_source is None:
-            raise ValueError("Complete requires companion manifest and source")
-        from scripts.m15_companions import validate_sources
-        validate_sources(companion_manifest, companion_source, "win-x64")
+    companion_manifest, companion_source = base_build.companion_inputs(
+        normalized_ver, "win-x64", companion_manifest, companion_source
+    )
     # Windows portable always bundles official Python 3.12.10 embeddable + cp312 wheels,
     # independent of the Linux host Python version.
     base_build.preflight(source_only=True, allow_python=True)
@@ -813,7 +803,7 @@ def build_windows_portable(version: str, refresh_wheels: bool = False, *,
     fetch_windows_wheels(wheels_dir, refresh=refresh_wheels)
 
     RELEASES_DIR.mkdir(parents=True, exist_ok=True)
-    out_zip = RELEASES_DIR / f"{base_build.APP_NAME}-{normalized_ver}{'-complete' if edition == 'complete' else ''}-win64.zip"
+    out_zip = RELEASES_DIR / f"{base_build.APP_NAME}-{normalized_ver}-windows-x86_64.zip"
 
     _ignore_bytecode = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
     with tempfile.TemporaryDirectory(prefix=".anibase-win-portable-", dir=RELEASES_DIR) as tmp_root:
@@ -863,9 +853,8 @@ def build_windows_portable(version: str, refresh_wheels: bool = False, *,
 
         # 4. Extract Windows ffmpeg.exe, ffprobe.exe, and FFMPEG_LICENSE.txt
         extract_windows_ffmpeg(ffmpeg_zip, stage_dir / "tools")
-        if edition == "complete":
-            from scripts.m15_companions import stage
-            stage(companion_manifest, companion_source, stage_dir, "win-x64")
+        from scripts.m15_companions import stage
+        stage(companion_manifest, companion_source, stage_dir, "win-x64")
 
         # 5. Cross-compile native Windows AniBase.exe (with embedded icon & version info)
         compile_windows_launcher_exe(stage_dir / "AniBase.exe", normalized_ver)
@@ -908,17 +897,17 @@ def main():
     parser.add_argument("version", nargs="?", default=None, help="Release version (e.g. v1.5.7)")
     parser.add_argument("--check", action="store_true", help="Validate Windows build prerequisites and cross-compiler without building.")
     parser.add_argument("--refresh-wheels", action="store_true", help="Force re-downloading win_amd64 wheels instead of reusing cached wheels.")
-    parser.add_argument("--edition", choices=("standard", "complete"), default="standard")
     parser.add_argument("--companion-manifest", type=Path)
     parser.add_argument("--companion-source", type=Path)
     args = parser.parse_args()
     version = base_build.normalize_version(args.version or base_build.default_version())
     if args.check:
+        base_build.companion_inputs(version, "win-x64", args.companion_manifest, args.companion_source)
         base_build.preflight(source_only=True, allow_python=True)
         kind, toolchain, _ = _find_windows_cross_toolchain()
-        print(f"Checks passed ({kind}: {' '.join(toolchain)}). Target: {base_build.APP_NAME}-{version}-win64.zip. No output modified.")
+        print(f"Checks passed ({kind}: {' '.join(toolchain)}). Target: {base_build.APP_NAME}-{version}-windows-x86_64.zip. No output modified.")
         return 0
-    build_windows_portable(version, refresh_wheels=args.refresh_wheels, edition=args.edition,
+    build_windows_portable(version, refresh_wheels=args.refresh_wheels,
                            companion_manifest=args.companion_manifest, companion_source=args.companion_source)
     return 0
 

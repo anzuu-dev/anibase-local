@@ -1,5 +1,8 @@
 <div class="anime-subscription" data-subscription-detail="{{ subscription_detail }}" data-action-token="{{ action_token }}"
      data-status-url="{{ url_for('api_subscription_status') }}"
+     data-enable-url="{{ url_for('api_subscription_enable') }}"
+     data-retry-url="{{ url_for('api_subscription_retry') }}"
+     data-folder-url="{{ url_for('pick_settings_folder') }}"
      data-lookup-url="{{ url_for('api_subscription_lookup') }}"
      data-subscribe-url="{{ url_for('api_subscription_subscribe') }}"
      data-unsubscribe-url="{{ url_for('api_subscription_unsubscribe') }}">
@@ -19,6 +22,24 @@
             <span data-subscription-message-text></span>
         </p>
         <a class="subscription-secondary" href="{{ url_for('settings_page') }}#settings-automatic-downloads" data-subscription-settings hidden>Open Settings</a>
+    <form class="subscription-fields" data-subscription-setup hidden>
+        <label for="subscriptionLibrary">Library folder</label>
+        <select id="subscriptionLibrary" name="library_path" required></select>
+        <label for="subscriptionWorking">Download working folder</label>
+        <div class="subscription-search-row">
+            <input id="subscriptionWorking" name="working_path" type="text" autocomplete="off" required>
+            <button type="button" class="subscription-secondary" data-subscription-browse>Browse</button>
+        </div>
+        <small>Use an existing folder outside your library and Auto Import folders.</small>
+        <label for="subscriptionFeed">Torrent RSS feed</label>
+        <input id="subscriptionFeed" name="rss_url" type="url" autocomplete="off" maxlength="2048" required>
+        <small>Use a public HTTPS feed you have permission to use.</small>
+        <label class="subscription-consent">
+            <input name="legal_notice_accepted" type="checkbox" required>
+            <span>I understand that BitTorrent can upload to peers while downloading.</span>
+        </label>
+        <button type="submit" class="subscription-primary">Enable &amp; Subscribe</button>
+    </form>
         <form class="subscription-fields" data-subscription-search hidden>
             <label for="subscriptionQuery">Search Sonarr by title or TVDB ID</label>
             <div class="subscription-search-row">

@@ -12,6 +12,7 @@ from anibase.desktop import shell as _shell
 from anibase.desktop import updater as _updater
 from scripts import build_arch_linux as base_build
 from scripts import build_windows
+from tests.companion_fixtures import write_windows_companions
 
 
 class TestWindowsBuildM7(unittest.TestCase):
@@ -162,6 +163,7 @@ class TestWindowsBuildM7(unittest.TestCase):
     def test_validate_windows_release_zip_and_updater_end_to_end_compatibility(self):
         good_zip = self.root / "AniBase-v1.6.0-win64.zip"
         with zipfile.ZipFile(good_zip, "w") as zf:
+            write_windows_companions(zf, "AniBase v1.6.0")
             zf.writestr("AniBase v1.6.0/AniBase.exe", b"MZ-valid-pe")
             zf.writestr("AniBase v1.6.0/tray_ui.py", b"print('tray')")
             zf.writestr("AniBase v1.6.0/main.py", b"print('main')")
@@ -178,6 +180,14 @@ class TestWindowsBuildM7(unittest.TestCase):
         self.assertEqual(_updater.verify_archive_sha256(good_zip, expected_hash), expected_hash)
         extracted = _updater.safe_extract_update_zip(str(good_zip), str(self.root / "win_stage"), is_windows=True)
         self.assertTrue((extracted / "AniBase.exe").is_file())
+
+        broken_zip = self.root / "missing-companions.zip"
+        with zipfile.ZipFile(good_zip) as source, zipfile.ZipFile(broken_zip, "w") as target:
+            for name in source.namelist():
+                if "/tools/companions/" not in name:
+                    target.writestr(name, source.read(name))
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            build_windows.validate_windows_release_zip(broken_zip)
 
         mismatched_zip = self.root / "mismatched.zip"
         with zipfile.ZipFile(good_zip) as source, zipfile.ZipFile(mismatched_zip, "w") as target:
@@ -221,6 +231,7 @@ class TestWindowsBuildM7(unittest.TestCase):
     def test_validate_windows_release_zip_accepts_crlf_constants_version(self):
         crlf_zip = self.root / "AniBase-v2.0.0-win64.zip"
         with zipfile.ZipFile(crlf_zip, "w") as zf:
+            write_windows_companions(zf, "AniBase v2.0.0")
             zf.writestr("AniBase v2.0.0/AniBase.exe", b"MZ\x90\x00")
             zf.writestr("AniBase v2.0.0/tray_ui.py", b"print('tray')\n")
             zf.writestr("AniBase v2.0.0/main.py", b"print('main')\n")

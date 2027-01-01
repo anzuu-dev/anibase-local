@@ -24,6 +24,8 @@ ENTRYPOINT = "tray_ui.py"
 MIN_PYINSTALLER_VERSION = (6, 11, 0)
 REQUIRED_BUILD_PYTHON_SERIES = (3, 12)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(PROJECT_ROOT))
 RELEASES_DIR = PROJECT_ROOT / "releases"
 BUILD_DIR = PROJECT_ROOT / "build"
 DIST_DIR = PROJECT_ROOT / "dist"
@@ -1233,34 +1235,23 @@ def validate_existing_build():
     find_media_tool('ffprobe')
 
 
-def is_arch_linux():
-    """Return True when building on an Arch-based Linux distribution (Arch, CachyOS, EndeavourOS, etc.)."""
-    if os.name == "nt":
-        return False
-    os_release = Path("/etc/os-release")
-    if os_release.is_file():
-        try:
-            text = os_release.read_text(encoding="utf-8", errors="ignore").lower()
-            if "id=arch" in text or "id_like=arch" in text or "cachyos" in text:
-                return True
-        except OSError:
-            pass
-    return shutil.which("pacman") is not None
-
-
-def linux_platform_tag():
-    machine = platform.machine().lower()
-    arch = "x86_64" if machine in {"amd64", "x86_64"} else machine
-    prefix = "arch-linux" if is_arch_linux() else "linux"
-    return f"{prefix}-{arch}"
-
-
 def platform_tag():
     machine = platform.machine().lower()
     arch = "x86_64" if machine in {"amd64", "x86_64"} else machine
-    if os.name == "nt":
-        return "win64" if arch == "x86_64" else f"win-{arch}"
-    return linux_platform_tag()
+    return f"windows-{arch}" if os.name == "nt" else f"linux-{arch}"
+
+
+def companion_inputs(version, target, manifest=None, source=None):
+    """Resolve a pinned, platform-specific pair before touching release output."""
+    from scripts.m15_companions import validate_sources
+
+    if (manifest is None) != (source is None):
+        raise ValueError("Provide --companion-manifest and --companion-source together.")
+    if manifest is None:
+        inputs = PROJECT_ROOT / ".cache" / f"{version}-companion-inputs"
+        manifest, source = inputs / f"{target}.json", inputs / target
+    validate_sources(manifest, source, target)
+    return manifest, source
 
 
 def build_local_companion_zip(version, target_os, platform_name):
@@ -1429,7 +1420,7 @@ def extract_zip_safely(archive_path, dest_dir):
         cleanup_output(temp_dir)
 
 
-def build_local_windows_zip(version, *, edition="standard", companion_manifest=None, companion_source=None):
+def build_local_windows_zip(version):
     """Build the standalone Windows Release ZIP 100% locally via scripts/build_windows.py."""
     if os.name == "nt":
         raise RuntimeError(
@@ -1441,11 +1432,7 @@ def build_local_windows_zip(version, *, edition="standard", companion_manifest=N
     except ImportError:
         import build_windows as win_builder
 
-    if edition == "standard":
-        return win_builder.build_windows_portable(version)
-    return win_builder.build_windows_portable(
-        version, edition=edition, companion_manifest=companion_manifest, companion_source=companion_source
-    )
+    return win_builder.build_windows_portable(version)
 
 
 def main():
@@ -1492,9 +1479,8 @@ def main():
         action="store_true",
         help="Allow running the build on current Python series without raising version check error.",
     )
-    parser.add_argument("--edition", choices=("standard", "complete"), default="standard")
     parser.add_argument("--companion-manifest", type=Path,
-                        help="Pinned local manifest for the Complete edition.")
+                        help="Pinned local manifest for Sonarr and qBittorrent.")
     parser.add_argument("--companion-source", type=Path,
                         help="Directory of files listed in the companion manifest.")
     mode = parser.add_mutually_exclusive_group()
@@ -1506,27 +1492,30 @@ def main():
     mode.add_argument(
         "--exe-only",
         action="store_true",
-        help="Require an executable build; do not fall back to source release.",
+        help="Build an executable release (default).",
     )
     mode.add_argument('--package-existing', action='store_true',
                       help='Repackage existing dist/AniBase without re-running PyInstaller.')
     parser.add_argument('--check', action='store_true',
                         help='Validate build prerequisites and assets only; do not create or delete outputs.')
     args = parser.parse_args()
-    if args.edition == "complete":
-        if args.source_only or not args.exe_only:
-            parser.error("Complete requires an executable build with --exe-only.")
-        if not args.companion_manifest or not args.companion_source:
-            parser.error("Complete requires --companion-manifest and --companion-source.")
-        from scripts.m15_companions import validate_sources
-        validate_sources(args.companion_manifest, args.companion_source,
-                         "linux-x64" if os.name != "nt" else "win-x64")
-        if args.all_platforms:
-            parser.error("Build Complete Windows with build_windows.py and its win-x64 manifest.")
-
     ensure_supported_build_python(allow_current=args.allow_python)
     version = normalize_version(args.version)
-    release_dir = RELEASES_DIR / f"{APP_NAME} {version}{' Complete' if args.edition == 'complete' else ''}"
+    target = "win-x64" if os.name == "nt" else "linux-x64"
+    if args.all_platforms and args.single_platform:
+        parser.error("Choose either --all-platforms or --single-platform.")
+    if not args.source_only:
+        if platform.machine().lower() not in {"amd64", "x86_64"}:
+            parser.error("Bundled Sonarr and qBittorrent require an x86_64 target.")
+        try:
+            manifest, source = companion_inputs(version, target, args.companion_manifest, args.companion_source)
+            if args.all_platforms:
+                companion_inputs(version, "win-x64")
+        except (ValueError, OSError) as error:
+            parser.error(f"Invalid companion inputs: {error}")
+    release_dir = RELEASES_DIR / f"{APP_NAME} {version}"
+    if args.source_only:
+        release_dir = release_dir.with_name(release_dir.name + " Source")
 
     def _run_preflight(source_only=False):
         if args.allow_python:
@@ -1561,28 +1550,13 @@ def main():
             bundle_media_tools(staged_release, use_system_ffmpeg=args.system_ffmpeg)
             built_exe = True
         else:
-            try:
-                if args.allow_python or args.system_ffmpeg:
-                    built_exe = build_exe_release(
-                        staged_release,
-                        version,
-                        allow_python=args.allow_python,
-                        use_system_ffmpeg=args.system_ffmpeg,
-                    )
-                else:
-                    built_exe = build_exe_release(staged_release, version)
-            except Exception as error:
-                print(f"Executable build failed: {error}", file=sys.stderr)
-                if args.exe_only:
-                    print(f'Temporary output retained at {staging}', file=sys.stderr)
-                    return 1
-                print("Creating source release as fallback...")
-                create_source_release(staged_release)
+            built_exe = build_exe_release(
+                staged_release, version, allow_python=args.allow_python, use_system_ffmpeg=args.system_ffmpeg,
+            )
         validate_packaged_assets(staged_release, executable=built_exe)
-        if args.edition == "complete":
+        if not args.source_only:
             from scripts.m15_companions import stage
-            stage(args.companion_manifest, args.companion_source, staged_release,
-                  "linux-x64" if os.name != "nt" else "win-x64")
+            stage(manifest, source, staged_release, target)
         publish_release(staged_release, release_dir)
     except Exception as error:
         print(f'Packaging failed: {error}', file=sys.stderr)
@@ -1593,75 +1567,20 @@ def main():
     release_type = "executable" if built_exe else "source"
     print(f"{release_type.capitalize()} build complete: {release_dir}")
 
-    arch_linux_tag = linux_platform_tag()
-    win_tag = "win64"
     outputs = [("Build Folder", release_dir)]
-
-    if args.all_platforms and args.exe_only and built_exe:
-        local_tag = platform_tag()
-        local_archive = create_release_archive(
-            release_dir, version, archive_format="zip",
-            platform_name=f"complete-{local_tag}" if args.edition == "complete" else local_tag
-        )
-        print(f"Local Zip Archive complete: {local_archive}")
-        outputs.append(("Local ZIP", local_archive))
-        if args.tar:
-            local_tar = create_release_archive(
-                release_dir, version, archive_format="gztar", platform_name=local_tag
-            )
-            print(f"Local Tarball complete: {local_tar}")
-
-        win_archive = build_local_windows_zip(version)
-        print(f"Windows Local Zip Archive complete: {win_archive}")
+    tag = platform_tag() + ("-source" if args.source_only else "")
+    if not args.single_platform or args.zip or (built_exe and not args.tar):
+        archive = create_release_archive(release_dir, version, archive_format="zip", platform_name=tag)
+        outputs.append(("Host ZIP", archive))
+    if args.tar:
+        tar = create_release_archive(release_dir, version, archive_format="gztar", platform_name=tag)
+        outputs.append(("Host Tarball", tar))
+    if args.all_platforms:
+        if args.source_only:
+            win_archive = build_local_companion_zip(version, target_os="windows", platform_name="windows-x86_64-source")
+        else:
+            win_archive = build_local_windows_zip(version)
         outputs.append(("Windows ZIP", win_archive))
-    elif args.all_platforms and (args.source_only or not built_exe):
-        linux_archive = create_release_archive(
-            release_dir, version, archive_format="zip", platform_name=f"{arch_linux_tag}-source"
-        )
-        print(f"Arch Linux Source Zip Archive complete: {linux_archive}")
-        outputs.append(("Arch Linux ZIP", linux_archive))
-        if args.tar:
-            linux_tar = create_release_archive(
-                release_dir, version, archive_format="gztar", platform_name=f"{arch_linux_tag}-source"
-            )
-            print(f"Arch Linux Source Tarball complete: {linux_tar}")
-
-        win_archive = build_local_companion_zip(version, target_os="windows", platform_name=f"{win_tag}-source")
-        print(f"Windows Source Zip Archive complete: {win_archive}")
-        outputs.append(("Windows ZIP", win_archive))
-    elif args.single_platform:
-        should_archive = built_exe or args.tar or args.zip
-        if should_archive:
-            if args.zip and args.tar:
-                tag = f"complete-{platform_tag()}" if args.edition == "complete" else None
-                zip_path = create_release_archive(release_dir, version, archive_format="zip", platform_name=tag)
-                tar_path = create_release_archive(release_dir, version, archive_format="gztar", platform_name=tag)
-                print(f"Archive complete: {zip_path}, {tar_path}")
-                outputs.append(("Host ZIP", zip_path))
-            else:
-                archive_format = "gztar" if args.tar else "zip"
-                archive_path = create_release_archive(
-                    release_dir, version, archive_format=archive_format,
-                    platform_name=f"complete-{platform_tag()}" if args.edition == "complete" else None,
-                )
-                print(f"Archive complete: {archive_path}")
-                outputs.append(("Host Archive", archive_path))
-    else:
-        # Default Arch Linux release build (2 outputs):
-        # 1. Build folder (releases/AniBase v<ver>/)
-        # 2. Arch Linux ZIP (releases/AniBase-v<ver>-arch-linux-x86_64.zip)
-        # Windows standalone AniBase.exe builds are handled separately by build_windows.py.
-        arch_archive = create_release_archive(
-            release_dir, version, archive_format="zip",
-            platform_name=f"complete-{arch_linux_tag}" if args.edition == "complete" else arch_linux_tag
-        )
-        print(f"Arch Linux Zip Archive complete: {arch_archive}")
-        outputs.append(("Arch Linux ZIP", arch_archive))
-        if args.tar:
-            arch_tar = create_release_archive(
-                release_dir, version, archive_format="gztar", platform_name=arch_linux_tag
-            )
-            print(f"Arch Linux Tarball complete: {arch_tar}")
 
     print(f"\n=== Build Summary ({len(outputs)} outputs) ===")
     for idx, (label, path) in enumerate(outputs, 1):

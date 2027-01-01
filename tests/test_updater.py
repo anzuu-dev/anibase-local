@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from anibase.constants import APP_VERSION
 from anibase.desktop import updater
+from tests.companion_fixtures import write_windows_companions
 
 
 class TestUpdater(unittest.TestCase):
@@ -64,6 +65,29 @@ class TestUpdater(unittest.TestCase):
         loaded = updater.load_version_state()
         self.assertEqual(loaded.get("last_run_version"), "1.5.5")
         self.assertEqual(loaded.get("test_key"), "val")
+
+    @patch("urllib.request.urlopen")
+    def test_old_variant_cache_is_refreshed_even_when_recent(self, mock_urlopen):
+        import time
+
+        url = "https://github.com/anzuu-dev/anibase-local/releases/download/v9/"
+        updater.save_version_state({
+            "github_repo": updater.GITHUB_REPO, "last_check_timestamp": time.time(),
+            "latest_asset_edition": "standard", "latest_asset_name": "old.zip",
+            "latest_asset_url": url + "old.zip",
+        })
+        self.assertFalse(updater.get_cached_update_status()["download_asset_url"])
+        response = mock_urlopen.return_value.__enter__.return_value
+        response.status = 200
+        target = "windows" if os.name == "nt" else "linux"
+        asset = f"AniBase-v9-{target}-x86_64.zip"
+        response.read.return_value = json.dumps({
+            "tag_name": "v9", "assets": [{"name": asset, "browser_download_url": url + asset}],
+        }).encode()
+        result = updater.check_github_release(notify=False)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("latest_asset_edition", updater.load_version_state())
+        self.assertEqual(updater.get_cached_update_status()["download_asset_name"], asset)
 
     @patch("urllib.request.urlopen")
     def test_release_cache_is_scoped_to_repository(self, mock_urlopen):
@@ -344,6 +368,7 @@ class TestOneClickAutoUpdater(unittest.TestCase):
 
         good_zip = os.path.join(self.tmp_dir.name, "good.zip")
         with zipfile.ZipFile(good_zip, "w") as zf:
+            write_windows_companions(zf, "AniBase v1.6.0")
             zf.writestr("AniBase v1.6.0/AniBase.exe", b"MZ-fake-exe")
             zf.writestr("AniBase v1.6.0/README.txt", b"hello")
 

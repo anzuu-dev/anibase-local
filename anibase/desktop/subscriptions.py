@@ -1,4 +1,4 @@
-"""Manage per-season subscription links inside the AniBase Complete profile."""
+"""Manage per-season subscription links inside the AniBase profile."""
 
 import json
 import os
@@ -7,8 +7,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from anibase.constants import VIDEO_EXTENSIONS
-from anibase.desktop.complete_configuration import subscription_operation
-from anibase.desktop.complete_setup import inspect_complete_paths
+from anibase.desktop import companions
+from anibase.desktop.download_configuration import subscription_operation
+from anibase.desktop.download_setup import inspect_download_paths
 from anibase.desktop.subscription_matching import (
     find_candidates,
     lookup_series,
@@ -53,7 +54,7 @@ def _read(profile):
 
 def _save(profile, links):
     atomic_write_json_file(str(profile / _FILENAME), {"schema": 1, "links": links},
-                           "AniBase Complete subscriptions", private=True)
+                           "AniBase subscriptions", private=True)
 
 
 def _link_for(links, source):
@@ -306,7 +307,7 @@ def _import_status(call, link, series_id, library_path):
 
 
 def status(source, *, include_import=False):
-    profile = Path(get_user_data_dir()) / "complete"
+    profile = companions.profile_path(get_user_data_dir())
     link = _link_for(_read(profile), source)
     if not link or link["phase"] != "active":
         return _show(link) if link else {"state": "idle"}
@@ -328,9 +329,9 @@ def status(source, *, include_import=False):
 
 
 def uses_managed_subtitles(video_path):
-    """Match the exact local series and season saved for a Complete subscription."""
+    """Match the exact local series and season saved for a subscription."""
     path = Path(video_path)
-    profile = Path(get_user_data_dir()) / "complete"
+    profile = companions.profile_path(get_user_data_dir())
     try:
         return any(path.parent.name == f'Season {link["season"]:02d}' and Path(link["path"]) == path.parent.parent
                    for link in _read(profile) if link.get("series_id"))
@@ -367,7 +368,7 @@ def subscribe(source, choice):
             raise SubscriptionError("Finish the pending subscription change for this series first.")
 
         options = config["options"]
-        root = Path(inspect_complete_paths(load_settings(), options["library_path"], options["working_path"])["library_path"])
+        root = Path(inspect_download_paths(load_settings(), options["library_path"], options["working_path"])["library_path"])
         quality = config["resources"].get("quality_profile_id")
         if type(quality) is not int or quality <= 0:
             raise SubscriptionError("Complete the Sonarr quality profile setup in Settings.")

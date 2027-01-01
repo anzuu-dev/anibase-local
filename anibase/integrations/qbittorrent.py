@@ -87,7 +87,7 @@ def configure_qbittorrent(port: int, password: str, work: Path, deadline: float)
         if logged_in.strip() not in (b"", b"Ok.") or not session.cookies:
             raise QBittorrentSetupError("qBittorrent rejected the managed login.")
         if not _request(session, origin, "GET", "app/version", deadline).strip().startswith(b"v5."):
-            raise QBittorrentSetupError("AniBase Complete requires qBittorrent 5.")
+            raise QBittorrentSetupError("AniBase requires qBittorrent 5.")
 
         def read(path):
             return _object(_request(session, origin, "GET", path, deadline))

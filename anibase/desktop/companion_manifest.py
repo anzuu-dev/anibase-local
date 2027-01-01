@@ -1,10 +1,11 @@
-"""Stage pinned AniBase Complete companions from a local, verified manifest."""
+"""Stage pinned AniBase companions from a local, verified manifest."""
 import hashlib
 import json
 import shutil
 import stat
 from pathlib import Path, PurePosixPath
 
+BUNDLE_DIR = Path("tools/companions")
 COMPONENTS = ("sonarr", "qbittorrent")
 PLATFORMS = ("linux-x64", "win-x64")
 EXECUTABLES = {
@@ -45,6 +46,8 @@ def load_manifest(path, platform):
     if platform not in PLATFORMS:
         raise ValueError(f"Unsupported companion platform: {platform}")
     manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid companion manifest")
     if manifest.get("schema") != 1 or manifest.get("platform") != platform:
         raise ValueError("Companion manifest schema or platform differs")
     files = manifest.get("files")
@@ -92,7 +95,7 @@ def stage(manifest_path, source_dir, release_dir, platform):
     """Validate every source file before copying anything into the release."""
     manifest = validate_sources(manifest_path, source_dir, platform)
     source = Path(source_dir).resolve()
-    destination = Path(release_dir) / "tools" / "complete"
+    destination = Path(release_dir) / BUNDLE_DIR
     if destination.exists():
         raise FileExistsError(destination)
     for name in manifest["files"]:
@@ -103,20 +106,14 @@ def stage(manifest_path, source_dir, release_dir, platform):
         target = destination / name
         if platform == "linux-x64":
             target.chmod(target.stat().st_mode | stat.S_IXUSR)
-    (Path(release_dir) / "edition.json").write_text(
-        json.dumps({"edition": "complete", "platform": platform, "schema": 1}, indent=2) + "\n",
-        encoding="utf-8",
-    )
     shutil.copy2(manifest_path, destination / "manifest.json")
     validate(release_dir, platform)
 
 
 def validate(release_dir, platform):
-    root = Path(release_dir)
-    edition = json.loads((root / "edition.json").read_text(encoding="utf-8"))
-    if edition != {"edition": "complete", "platform": platform, "schema": 1}:
-        raise ValueError("Complete edition marker differs")
-    bundle = root / "tools" / "complete"
+    bundle = Path(release_dir) / BUNDLE_DIR
+    if not (bundle / "manifest.json").is_file():
+        raise ValueError("Missing Automatic Downloads companion manifest")
     manifest = load_manifest(bundle / "manifest.json", platform)
     actual = {path.relative_to(bundle).as_posix() for path in bundle.rglob("*") if path.is_file()}
     if actual != set(manifest["files"]) | {"manifest.json"}:

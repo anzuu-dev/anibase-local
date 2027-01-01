@@ -1,6 +1,7 @@
-"""Builder entry point for AniBase Complete companion staging."""
+"""Builder entry point for AniBase companion staging."""
 
 from anibase.desktop.companion_manifest import (  # noqa: F401
+    BUNDLE_DIR,
     COMPONENTS,
     EXECUTABLES,
     PLATFORMS,

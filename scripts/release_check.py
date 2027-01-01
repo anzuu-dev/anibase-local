@@ -4,7 +4,6 @@ import sys
 import os
 import argparse
 import tempfile
-import json
 from pathlib import Path
 
 try:
@@ -14,6 +13,8 @@ except ImportError:
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if __package__ in (None, ""):
+    sys.path.insert(0, str(PROJECT_ROOT))
 RELEASES_DIR = PROJECT_ROOT / "releases"
 APP_NAME = "AniBase"
 EXE_NAME = "AniBase.exe" if os.name == "nt" else "AniBase"
@@ -110,7 +111,7 @@ def release_dirs():
     return [
         path
         for path in RELEASES_DIR.iterdir()
-        if path.is_dir() and path.name.startswith(f"{APP_NAME} v")
+        if path.is_dir() and path.name.startswith(f"{APP_NAME} v") and " " not in path.name[len(APP_NAME) + 1:]
     ]
 
 
@@ -187,20 +188,10 @@ def check_release_assets():
     return '_internal runtime assets complete; valid WASM/WOFF2 headers'
 
 
-def check_release_edition():
-    release_dir = latest_release_dir()
-    marker = release_dir / "edition.json"
-    if not marker.exists():
-        if (release_dir / "tools/complete").exists():
-            raise RuntimeError("Standard release contains Complete companion files")
-        return "Standard edition"
-    edition = json.loads(marker.read_text(encoding="utf-8"))
-    platform = edition.get("platform")
-    if platform != ("win-x64" if os.name == "nt" else "linux-x64"):
-        raise ValueError("Complete release platform differs from host")
+def check_release_companions():
     from anibase.desktop.companion_manifest import validate
-    validate(release_dir, platform)
-    return "Complete edition and companion checksums valid"
+    validate(latest_release_dir(), "win-x64" if os.name == "nt" else "linux-x64")
+    return "Sonarr and qBittorrent companion checksums valid"
 
 
 def check_release_binaries():
@@ -247,7 +238,7 @@ def main():
             ("no private runtime files bundled", check_no_private_runtime_files),
             ("release docs/licenses exist", check_required_release_files),
             ("release player/Home assets", check_release_assets),
-            ("release edition and companions", check_release_edition),
+            ("release companions", check_release_companions),
             ("release SHA256SUMS manifest", check_release_checksums),
         ]
 

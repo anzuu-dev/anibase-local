@@ -346,7 +346,7 @@ def start_background_services():
         from anibase.desktop.companions import start as start_companions
         start_companions()
     except Exception as error:
-        app_log(f"Complete companion startup failed: {error}", "ERROR")
+        app_log(f"Download service startup failed: {error}", "ERROR")
 
     scanner_thread = threading.Thread(
         target=start_scanner,
@@ -593,7 +593,7 @@ def perform_graceful_shutdown():
             from anibase.desktop.companions import stop as stop_companions
             stop_companions()
         except Exception as error:
-            app_log(f"Complete companion shutdown failed: {error}", "ERROR")
+            app_log(f"Download service shutdown failed: {error}", "ERROR")
         stop_library_observer(timeout=SHUTDOWN_JOIN_TIMEOUT_SECONDS)
         shutdown_flask_server()
         join_background_workers(

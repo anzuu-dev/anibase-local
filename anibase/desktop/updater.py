@@ -27,7 +27,6 @@ from anibase.constants import APP_DIR, APP_NAME, APP_VERSION, GITHUB_REPO
 from anibase.utils import (
     app_log,
     atomic_write_json_file,
-    get_application_dir,
     get_user_data_dir,
     is_shutdown_requested,
     validate_external_provider_url,
@@ -250,25 +249,10 @@ def verify_archive_sha256(archive_path: str | Path, expected_sha256: str) -> str
     return actual
 
 
-def installed_edition() -> str:
-    marker = Path(get_application_dir()) / "edition.json"
-    if not marker.exists():
-        return "standard"
-    data = json.loads(marker.read_text(encoding="utf-8"))
-    platform = "win-x64" if os.name == "nt" else "linux-x64"
-    if data != {"edition": "complete", "platform": platform, "schema": 1}:
-        raise ValueError("Invalid installed AniBase edition")
-    return "complete"
-
-
-def select_release_asset(assets: Any, target_os: Optional[str] = None,
-                         edition: Optional[str] = None) -> Dict[str, Any]:
-    """Select the matching standalone release ZIP asset for the current operating system."""
+def select_release_asset(assets: Any, target_os: Optional[str] = None) -> Dict[str, Any]:
+    """Prefer the unified ZIP for this OS. Ignore old variant and source archives."""
     if not isinstance(assets, list):
         return {}
-    edition = edition or installed_edition()
-    if edition not in ("standard", "complete"):
-        raise ValueError("Unknown AniBase edition")
     is_windows = (target_os == "windows") if target_os is not None else (os.name == "nt")
 
     candidates: List[Tuple[int, Dict[str, Any]]] = []
@@ -279,7 +263,7 @@ def select_release_asset(assets: Any, target_os: Optional[str] = None,
         low = name.lower()
         if not low.endswith(".zip") or "source" in low:
             continue
-        if ("-complete-" in low) != (edition == "complete"):
+        if "-complete-" in low or "-standard-" in low:
             continue
         url = _safe_asset_download_url(asset.get("browser_download_url"))
         if not url:
@@ -288,7 +272,10 @@ def select_release_asset(assets: Any, target_os: Optional[str] = None,
         digest = normalize_sha256(asset.get("digest"))
 
         priority = 0
-        if is_windows:
+        suffix = "-windows-x86_64.zip" if is_windows else "-linux-x86_64.zip"
+        if low.endswith(suffix) and "-arch-linux-" not in low:
+            priority = 120
+        elif is_windows:
             if "win64" in low:
                 priority = 100
             elif "windows" in low or "win-" in low or low.endswith("-win.zip"):
@@ -347,6 +334,11 @@ def detect_install_directory() -> Tuple[str, bool, str]:
     return str(install_dir), True, ""
 
 
+def _legacy_asset_cache(state):
+    name = str(state.get("latest_asset_name") or "").lower()
+    return "latest_asset_edition" in state or "-complete-" in name or "-standard-" in name
+
+
 def get_cached_update_status(repo: str = GITHUB_REPO) -> Dict[str, Any]:
     """Returns cached release status without making any network requests."""
     state = load_version_state()
@@ -358,7 +350,7 @@ def get_cached_update_status(repo: str = GITHUB_REPO) -> Dict[str, Any]:
     last_checked_at = float(state.get("last_check_timestamp") or 0)
     asset_url = _safe_asset_download_url(state.get("latest_asset_url"))
     asset_name = str(state.get("latest_asset_name") or "").strip() if asset_url else ""
-    if state.get("latest_asset_edition", "standard") != installed_edition():
+    if _legacy_asset_cache(state):
         asset_url = ""
         asset_name = ""
     asset_size = int(state.get("latest_asset_size") or 0) if asset_url else 0
@@ -575,7 +567,8 @@ def _check_github_release_locked(
     now = time.time()
     last_check = float(state.get("last_check_timestamp") or 0)
 
-    if not force and state.get("github_repo") == repo and now - last_check < CHECK_INTERVAL_SECONDS:
+    if (not force and state.get("github_repo") == repo and not _legacy_asset_cache(state)
+            and now - last_check < CHECK_INTERVAL_SECONDS):
         return {
             "ok": True,
             "cached": True,
@@ -630,7 +623,7 @@ def _check_github_release_locked(
             state["latest_release_url"] = html_url
             state["latest_release_notes"] = body[:2000] if body else ""
             state["latest_asset_name"] = selected_asset.get("name", "")
-            state["latest_asset_edition"] = installed_edition()
+            state.pop("latest_asset_edition", None)
             state["latest_asset_url"] = selected_asset.get("url", "")
             state["latest_asset_size"] = int(selected_asset.get("size") or 0)
             state["latest_asset_sha256"] = inline_sha256
@@ -773,7 +766,6 @@ def safe_extract_update_zip(
     is_windows: Optional[bool] = None,
     max_uncompressed_bytes: int = MAX_UPDATE_UNCOMPRESSED_BYTES,
     max_entries: int = MAX_UPDATE_ZIP_ENTRIES,
-    expected_edition: Optional[str] = None,
 ) -> Path:
     """Safely extract a release ZIP into dest_dir (anti Zip-Slip, anti zip-bomb, anti symlink)."""
     target_windows = (os.name == "nt") if is_windows is None else bool(is_windows)
@@ -838,24 +830,12 @@ def safe_extract_update_zip(
     if not bin_path.is_file():
         raise ValueError(f"Invalid update package: {expected_bin} not found.")
 
-    edition = expected_edition or installed_edition()
-    marker = payload_root / "edition.json"
-    if edition == "complete":
-        if not marker.is_file():
-            raise ValueError("Complete update is missing its edition marker")
-        from anibase.desktop.companion_manifest import validate as validate_complete
-        validate_complete(payload_root, "win-x64" if target_windows else "linux-x64")
-    elif edition == "standard":
-        if marker.exists():
-            raise ValueError("Standard installation cannot apply a Complete update")
-    else:
-        raise ValueError("Unknown AniBase edition")
+    from anibase.desktop.companion_manifest import BUNDLE_DIR, EXECUTABLES, validate
+    validate(payload_root, "win-x64" if target_windows else "linux-x64")
 
     if not target_windows:
         rel_execs = ["AniBase", "tools/ffmpeg", "tools/ffprobe"]
-        if edition == "complete":
-            rel_execs.extend(("tools/complete/sonarr/Sonarr",
-                              "tools/complete/qbittorrent/qbittorrent-nox"))
+        rel_execs.extend(str(BUNDLE_DIR / name) for name in EXECUTABLES["linux-x64"])
         for rel_exec in rel_execs:
             exe_candidate = payload_root / rel_exec
             if exe_candidate.is_file():

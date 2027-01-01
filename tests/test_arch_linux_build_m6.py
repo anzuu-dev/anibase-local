@@ -181,6 +181,9 @@ class TestArchLinuxBuildM6(unittest.TestCase):
         self.assertIn('Exec="$INSTALL_DIR/AniBase"', inst_text)
         self.assertIn("Icon=$INSTALL_DIR/anibase.png", inst_text)
 
+        from tests.companion_fixtures import install_companions
+        install_companions(rel)
+
         # Archive ZIP preserves +x on AniBase/install-desktop.sh and contains ZERO S_IFLNK entries
         with patch.object(build, "RELEASES_DIR", self.root):
             zip_path = build.create_release_archive(rel, "v1.7.0", archive_format="zip", platform_name="arch-linux-x86_64")

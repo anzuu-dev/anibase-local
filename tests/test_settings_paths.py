@@ -205,6 +205,9 @@ class TestSettingsLibraryPaths(unittest.TestCase):
             res_linux = self.client.get("/settings")
         self.assertEqual(res_linux.status_code, 200)
         html_linux = res_linux.get_data(as_text=True)
+        self.assertIn('id="settings-automatic-downloads"', html_linux)
+        self.assertIn('href="#settings-automatic-downloads"', html_linux)
+        self.assertNotIn("AniBase Complete", html_linux)
         self.assertIn("Integrations &amp; Network", html_linux)
         self.assertNotIn("Integrations &amp; LAN", html_linux)
         self.assertIn('placeholder="1551254908127281202"', html_linux)
@@ -235,6 +238,7 @@ class TestSettingsLibraryPaths(unittest.TestCase):
              patch("anibase.ffmpeg.shutil.which", return_value=None):
             res_win = self.client.get("/settings")
         self.assertEqual(res_win.status_code, 200)
+        self.assertIn('id="settings-automatic-downloads"', res_win.get_data(as_text=True))
         self.assertIn("VLC / MPV / MPC-HC / PotPlayer", res_win.get_data(as_text=True))
 
     def test_apply_settings_uses_default_discord_id_when_custom_id_is_empty(self):

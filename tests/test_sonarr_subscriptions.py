@@ -5,7 +5,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from anibase.desktop import complete_configuration, subscription_matching, subscriptions
+from anibase.desktop import download_configuration, subscription_matching, subscriptions
 from anibase.integrations import anime_ids
 from anibase.integrations.sonarr import SonarrDiagnosticError
 from anibase.web import create_app, subscription_detail
@@ -245,10 +245,55 @@ class SubscriptionFlowTests(unittest.TestCase):
 
 
 class SubscriptionRoutesTests(unittest.TestCase):
+    def test_host_can_open_subscribe_and_diagnose_a_missing_bundle(self):
+        app = create_app()
+        with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+            detail = subscription_detail.detail_context({"title": "Example Show"}, anilist_id=41)
+            self.assertTrue(detail)
+        with app.test_request_context(environ_base={"REMOTE_ADDR": "192.168.0.10"}):
+            self.assertIsNone(subscription_detail.detail_context({"title": "Example Show"}, anilist_id=41))
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=None):
+            for body in ({}, {"detail": detail}):
+                result = app.test_client().post("/api/subscriptions/status", json=body,
+                                                headers={"X-Action-Token": "host-token"})
+                self.assertEqual(result.status_code, 503)
+                self.assertEqual(result.get_json()["error"], "missing_companions")
+
+    def test_detail_status_returns_setup_options_only_to_the_host(self):
+        app = create_app()
+        route = "/api/subscriptions/status"
+        setup = {"state": "paused", "enabled": False, "message": "",
+                 "options": {"working_path": "/downloads"}}
+        with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+            detail = subscription_detail.detail_context({"title": "Example Show"}, anilist_id=41)
+
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value=setup), \
+             patch("anibase.web.api.subscription_routes.load_settings", return_value={"library_paths": ["/anime"]}):
+            client = app.test_client()
+            headers = {"X-Action-Token": "host-token"}
+            request = {"detail": detail}
+            blocked = client.post(route, json=request, headers=headers,
+                                  environ_overrides={"REMOTE_ADDR": "192.168.0.10"})
+            self.assertEqual(blocked.status_code, 403)
+            self.assertNotIn("setup", blocked.get_json())
+            self.assertEqual(client.post(route, json=request).status_code, 403)
+
+            response = client.post(route, json=request, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(response.get_json(), {
+                "ok": True, "state": "disabled", "message": "",
+                "setup": setup, "library_paths": ["/anime"],
+            })
+
     def test_routes_require_host_token_and_current_signed_season(self):
         app = create_app()
-        with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}), \
-             patch.object(subscription_detail, "complete_bundle", return_value=Path(".")):
+        with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):
             detail = subscription_detail.detail_context({"title": "Example Show"}, anilist_id=41)
         self.assertIsNotNone(detail)
         assert detail is not None
@@ -258,7 +303,7 @@ class SubscriptionRoutesTests(unittest.TestCase):
         headers = {"X-Action-Token": "host-token", "Accept": "application/json"}
         with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
              patch("anibase.settings.get_action_token", return_value="host-token"), \
-             patch("anibase.web.api.subscription_routes.complete_bundle", return_value=Path(".")), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
              patch.object(subscriptions, "subscribe", return_value={"state": "active"}) as subscribe:
             client = app.test_client()
             route = "/api/subscriptions/subscribe"
@@ -275,12 +320,12 @@ class SubscriptionRoutesTests(unittest.TestCase):
     def test_setup_and_subscriptions_cannot_mutate_together(self):
         with tempfile.TemporaryDirectory() as temp:
             profile = Path(temp) / "complete"
-            complete_configuration._write_state(profile, {"schema": 1, "options": {}, "configured": True})
+            download_configuration._write_state(profile, {"schema": 1, "options": {}, "configured": True})
             (profile / "enabled.json").touch()
-            with patch.object(complete_configuration, "get_user_data_dir", return_value=temp), \
-                 patch.object(complete_configuration.companions, "sonarr_connection", return_value=(profile, 9001, "key")), \
-                 complete_configuration.subscription_operation():
-                self.assertFalse(complete_configuration.request_pause())
-                with self.assertRaisesRegex(complete_configuration.CompleteConfigurationError, "busy"), \
-                     complete_configuration.subscription_operation():
+            with patch.object(download_configuration, "get_user_data_dir", return_value=temp), \
+                 patch.object(download_configuration.companions, "sonarr_connection", return_value=(profile, 9001, "key")), \
+                 download_configuration.subscription_operation():
+                self.assertFalse(download_configuration.request_pause())
+                with self.assertRaisesRegex(download_configuration.DownloadConfigurationError, "busy"), \
+                     download_configuration.subscription_operation():
                     self.fail("Admitted a second tab while the first was mutating Sonarr.")
