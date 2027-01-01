@@ -3,7 +3,9 @@
 import json
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 import requests
 
@@ -31,7 +33,8 @@ class SonarrDiagnosticError(Exception):
         super().__init__(_ERROR_MESSAGES[code])
 
 
-def _exchange(session, url, *, method="GET", data=None, deadline=None, expect_json=True):
+def _exchange(session, url, *, method="GET", data=None, deadline=None, expect_json=True,
+              response_limit=_MAX_RESPONSE_BYTES):
     timeout = _TIMEOUT
     if deadline is not None:
         remaining = deadline - time.monotonic()
@@ -50,7 +53,7 @@ def _exchange(session, url, *, method="GET", data=None, deadline=None, expect_js
                 return None
             payload = bytearray()
             for chunk in response.iter_content(chunk_size=8192):
-                if len(payload) + len(chunk) > _MAX_RESPONSE_BYTES:
+                if len(payload) + len(chunk) > response_limit:
                     raise SonarrDiagnosticError("sonarr_invalid_response")
                 if deadline is not None and time.monotonic() >= deadline:
                     raise SonarrDiagnosticError("sonarr_setup_timeout")
@@ -113,6 +116,21 @@ def probe_sonarr(port: int, api_key: str, profile: Path) -> dict:
         version = _verify_identity(_exchange(session, f"{origin}/system/status"), profile)
         health = _health_counts(_exchange(session, f"{origin}/health"))
         return {"version": version, "health": health}
+
+
+@contextmanager
+def series_api(port, api_key, profile):
+    """Provide one bounded session after confirming the owned Sonarr instance."""
+    origin = _origin(port)
+    deadline = time.monotonic() + 25
+    with _session(api_key) as session:
+        def call(path, *, query=None, method="GET", data=None):
+            suffix = "?" + urlencode(query) if query else ""
+            return _exchange(session, f"{origin}/{path}{suffix}", method=method, data=data,
+                             deadline=deadline, expect_json=method == "GET", response_limit=2 * 1024 * 1024)
+
+        _verify_identity(call("system/status"), profile)
+        yield call
 
 
 def _record_id(resource):

@@ -1,0 +1,167 @@
+(() => {
+    const root = document.querySelector('[data-subscription-detail]');
+    if (!root) return;
+
+    const dialog = root.querySelector('dialog');
+    const open = root.querySelector('[data-subscription-open]');
+    const label = root.querySelector('[data-subscription-label]');
+    const message = dialog.querySelector('[data-subscription-message]');
+    const messageText = message.querySelector('[data-subscription-message-text]');
+    const warning = message.querySelector('[data-subscription-warning]');
+    const settings = dialog.querySelector('[data-subscription-settings]');
+    const search = dialog.querySelector('[data-subscription-search]');
+    const choice = dialog.querySelector('[data-subscription-choice]');
+    const progress = dialog.querySelector('[data-subscription-progress]');
+    const remove = dialog.querySelector('[data-subscription-remove]');
+    let state = 'idle';
+    let candidates = [];
+    let busy = false;
+    let poll;
+
+    async function post(action, payload = {}) {
+        const response = await fetch(root.dataset[action + 'Url'], {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Action-Token': root.dataset.actionToken },
+            body: JSON.stringify({ detail: root.dataset.subscriptionDetail, ...payload }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'Could not contact Automatic Downloads.');
+        return data;
+    }
+
+    function announce(text, error = false) {
+        message.setAttribute('role', error ? 'alert' : 'status');
+        warning.hidden = !error;
+        messageText.textContent = text;
+    }
+
+    function render(data) {
+        state = data.state;
+        label.textContent = state === 'active' ? 'Subscribed' : state === 'disabled' ? 'Automatic Downloads'
+            : ['adding', 'removing', 'needs_attention'].includes(state) ? 'Check Subscription' : 'Subscribe';
+        const scope = data.title ? `${data.title} · Season ${data.season}` : '';
+        settings.hidden = state !== 'disabled';
+        progress.hidden = !['adding', 'removing', 'needs_attention'].includes(state);
+        remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
+        search.hidden = true;
+        choice.hidden = true;
+        if (state === 'active') {
+            announce(`Sonarr is monitoring future episodes of ${scope}.`);
+        } else if (state === 'inactive') {
+            announce(data.same_season ? 'Unsubscribed. Another subscription still monitors this season.'
+                : data.also_monitored ? 'Unsubscribed. Other subscribed seasons are still monitored.'
+                : 'Unsubscribed. Existing downloads and library files are kept.');
+        } else if (state === 'adding') {
+            announce(`Waiting for Sonarr to finish preparing ${scope}.`);
+        } else if (state === 'removing') {
+            announce(`Waiting for Sonarr to stop monitoring ${scope}.`);
+        } else if (state === 'needs_attention') {
+            announce(`Sonarr has not confirmed monitoring for ${scope}. Check the subscription to repair it.`);
+        } else if (state === 'disabled') {
+            announce(data.message);
+        }
+    }
+
+    function fillSeasons() {
+        const series = candidates[Number(choice.elements.series.value)];
+        choice.elements.season.replaceChildren(...series.seasons.map(number => new Option(`Season ${number}`, number)));
+        if (series.suggested_season !== null) {
+            choice.elements.season.value = String(series.suggested_season);
+        } else if (series.seasons.length > 1) {
+            const placeholder = new Option('Choose the season', '', true, true);
+            placeholder.disabled = true;
+            choice.elements.season.prepend(placeholder);
+            choice.elements.season.value = '';
+        }
+    }
+
+    function showChoices(rows) {
+        candidates = rows;
+        search.hidden = false;
+        choice.hidden = !rows.length;
+        if (!rows.length) {
+            announce('No matching series. Try another title or enter tvdb: followed by the series ID.');
+            search.elements.query.focus();
+            return;
+        }
+        choice.elements.series.replaceChildren(...rows.map((row, index) =>
+            new Option(`${row.title}${row.year ? ` (${row.year})` : ''} · TVDB ${row.tvdb_id}`, index)));
+        fillSeasons();
+        announce('Confirm the series and season to subscribe.');
+        choice.elements.series.focus();
+    }
+
+    async function subscribe(payload, attempts = 5) {
+        const data = await post('subscribe', payload);
+        render(data);
+        if (data.state === 'adding' && attempts > 0 && dialog.open) {
+            poll = window.setTimeout(() => run(() => subscribe({}, attempts - 1)), 1300);
+        }
+    }
+
+    async function lookup(query = '') {
+        const result = await post('lookup', { query });
+        if (result.resolved && !query) {
+            const [tvdb, season] = result.resolved;
+            return subscribe({ choice: result.candidates.find(row => row.tvdb_id === tvdb).choice, season });
+        }
+        if (result.saved && !query) return subscribe({});
+        showChoices(result.candidates);
+    }
+
+    async function run(action) {
+        if (busy) return;
+        window.clearTimeout(poll);
+        busy = true;
+        dialog.setAttribute('aria-busy', 'true');
+        const controls = [...dialog.querySelectorAll('input, select, button:not([aria-label="Close"])')];
+        controls.forEach(control => { control.disabled = true; });
+        try {
+            await action();
+        } catch (error) {
+            announce(error.message, true);
+            progress.hidden = false;
+            if (!['adding', 'removing', 'active'].includes(state)) search.hidden = false;
+        } finally {
+            dialog.removeAttribute('aria-busy');
+            controls.forEach(control => { control.disabled = false; });
+            if (!choice.hidden) choice.elements.series.focus();
+            else if (!search.hidden && candidates.length === 0) search.elements.query.focus();
+            busy = false;
+        }
+    }
+
+    open.addEventListener('click', () => {
+        if (!dialog.open) dialog.showModal();
+        run(async () => {
+            const current = await post('status');
+            render(current);
+            if (['idle', 'inactive'].includes(current.state)) await lookup();
+            else if (current.state === 'adding') await subscribe({});
+        });
+    });
+    dialog.addEventListener('close', () => {
+        window.clearTimeout(poll);
+        open.focus({ preventScroll: true });
+    });
+    search.addEventListener('submit', event => {
+        event.preventDefault();
+        run(() => lookup(search.elements.query.value.trim()));
+    });
+    choice.elements.series.addEventListener('change', fillSeasons);
+    choice.addEventListener('submit', event => {
+        event.preventDefault();
+        run(() => subscribe({ choice: candidates[Number(choice.elements.series.value)].choice,
+            season: Number(choice.elements.season.value) }));
+    });
+    remove.addEventListener('click', () => run(async () => render(await post('unsubscribe'))));
+    progress.addEventListener('click', () => run(async () => {
+        const current = await post('status');
+        render(current);
+        if (current.state === 'removing') render(await post('unsubscribe'));
+        else if (['adding', 'needs_attention'].includes(current.state)) await subscribe({});
+        else if (current.state === 'idle') await lookup();
+    }));
+
+    post('status').then(render).catch(error => announce(error.message, true)).finally(() => { open.disabled = false; });
+})();

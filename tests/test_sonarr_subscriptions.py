@@ -1,0 +1,235 @@
+import copy
+import tempfile
+import unittest
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from anibase.desktop import complete_configuration, subscription_matching, subscriptions
+from anibase.integrations import anime_ids
+from anibase.integrations.sonarr import SonarrDiagnosticError
+from anibase.web import create_app, subscription_detail
+
+
+def source(anilist=41, **overrides):
+    return {
+        "keys": [f"anilist:{anilist}"], "anilist_id": anilist, "mal_id": None,
+        "local_name": None, "local_season": None, "local_season_number": None,
+        "titles": ["Example Show"], "year": 2027, **overrides,
+    }
+
+
+def candidate(**overrides):
+    return {"title": "Example Show", "tvdbId": 42001, "year": 2027,
+            "seasons": [{"seasonNumber": number, "monitored": False} for number in (0, 1, 2)],
+            "alternateTitles": [], **overrides}
+
+
+class CatalogTests(unittest.TestCase):
+    def test_kometa_never_infers_season_from_missing_or_conflicting_ids(self):
+        with patch.object(anime_ids, "_records", return_value=[
+            {"anilist_id": 41, "mal_id": "51,52", "tvdb_id": 42001, "tvdb_season": 2},
+            {"anilist_id": 41, "mal_id": 60, "tvdb_id": 42002},
+        ]):
+            rows, conflict = anime_ids.tvdb_candidates(41, 51)
+            self.assertEqual(rows, {(42001, 2), (42002, None)})
+            self.assertTrue(conflict)
+
+    def test_single_mapping_exact_title_and_year_enables_one_click(self):
+        with patch.object(subscription_matching, "tvdb_candidates", return_value=({(42001, 1)}, False)):
+            rows, resolved = subscription_matching.find_candidates(lambda *_args, **_kw: [candidate()], source())
+            self.assertEqual(resolved, (42001, 1))
+            self.assertEqual(rows[0]["suggested_season"], 1)
+            for other in (candidate(year=2026), candidate(title="Unrelated Show")):
+                _, resolved = subscription_matching.find_candidates(lambda *_args, **_kw: [other], source())
+                self.assertIsNone(resolved)
+
+    def test_cour_or_ambiguous_mapping_requires_confirmation(self):
+        show = candidate(alternateTitles=[{"title": "Example Show Part 2", "seasonNumber": 2}])
+        with patch.object(subscription_matching, "tvdb_candidates", return_value=({(42001, 2)}, False)):
+            rows, resolved = subscription_matching.find_candidates(
+                lambda *_args, **_kw: [show], source(titles=["Example Show Part 2"]),
+            )
+        self.assertIsNone(resolved)
+        self.assertEqual(rows[0]["suggested_season"], 2)
+
+
+class SubscriptionFlowTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.profile = Path(temp.name)
+        self.library = self.profile / "library"
+        self.working = self.profile / "downloads"
+        for path in (self.library, self.working):
+            path.mkdir()
+        self.config = {"revision": 3, "options": {"library_path": str(self.library), "working_path": str(self.working)},
+                       "resources": {"quality_profile_id": 7}}
+        self.show = None
+        self.posts = 0
+        self.lose_response = False
+        self.refresh_pending = False
+        self.episodes = [
+            {"id": season * 10 + number, "episodeNumber": number, "seriesId": 8,
+             "seasonNumber": season, "airDateUtc": date, "monitored": False}
+            for season in (0, 1, 2) for number, date in ((1, "2000-01-01T00:00:00Z"), (2, "2099-01-01T00:00:00Z"))
+        ]
+
+        @contextmanager
+        def operation():
+            yield self.profile, self.config, (9001, "fixture", self.profile)
+
+        @contextmanager
+        def api(*_):
+            yield self.call
+
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(subscriptions, "subscription_operation", operation))
+        stack.enter_context(patch.object(subscriptions, "series_api", api))
+        stack.enter_context(patch.object(subscriptions, "load_settings", return_value={"library_paths": [str(self.library)]}))
+
+    def call(self, endpoint, query=None, method="GET", data=None):
+        if endpoint == "series/lookup":
+            return [candidate()]
+        if endpoint == "series" and method == "GET":
+            return [copy.deepcopy(self.show)] if self.show else []
+        if endpoint == "series" and method == "POST":
+            assert data is not None
+            self.posts += 1
+            self.assertFalse(data["monitored"])
+            self.assertFalse(data["addOptions"]["searchForMissingEpisodes"])
+            self.assertFalse(data["addOptions"]["searchForCutoffUnmetEpisodes"])
+            self.show = {**data, "id": 8, "addOptions": data["addOptions"] if self.refresh_pending else None}
+            if self.lose_response:
+                raise SonarrDiagnosticError("sonarr_unreachable")
+            return
+        if endpoint == "series/8":
+            if method == "GET":
+                return copy.deepcopy(self.show)
+            assert self.show is not None and data is not None
+            before = subscriptions._season_flags(self.show)
+            after = subscriptions._season_flags(data)
+            for row in self.episodes:
+                number = row["seasonNumber"]
+                if before[number] != after[number]:
+                    # Sonarr sets every episode in a season when its season flag changes.
+                    self.assertFalse(self.show["monitored"])
+                    row["monitored"] = after[number]
+            self.show = copy.deepcopy(data)
+            return
+        if endpoint == "episode":
+            assert query is not None
+            return [] if self.refresh_pending else [
+                copy.deepcopy(row) for row in self.episodes if row["seasonNumber"] == query["seasonNumber"]
+            ]
+        if endpoint == "episode/monitor":
+            assert data is not None
+            for row in self.episodes:
+                if row["id"] in data["episodeIds"]:
+                    row["monitored"] = data["monitored"]
+            return
+        self.fail(f"Unexpected Sonarr operation {method} {endpoint}")
+
+    def monitored(self):
+        return [row["id"] for row in self.episodes if row["monitored"]]
+
+    def test_lost_post_response_is_recovered_with_no_duplicate(self):
+        self.refresh_pending = self.lose_response = True
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        self.assertEqual(subscriptions.subscribe(source(), choice)["state"], "adding")
+        self.refresh_pending = False
+        self.assertEqual(subscriptions.subscribe(source(), None)["state"], "adding")
+        self.assertEqual(self.monitored(), [])
+        assert self.show is not None
+        self.show["addOptions"] = None
+        self.assertEqual(subscriptions.subscribe(source(), None)["state"], "active")
+        self.assertEqual(subscriptions.subscribe(source(), choice)["state"], "active")
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(self.monitored(), [12])
+
+    def test_unsubscribe_preserves_other_links_and_resubscribe_skips_backlog(self):
+        first, part, second = source(41), source(42), source(43)
+        for link, season in ((first, 1), (part, 1), (second, 2)):
+            subscriptions.subscribe(link, {"revision": 3, "tvdb_id": 42001, "season": season})
+        self.assertTrue(subscriptions.unsubscribe(first)["same_season"])
+        self.assertEqual(self.monitored(), [12, 22])
+        self.assertTrue(subscriptions.unsubscribe(part)["also_monitored"])
+        self.assertEqual(self.monitored(), [22])
+        self.assertFalse(subscriptions.unsubscribe(second)["also_monitored"])
+        assert self.show is not None
+        self.assertFalse(self.show["monitored"])
+        self.episodes[3]["airDateUtc"] = "2001-01-01T00:00:00Z"
+        subscriptions.subscribe(first, None)
+        self.assertTrue(self.show["monitored"])
+        self.assertEqual(self.monitored(), [])
+        self.assertEqual(self.posts, 1)
+
+    def test_local_path_requires_compatible_existing_files(self):
+        folder = self.library / "Example Show"
+        season_folder = folder / "Season 01"
+        season_folder.mkdir(parents=True)
+        file = season_folder / "Example Show - 01.mkv"
+        file.write_bytes(b"fixture")
+        identity = source(local_name="Example Show", local_season="Season 01", local_season_number=1)
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        with patch.object(subscriptions, "find_anime_path", return_value=str(folder)):
+            with self.assertRaisesRegex(subscriptions.SubscriptionError, "SxxEyy"):
+                subscriptions.subscribe(identity, choice)
+            file = file.rename(season_folder / "Example Show - S01E01.mkv")
+            subscriptions.subscribe(identity, choice)
+        assert self.show is not None
+        self.assertEqual(self.show["path"], str(folder))
+        subscriptions.unsubscribe(identity)
+        self.assertEqual(file.read_bytes(), b"fixture")
+
+    def test_blocks_unmanaged_series_or_stale_configuration(self):
+        request = {"revision": 2, "tvdb_id": 42001, "season": 1}
+        with self.assertRaisesRegex(subscriptions.SubscriptionError, "settings changed"):
+            subscriptions.subscribe(source(), request)
+        self.show = candidate(id=19, monitored=True, path=str(self.library / "Manual"))
+        with self.assertRaisesRegex(subscriptions.SubscriptionError, "outside AniBase"):
+            subscriptions.subscribe(source(), {**request, "revision": 3})
+        self.assertEqual(self.posts, 0)
+
+
+class SubscriptionRoutesTests(unittest.TestCase):
+    def test_routes_require_host_token_and_current_signed_season(self):
+        app = create_app()
+        with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}), \
+             patch.object(subscription_detail, "complete_bundle", return_value=Path(".")):
+            detail = subscription_detail.detail_context({"title": "Example Show"}, anilist_id=41)
+        self.assertIsNotNone(detail)
+        assert detail is not None
+        context = subscription_detail.read_detail(detail)
+        choice = subscription_detail.sign_choice(context, 42001, [1], 3)
+        data = {"detail": detail, "choice": choice, "season": 1}
+        headers = {"X-Action-Token": "host-token", "Accept": "application/json"}
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.complete_bundle", return_value=Path(".")), \
+             patch.object(subscriptions, "subscribe", return_value={"state": "active"}) as subscribe:
+            client = app.test_client()
+            route = "/api/subscriptions/subscribe"
+            self.assertEqual(client.post(route, json=data).status_code, 403)
+            self.assertEqual(client.post(route, json=data, headers=headers,
+                                         environ_overrides={"REMOTE_ADDR": "192.168.0.10"}).status_code, 403)
+            self.assertEqual(client.post(route, json={**data, "season": 2}, headers=headers).status_code, 400)
+            subscribe.assert_not_called()
+            response = client.post(route, json=data, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(subscribe.call_args.args[1]["season"], 1)
+
+    def test_setup_and_subscriptions_cannot_mutate_together(self):
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp) / "complete"
+            complete_configuration._write_state(profile, {"schema": 1, "options": {}, "configured": True})
+            (profile / "enabled.json").touch()
+            with patch.object(complete_configuration, "get_user_data_dir", return_value=temp), \
+                 patch.object(complete_configuration.companions, "sonarr_connection", return_value=(profile, 9001, "key")), \
+                 complete_configuration.subscription_operation():
+                self.assertFalse(complete_configuration.request_pause())
+                with self.assertRaisesRegex(complete_configuration.CompleteConfigurationError, "busy"), \
+                     complete_configuration.subscription_operation():
+                    self.fail("Admitted a second tab while the first was mutating Sonarr.")

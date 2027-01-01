@@ -117,7 +117,7 @@ Gunakan modul `anibase/integrations/sonarr.py`, adapter klien dan `anibase/web/a
 | `lookup` | Temukan seri atau tampilkan kandidat bila perlu. | `GET /series/lookup?term=…` |
 | `subscribe` | Pastikan seri ada sekali dan pantau episode mendatang. | `GET /series?tvdbId=…`, `POST /series` untuk seri baru, baca ulang. |
 | `status` | Gabungkan monitoring, transfer, impor dan pemeriksaan file lokal. | `GET /series/{id}`, `/queue`, `/episode`, `/episodefile` sesuai kebutuhan. |
-| `unsubscribe` | Matikan monitoring untuk tautan aktif terakhir. | `PUT /series/editor` hanya untuk ID kelolaan terkait, `monitored=false`, verifikasi ulang. |
+| `unsubscribe` | Hentikan pemantauan musim saat tautan aktif terakhir pada musim itu dilepas. Hentikan pemantauan seri saat seluruh musim dilepas. | `PUT /series/{id}` dan `PUT /episode/monitor`, lalu baca ulang. |
 | `disable` | Jeda pendamping dan pertahankan profil. | Penghentian proses kelolaan secara tertib. |
 
 Verifikasi skema dan status respons pada versi yang dipaketkan, termasuk perbedaan antara API v3 dan versi aplikasi v4. [OpenAPI](https://github.com/Sonarr/Sonarr/blob/main/src/Sonarr.Api.V3/openapi.json) · [Series editor](https://github.com/Sonarr/Sonarr/blob/main/src/Sonarr.Api.V3/Series/SeriesEditorController.cs)
@@ -127,10 +127,10 @@ Verifikasi skema dan status respons pada versi yang dipaketkan, termasuk perbeda
 | Tingkat payload | Field dan nilai |
 | --- | --- |
 | Seri | `title` dan `tvdbId` dari lookup, `rootFolderPath` dan `qualityProfileId` dari pilihan yang divalidasi. |
-| Pemantauan seri | `seriesType=anime`, `seasonFolder=true`, `monitored=true`, `monitorNewItems=all`. |
-| Objek `addOptions` | `monitor=future`, `searchForMissingEpisodes=false`, `searchForCutoffUnmetEpisodes=false`. |
+| Pemantauan seri | `seriesType=anime`, `seasonFolder=true`, `monitored=false`, `monitorNewItems=none`. Aktifkan pemantauan untuk musim terpilih setelah scan awal selesai. |
+| Objek `addOptions` | `monitor=none`, `searchForMissingEpisodes=false`, `searchForCutoffUnmetEpisodes=false`. Pastikan Sonarr sudah mengosongkan `addOptions` sebelum menerapkan pemantauan. |
 
-Sonarr menerapkan kebijakan future pada episode reguler yang belum tayang atau belum bertanggal. Tunggu refresh awal selesai, lalu periksa sampel episode lewat `GET /episode?seriesId=…` dalam uji kontrak. [Kebijakan monitoring](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Tv/EpisodeMonitoredService.cs) · [Opsi saat menambahkan](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Tv/AddSeriesOptions.cs)
+AniBase menerapkan pemantauan episode reguler pada musim terpilih. Saat Subscribe, episode yang sudah tayang tidak dipantau. Episode mendatang dan episode tanpa tanggal tetap dipantau pada musim tersebut. Sonarr menjalankan pengaturan awal lagi setelah disk scan dan baru kemudian mengosongkan `addOptions`. [Kebijakan monitoring](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/EpisodeMonitoredService.cs) · [Penanganan scan awal](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/SeriesScannedHandler.cs)
 
 **Berlangganan kembali.** Cocokkan identitas seri yang sudah ada dan cek status tiap musim. Mengaktifkan kembali flag seri saja belum membuktikan kebijakan future untuk episode baru. Uji pembaruan monitoring dengan API versi yang dipin. Pastikan episode yang terlewat saat berhenti tidak otomatis menjadi backlog.
 
@@ -188,6 +188,14 @@ Ikuti [aturan v2](../AGENTS.md) dan tinjauan `design-taste-frontend` sesuai §6.
 - Uji native Linux dengan Sonarr 4.0.20.3014 dan qBittorrent 5.3.1 memakai profil sementara dan RSS sintetis di jaringan loopback terisolasi. RSS yang gagal bisa diperbaiki lewat retry. ID konfigurasi tetap sama ketika retry dan ketika aktif kembali setelah Pause. qBittorrent menghentikan torrent uji yang sudah lengkap dan mempertahankan file sintetisnya. Chromium memeriksa form, persetujuan, kegagalan feed, retry, status dan Pause pada empat tema dengan lebar 390 dan 1.440 piksel.
 - Di Linux, 352 tes regresi lulus dalam proses utama dan 40 tes sinkronisasi, backup serta shutdown lulus dalam proses terpisah. Jika digabung, tes shutdown Batch B3 terkena mock `DeferredThread` dari modul riwayat yang tertinggal di antrean. Kegagalan yang sama muncul di commit awal `b3fa19a`.
 - Uji native Windows dan penerimaan ZIP Complete masuk Batch F. Langganan seri dan pengujian transfer hingga impor dari paket tetap menjadi bagian Batch D sampai F.
+
+### Status implementasi Batch D, 1 Januari 2027
+
+- Detail anime lokal dan eksternal menampilkan **Subscribe** di AniBase Complete pada perangkat host. Halaman memakai ID AniList dan MAL dari metadata serta daftar pemetaan Kometa yang dibaca saat diperlukan dan disimpan sementara di memori. Sonarr memverifikasi seri dan musim. Pemetaan tunggal dengan judul dan metadata yang cocok bisa dipakai langsung. Jika hasil meragukan, pengguna mengonfirmasi seri serta musim dan dapat mencari lewat judul atau TVDB ID. Split cour dipantau pada cakupan musim TVDB yang dipilih. [Kometa Anime IDs](https://github.com/Kometa-Team/Anime-IDs)
+- Tautan disimpan secara atomik di profil privat Complete. Retry membaca seri yang telah dibuat melalui TVDB ID. Status **Subscribed** memakai hasil baca ulang Sonarr. Untuk perubahan yang belum terkonfirmasi, **Check Status** melanjutkan rekonsiliasi. Sonarr memakai folder lokal yang sudah ada jika berada langsung di root yang dikelola dan memakai struktur `Season 01` serta nama episode `SxxEyy`. File lama dipertahankan.
+- **Unsubscribe** melepas satu tautan pada musim. Tautan lain pada musim yang sama tetap berlaku. Resubscribe memilih episode mendatang berdasarkan waktu mulai monitoring yang baru. Aksi langganan tidak mengubah progres tontonan.
+- Sebanyak 326 tes regresi terarah lulus. Uji Sonarr 4.0.20.3014 di Linux memakai SkyHook sintetis dengan jaringan terisolasi. Verifikasi mencakup folder lokal, dua musim, dua tautan pada satu musim, Unsubscribe, Subscribe ulang, dan isi file lama. Chromium memeriksa dialog detail lokal dan eksternal pada empat tema di lebar 390 dan 1.440 piksel, serta konfirmasi musim dan pengembalian fokus lewat Escape.
+- Pengujian transfer, status impor dan playback masuk Batch E. Validasi paket Windows dan Linux masuk Batch F.
 
 ### Pengujian otomatis
 

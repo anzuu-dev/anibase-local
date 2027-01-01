@@ -1,0 +1,372 @@
+"""Manage per-season subscription links inside the AniBase Complete profile."""
+
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from anibase.constants import VIDEO_EXTENSIONS
+from anibase.desktop.complete_configuration import subscription_operation
+from anibase.desktop.complete_setup import inspect_complete_paths
+from anibase.desktop.subscription_matching import (
+    find_candidates,
+    lookup_series,
+    seasons,
+)
+from anibase.integrations.sonarr import (
+    SonarrDiagnosticError,
+    _record_id,
+    _records,
+    series_api,
+)
+from anibase.metadata import normalize_season_match_title
+from anibase.scanner import find_anime_path
+from anibase.settings import load_settings
+from anibase.utils import atomic_write_json_file, get_user_data_dir
+
+_FILENAME = "subscriptions.json"
+_PHASES = {"adding", "active", "removing", "inactive"}
+
+
+class SubscriptionError(Exception):
+    pass
+
+
+def _read(profile):
+    try:
+        document = json.loads((profile / _FILENAME).read_text(encoding="utf-8"))
+        if isinstance(document, dict) and document.get("schema") == 1:
+            links = document.get("links")
+            if isinstance(links, list) and all(
+                isinstance(row, dict) and row.get("phase") in _PHASES and isinstance(row.get("keys"), list)
+                and isinstance(row.get("path"), str) and isinstance(row.get("title"), str)
+                and type(row.get("tvdb_id")) is int and type(row.get("season")) is int for row in links
+            ):
+                return links
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError):
+        pass
+    raise SubscriptionError("Could not read the saved subscriptions.")
+
+
+def _save(profile, links):
+    atomic_write_json_file(str(profile / _FILENAME), {"schema": 1, "links": links},
+                           "AniBase Complete subscriptions", private=True)
+
+
+def _link_for(links, source):
+    # A local season folder wins over a provider alias shared with another folder.
+    local_key = next((key for key in source["keys"] if key.startswith("local:")), None)
+    local_link = next((row for row in links if local_key and local_key in row["keys"]), None)
+    if local_link:
+        return local_link
+    matches = [
+        row for row in links if source["local_season_number"] in (None, row["season"])
+        and (set(source["keys"]).intersection(row["keys"]) or (
+            source["local_name"] and source["local_season_number"] == row["season"]
+            and os.path.normcase(Path(row["path"]).name) == os.path.normcase(source["local_name"])
+        ))
+    ]
+    if source["local_name"]:
+        matches = [row for row in matches
+                   if os.path.normcase(Path(row["path"]).name) == os.path.normcase(source["local_name"])]
+    active = [row for row in matches if row["phase"] != "inactive"]
+    matches = active or matches
+    if len(matches) > 1:
+        raise SubscriptionError("More than one subscription matches this detail page.")
+    return matches[0] if matches else None
+
+
+def _show(link, state=None, **extra):
+    return {"state": state or link["phase"], "title": link["title"], "tvdb_id": link["tvdb_id"],
+            "season": link["season"], **extra}
+
+
+def _other_seasons(links, link):
+    return {row["season"] for row in links if row is not link and row["tvdb_id"] == link["tvdb_id"]
+            and row["phase"] == "active"}
+
+
+def _existing(call, tvdb):
+    rows = _records(call("series", query={"tvdbId": tvdb}))
+    if len(rows) > 1 or any(row.get("tvdbId") != tvdb for row in rows):
+        raise SubscriptionError("Sonarr returned conflicting identities for this series.")
+    return rows[0] if rows else None
+
+
+def _owned(series, link):
+    if (not series or series.get("tvdbId") != link["tvdb_id"] or series.get("seriesType") != "anime"
+            or series.get("seasonFolder") is not True or not isinstance(series.get("path"), str)
+            or Path(series["path"]).resolve() != Path(link["path"])
+            or Path(link["path"]).resolve() != Path(link["path"])
+            or (link.get("series_id") is not None and series.get("id") != link["series_id"])):
+        raise SubscriptionError("This Sonarr series differs from the series managed by AniBase.")
+    return _record_id(series)
+
+
+def _series_path(root, source, target, season):
+    if source["local_name"]:
+        name = source["local_name"]
+        found = find_anime_path(name)
+        path = root / name
+        if (not found or not path.is_dir() or path.resolve() != path or path.parent != root
+                or Path(found).resolve() != path):
+            raise SubscriptionError("The local anime folder must be directly inside the library selected in Settings.")
+        expected = f"Season {season:02d}"
+        if source["local_season"] and source["local_season"] != expected:
+            raise SubscriptionError(f"This season folder must use the Sonarr name {expected}.")
+        for entry in path.iterdir():
+            if entry.is_file() and entry.suffix.lower() in VIDEO_EXTENSIONS:
+                raise SubscriptionError("Use Sonarr-compatible season folders for this existing anime.")
+            if not entry.is_dir():
+                continue
+            files = [file for file in entry.iterdir() if file.is_file() and file.suffix.lower() in VIDEO_EXTENSIONS]
+            if not files and entry.name != expected:
+                continue
+            season_match = re.fullmatch(r"Season ([0-9]{2,})", entry.name)
+            if entry.name == "Specials" and entry.resolve() == entry:
+                continue
+            if not season_match or entry.resolve() != entry or (
+                entry.name != f"Season {int(season_match[1]):02d}"
+            ):
+                raise SubscriptionError("Use Sonarr-compatible season folders for this existing anime.")
+            if any(file.is_symlink() or not re.search(
+                rf"(?i)(?<![A-Za-z0-9])S{season_match[1]}E[0-9]+", file.stem
+            ) for file in files):
+                raise SubscriptionError("Existing episodes must use SxxEyy numbering before this folder can be linked.")
+        return path
+
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", target["title"]).strip(" .")[:110].strip(" .")
+    if not title:
+        raise SubscriptionError("Sonarr did not provide a usable folder name.")
+    path = root / f'{title} [{target["tvdbId"]}]'
+    names = {normalize_season_match_title(t) for t in [*source["titles"], target["title"],
+                                                       f'{target["title"]} {target.get("year", "")}']}
+    if path.exists() or path.is_symlink() or any(
+        normalize_season_match_title(item.name) in names for item in root.iterdir() if item.is_dir()
+    ):
+        raise SubscriptionError("A matching library folder already exists. Subscribe from its local detail page.")
+    return path
+
+
+def _season_flags(series):
+    if not isinstance(series, dict):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    items = _records(series.get("seasons"))
+    if any(type(item.get("seasonNumber")) is not int for item in items):
+        raise SonarrDiagnosticError("sonarr_invalid_response")
+    return {item["seasonNumber"]: item.get("monitored") is True for item in items}
+
+
+def _set_series(call, series, monitored, selected):
+    identifier = _record_id(series)
+    flags = {number: number in selected for number in _season_flags(series)}
+    if series.get("monitored") is monitored and _season_flags(series) == flags and series.get("monitorNewItems") == "none":
+        return series
+    data = {**series, "monitored": monitored, "monitorNewItems": "none",
+            "seasons": [{**item, "monitored": flags[item["seasonNumber"]]} for item in series["seasons"]]}
+    call(f"series/{identifier}", method="PUT", data=data)
+    confirmed = call(f"series/{identifier}")
+    if _season_flags(confirmed) != flags or confirmed.get("monitored") is not monitored:
+        raise SubscriptionError("Sonarr did not confirm the series monitoring settings.")
+    return confirmed
+
+
+def _episodes(call, identifier, season):
+    rows = _records(call("episode", query={"seriesId": identifier, "seasonNumber": season}))
+    if any(row.get("seriesId") != identifier or row.get("seasonNumber") != season for row in rows):
+        raise SubscriptionError("Sonarr returned episodes from a different series or season.")
+    return rows
+
+
+def _future(episode, cutoff):
+    air_date = episode.get("airDateUtc")
+    if not air_date:
+        return not episode.get("airDate")
+    try:
+        date = datetime.fromisoformat(air_date.replace("Z", "+00:00"))
+        return date.tzinfo is not None and date >= cutoff
+    except (AttributeError, ValueError):
+        return False
+
+
+def _set_episodes(call, identifier, season, cutoff):
+    rows = _episodes(call, identifier, season)
+    for _ in range(3):
+        desired = {_record_id(row): cutoff is not None and _future(row, cutoff) for row in rows}
+        for value in (False, True):
+            ids = [row["id"] for row in rows if desired[row["id"]] is value and row.get("monitored") is not value]
+            for start in range(0, len(ids), 200):
+                call("episode/monitor", method="PUT", data={"episodeIds": ids[start:start + 200], "monitored": value})
+        rows = _episodes(call, identifier, season)
+        confirmed = {_record_id(row): row.get("monitored") for row in rows}
+        if confirmed == desired:
+            return
+    raise SubscriptionError("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
+
+
+def _reconcile(call, profile, links, link, series):
+    adding = link["phase"] == "adding"
+    if not series:
+        if adding:
+            return _show(link, "adding")
+        link["phase"] = "inactive"
+        _save(profile, links)
+        return _show(link)
+    identifier = _owned(series, link)
+    if link.get("series_id") != identifier:
+        link["series_id"] = identifier
+        _save(profile, links)
+    # Sonarr applies AddOptions after rescanning the series, even after
+    # episodes are visible in the API. Wait until that write is complete.
+    if series.get("addOptions") is not None:
+        return _show(link)
+    season = link["season"]
+    other = _other_seasons(links, link)
+    if season not in other or (adding and not (series.get("monitored") and _season_flags(series).get(season))):
+        if adding and season not in seasons(series):
+            raise SubscriptionError("This season is no longer listed in Sonarr.")
+        rows = _episodes(call, identifier, season)
+        if adding and not rows:
+            return _show(link, "adding")
+        # Changing a season flag in Sonarr also changes all its episode flags.
+        # Keep the series paused until the future-only episode policy is restored.
+        selected = other | {season} if adding else other
+        if series.get("monitored"):
+            prior = {number for number, enabled in _season_flags(series).items() if enabled}
+            series = _set_series(call, series, False, prior)
+        series = _set_series(call, series, False, selected)
+        cutoff = datetime.fromisoformat(link["since"]) if adding else None
+        _set_episodes(call, identifier, season, cutoff)
+        _set_series(call, series, bool(selected), selected)
+    link["phase"] = "active" if adding else "inactive"
+    _save(profile, links)
+    return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
+
+
+def status(source):
+    profile = Path(get_user_data_dir()) / "complete"
+    link = _link_for(_read(profile), source)
+    if not link or link["phase"] != "active":
+        return _show(link) if link else {"state": "idle"}
+    with subscription_operation() as (_, _, connection), series_api(*connection) as call:
+        series = _existing(call, link["tvdb_id"])
+        if not series:
+            return _show(link, "needs_attention")
+        _owned(series, link)
+        monitored = series.get("monitored") and _season_flags(series).get(link["season"])
+        return _show(link, "active" if monitored else "needs_attention")
+
+
+def lookup(source, query=""):
+    with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
+        link = _link_for(_read(profile), source)
+        if link and not query:
+            return {"saved": _show(link), "revision": config["revision"]}
+        candidates, resolved = find_candidates(call, source, query)
+        return {"candidates": candidates, "resolved": resolved, "revision": config["revision"]}
+
+
+def subscribe(source, choice):
+    with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
+        links = _read(profile)
+        link = _link_for(links, source)
+        if choice is not None and choice["revision"] != config["revision"]:
+            raise SubscriptionError("Download settings changed. Look up the series again.")
+        if link and link["phase"] == "removing":
+            raise SubscriptionError("Finish unsubscribing before starting a new subscription.")
+        if link and choice and (link["tvdb_id"], link["season"]) != (choice["tvdb_id"], choice["season"]):
+            raise SubscriptionError("This page already has a saved series and season.")
+        if link:
+            tvdb, season = link["tvdb_id"], link["season"]
+        elif choice:
+            tvdb, season = choice["tvdb_id"], choice["season"]
+        else:
+            raise SubscriptionError("Choose a series and season first.")
+        if any(row is not link and row["tvdb_id"] == tvdb and row["phase"] in ("adding", "removing") for row in links):
+            raise SubscriptionError("Finish the pending subscription change for this series first.")
+
+        options = config["options"]
+        root = Path(inspect_complete_paths(load_settings(), options["library_path"], options["working_path"])["library_path"])
+        quality = config["resources"].get("quality_profile_id")
+        if type(quality) is not int or quality <= 0:
+            raise SubscriptionError("Complete the Sonarr quality profile setup in Settings.")
+
+        series = _existing(call, tvdb)
+        owner = next((row for row in links if row["tvdb_id"] == tvdb and row.get("series_id") is not None), None)
+        if series and not (link or owner):
+            raise SubscriptionError("This series already exists in Sonarr outside AniBase subscriptions.")
+        if series and owner:
+            _owned(series, owner)
+        if series and series.get("qualityProfileId") != quality:
+            raise SubscriptionError("The series quality profile differs from the profile selected in Settings.")
+
+        if link is None or not series:
+            target = next((row for row in lookup_series(call, f"tvdb:{tvdb}") if row["tvdbId"] == tvdb), None)
+            if not target or season not in seasons(target):
+                raise SubscriptionError("Sonarr could not verify the selected series and season.")
+        else:
+            target = series
+
+        local_path = _series_path(root, source, target, season) if source["local_name"] else None
+        if link is None:
+            path = local_path or (Path(owner["path"]) if owner else _series_path(root, source, target, season))
+            if owner and path != Path(owner["path"]):
+                raise SubscriptionError("This Sonarr series is already linked to a different local folder.")
+            link = {"keys": source["keys"], "tvdb_id": tvdb, "season": season, "title": target["title"],
+                    "path": str(path), "series_id": owner.get("series_id") if owner else None}
+            links.append(link)
+        path = Path(link["path"])
+        if path.parent != root or path.resolve() != path:
+            raise SubscriptionError("The saved series folder is outside the current library folder.")
+        if local_path is not None and local_path != path:
+            raise SubscriptionError("This subscription uses a different local folder.")
+        if link.get("phase") != "adding":
+            if link.get("phase") == "active" and series and series.get("monitored") and _season_flags(series).get(season):
+                _owned(series, link)
+                return _show(link)
+            link.update(phase="adding", since=datetime.now(timezone.utc).isoformat(), revision=config["revision"])
+            _save(profile, links)
+
+        if not series:
+            if link.get("series_id") is not None:
+                link["series_id"] = None
+                _save(profile, links)
+            data = {
+                "title": target["title"], "tvdbId": tvdb, "qualityProfileId": quality,
+                "rootFolderPath": str(root), "path": str(path), "seriesType": "anime",
+                "seasonFolder": True, "monitored": False, "monitorNewItems": "none",
+                "seasons": [{"seasonNumber": number, "monitored": False} for number in [0, *seasons(target)]],
+                "addOptions": {"monitor": "none", "searchForMissingEpisodes": False,
+                               "searchForCutoffUnmetEpisodes": False},
+            }
+            try:
+                call("series", method="POST", data=data)
+            except SonarrDiagnosticError as error:
+                if error.code not in ("sonarr_unreachable", "sonarr_api_error", "sonarr_setup_timeout"):
+                    raise
+                series = _existing(call, tvdb)
+                if not series:
+                    raise error
+            else:
+                series = _existing(call, tvdb)
+        return _reconcile(call, profile, links, link, series)
+
+
+def unsubscribe(source):
+    with subscription_operation() as (profile, _, connection), series_api(*connection) as call:
+        links = _read(profile)
+        link = _link_for(links, source)
+        if not link or link["phase"] == "inactive":
+            return _show(link) if link else {"state": "idle"}
+        if any(row is not link and row["tvdb_id"] == link["tvdb_id"] and row["phase"] in ("adding", "removing")
+               for row in links):
+            raise SubscriptionError("Finish the pending subscription change for this series first.")
+        series = _existing(call, link["tvdb_id"])
+        if series:
+            _owned(series, link)
+        link["phase"] = "removing"
+        _save(profile, links)
+        return _reconcile(call, profile, links, link, series)

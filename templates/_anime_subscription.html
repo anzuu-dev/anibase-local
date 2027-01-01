@@ -1,0 +1,42 @@
+<div class="anime-subscription" data-subscription-detail="{{ subscription_detail }}" data-action-token="{{ action_token }}"
+     data-status-url="{{ url_for('api_subscription_status') }}"
+     data-lookup-url="{{ url_for('api_subscription_lookup') }}"
+     data-subscribe-url="{{ url_for('api_subscription_subscribe') }}"
+     data-unsubscribe-url="{{ url_for('api_subscription_unsubscribe') }}">
+    <button type="button" class="{{ subscription_button_class }}" data-subscription-open aria-haspopup="dialog" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
+        <span data-subscription-label>Subscribe</span>
+    </button>
+    <dialog class="subscription-dialog" aria-labelledby="subscriptionHeading">
+        <div class="subscription-dialog-heading">
+            <h2 id="subscriptionHeading">Automatic Downloads</h2>
+            <form method="dialog">
+                <button type="submit" class="subscription-dialog-close" aria-label="Close" autofocus>×</button>
+            </form>
+        </div>
+        <p class="subscription-message" data-subscription-message role="status">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-subscription-warning hidden><path d="M10.3 3.9 2.6 17.2a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"></path></svg>
+            <span data-subscription-message-text></span>
+        </p>
+        <a class="subscription-secondary" href="{{ url_for('settings_page') }}#settings-automatic-downloads" data-subscription-settings hidden>Open Settings</a>
+        <form class="subscription-fields" data-subscription-search hidden>
+            <label for="subscriptionQuery">Search Sonarr by title or TVDB ID</label>
+            <div class="subscription-search-row">
+                <input id="subscriptionQuery" name="query" type="search" maxlength="180" required>
+                <button type="submit" class="subscription-secondary">Search</button>
+            </div>
+        </form>
+        <form class="subscription-fields" data-subscription-choice hidden>
+            <label for="subscriptionSeries">Series</label>
+            <select id="subscriptionSeries" name="series"></select>
+            <label for="subscriptionSeason">TVDB season</label>
+            <select id="subscriptionSeason" name="season" required></select>
+            <small>Sonarr monitors future episodes in the selected season.</small>
+            <button type="submit" class="subscription-primary">Subscribe</button>
+        </form>
+        <div class="subscription-actions">
+            <button type="button" class="subscription-secondary" data-subscription-progress hidden>Check Status</button>
+            <button type="button" class="subscription-secondary" data-subscription-remove hidden>Unsubscribe</button>
+        </div>
+    </dialog>
+</div>

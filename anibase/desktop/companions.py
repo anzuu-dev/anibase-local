@@ -151,15 +151,22 @@ def deactivate():
     stop()
 
 
-def setup_connection():
-    """Snapshot credentials and endpoints for the currently owned processes."""
+def sonarr_connection():
+    """Snapshot the owned Sonarr endpoint and its API key."""
     with _LOCK:
         if not companions_running():
             raise RuntimeError("The managed services are not running.")
         profile = Path(get_user_data_dir()) / "complete"
+        return profile / "sonarr", _PORTS["sonarr"], _read_api_key(profile / "sonarr-api-key.json")
+
+
+def setup_connection():
+    """Snapshot credentials and endpoints for the currently owned processes."""
+    with _LOCK:
+        sonarr_path, sonarr_port, api_key = sonarr_connection()
         return (
-            profile / "sonarr", _PORTS["sonarr"], _read_api_key(profile / "sonarr-api-key.json"),
-            _PORTS["qbittorrent"], _qbittorrent_password(profile / "qbittorrent"),
+            sonarr_path, sonarr_port, api_key,
+            _PORTS["qbittorrent"], _qbittorrent_password(sonarr_path.parent / "qbittorrent"),
         )
 
 

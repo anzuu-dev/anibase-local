@@ -67,6 +67,9 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/core.css', v='28') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/topbar.css', v='32') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/anime-redesign.css', v='154') }}">
+    {% if subscription_detail %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='1') }}">
+    {% endif %}
     {% if is_movie %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/movie-detail.css', v='40') }}">
     {% endif %}
@@ -444,6 +447,11 @@
                     </a>
                     {% endif %}
 
+                    {% if subscription_detail %}
+                        {% set subscription_button_class = "hero-secondary-cta" %}
+                        {% include "_anime_subscription.html" %}
+                    {% endif %}
+
                     {% if not is_movie and hero_scene_ep %}
                     <button
                         type="button"
@@ -495,6 +503,10 @@
             <span aria-hidden="true">&#10022;</span>
             <span>Match AniList Metadata</span>
         </button>
+        {% endif %}
+        {% if subscription_detail %}
+            {% set subscription_button_class = "hero-secondary-cta" %}
+            {% include "_anime_subscription.html" %}
         {% endif %}
 
         {% endif %}
@@ -1094,6 +1106,9 @@
 {% include "_global_mini_player.html" %}
 <script src="{{ url_for('static', filename='js/global-mini-player.js', v='5') }}"></script>
 <script src="{{ url_for('static', filename='js/desktop-shell.js', v='5') }}"></script>
+{% if subscription_detail %}
+<script src="{{ url_for('static', filename='js/subscriptions.js', v='1') }}" defer></script>
+{% endif %}
 <script type="speculationrules">
 {
   "prefetch": [

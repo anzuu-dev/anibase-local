@@ -810,6 +810,9 @@ def anime_detail(anime_name):
 
     debug_log(f"Anime info loaded for {anime_name}: {anime_info}")
 
+    from anibase.web.subscription_detail import detail_context
+
+    mapping = get_metadata_mapping(metadata_name)
     return render_template(
         "anime.html",
         anime_name=anime_name,
@@ -819,10 +822,15 @@ def anime_detail(anime_name):
         resume_label=resume_label,
         anime_info=anime_info,
         anilist_mapping=get_anilist_mapping(metadata_name),
-        metadata_mapping=get_metadata_mapping(metadata_name),
+        metadata_mapping=mapping,
         metadata_search_name=metadata_name,
         seasons=seasons,
-        selected_season=selected_season
+        selected_season=selected_season,
+        subscription_detail=detail_context(
+            anime_info, anilist_id=(mapping or anime_info or {}).get("anilist_id"),
+            mal_id=(mapping or anime_info or {}).get("mal_id"), local_name=anime_name,
+            local_season=selected_season,
+        ),
     )
 
 

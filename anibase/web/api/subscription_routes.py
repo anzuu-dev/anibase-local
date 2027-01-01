@@ -1,14 +1,18 @@
 """Host-only setup diagnostics for AniBase Complete."""
 
 from flask import jsonify
+from itsdangerous import BadData
 
+from anibase.desktop import subscriptions
 from anibase.desktop.companions import complete_bundle, sonarr_status
 from anibase.desktop.complete_configuration import (
+    CompleteConfigurationError,
     configuration_status,
     request_pause,
     request_setup,
 )
 from anibase.desktop.complete_setup import CompletePathError, inspect_complete_paths
+from anibase.integrations.sonarr import SonarrDiagnosticError
 from anibase.settings import load_settings
 from anibase.web.helpers import (
     get_json_body,
@@ -16,14 +20,17 @@ from anibase.web.helpers import (
     json_error,
     require_action_token,
 )
+from anibase.web.subscription_detail import read_choice, read_detail, sign_choice
 
 
 @host_only
 @require_action_token
 def api_subscription_status():
-    _, error_response = get_json_body()
-    if error_response:
+    body, error_response = get_json_body()
+    if body is None:
         return error_response
+    if "detail" in body:
+        return _detail_operation("status", body)
     setup = configuration_status()
     sonarr = {"state": "checking"} if setup["state"] in ("setting_up", "pausing") else sonarr_status()
     return jsonify(ok=True, sonarr=sonarr, setup=setup)
@@ -86,3 +93,64 @@ def api_subscription_disable():
     if not request_pause():
         return json_error("setup_busy", "Automatic Downloads setup is busy. Check its status and try again.", 409)
     return jsonify(ok=True, state="pausing"), 202
+
+
+def _detail_operation(operation, body):
+    bundle_error = _require_complete_bundle()
+    if bundle_error:
+        return bundle_error
+    try:
+        token = body.get("detail")
+        if not isinstance(token, str) or len(token) > 4096:
+            raise ValueError("Invalid detail context")
+        source = read_detail(token)
+        if operation == "lookup":
+            query = body.get("query", "")
+            if not isinstance(query, str) or len(query) > 180 or any(ord(char) < 32 for char in query):
+                raise ValueError("Invalid Sonarr search")
+            result = subscriptions.lookup(source, query.strip())
+            for candidate in result.get("candidates", ()):
+                candidate["choice"] = sign_choice(source, candidate["tvdb_id"], candidate["seasons"], result["revision"])
+        elif operation == "subscribe":
+            choice_token = body.get("choice")
+            if choice_token is not None and (not isinstance(choice_token, str) or len(choice_token) > 4096):
+                raise ValueError("Invalid series choice")
+            choice = read_choice(source, choice_token, body.get("season")) if choice_token is not None else None
+            result = subscriptions.subscribe(source, choice)
+        elif operation == "unsubscribe":
+            result = subscriptions.unsubscribe(source)
+        else:
+            setup = configuration_status()
+            if setup["state"] != "configured":
+                return jsonify(ok=True, state="disabled", message=setup["message"] or "Enable Automatic Downloads in Settings.")
+            result = subscriptions.status(source)
+        return jsonify(ok=True, **result)
+    except (BadData, ValueError):
+        return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)
+    except (CompleteConfigurationError, CompletePathError, subscriptions.SubscriptionError) as error:
+        return json_error("subscription_conflict", str(error), 409)
+    except SonarrDiagnosticError as error:
+        return json_error(error.code, str(error), 503)
+    except OSError:
+        return json_error("subscription_storage_error", "Could not access the subscription folders or saved links.", 503)
+
+
+@host_only
+@require_action_token
+def api_subscription_lookup():
+    body, error = get_json_body()
+    return error if error is not None else _detail_operation("lookup", body)
+
+
+@host_only
+@require_action_token
+def api_subscription_subscribe():
+    body, error = get_json_body()
+    return error if error is not None else _detail_operation("subscribe", body)
+
+
+@host_only
+@require_action_token
+def api_subscription_unsubscribe():
+    body, error = get_json_body()
+    return error if error is not None else _detail_operation("unsubscribe", body)

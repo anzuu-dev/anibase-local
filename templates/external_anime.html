@@ -6,6 +6,9 @@
 
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/external-anime.css', v='14') }}">
+{% if subscription_detail %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='1') }}">
+{% endif %}
 {% if anime.banner or anime.poster %}
 <link rel="preload" as="image" href="{{ anime.banner or anime.poster }}" fetchpriority="high">
 {% endif %}
@@ -99,6 +102,11 @@
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
                         <span>Open &amp; Watch in Library</span>
                     </a>
+                    {% endif %}
+
+                    {% if subscription_detail %}
+                        {% set subscription_button_class = "ext-btn ext-btn-secondary" %}
+                        {% include "_anime_subscription.html" %}
                     {% endif %}
 
                     <button type="button" class="ext-btn ext-btn-secondary" id="extCopyTitleBtn" data-title="{{ anime.name }}">
@@ -372,4 +380,7 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/external-anime.js', v='3') }}" defer></script>
+{% if subscription_detail %}
+<script src="{{ url_for('static', filename='js/subscriptions.js', v='1') }}" defer></script>
+{% endif %}
 {% endblock %}

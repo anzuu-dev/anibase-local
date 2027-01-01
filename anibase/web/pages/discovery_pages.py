@@ -714,6 +714,11 @@ def external_anime_detail(anilist_id=None, mal_id=None):
             rec_item["local_name"] = None
         enriched_recommendations.append(rec_item)
 
+    from anibase.web.subscription_detail import detail_context
+
+    known_anilist = anime_view.get("id") or anilist_id
+    known_mal = anime_view.get("id_mal") or mal_id
+    exact_local, exact_season = match_local(anilist_id=known_anilist, mal_id=known_mal)
     return render_template(
         "external_anime.html",
         anime=anime_view,
@@ -723,6 +728,10 @@ def external_anime_detail(anilist_id=None, mal_id=None):
         recommendations=enriched_recommendations,
         return_to=return_to,
         return_label=return_label,
-        current_theme=_rp().load_settings().get("theme_preset", "dark-blue")
+        current_theme=_rp().load_settings().get("theme_preset", "dark-blue"),
+        subscription_detail=detail_context(
+            anime_view, anilist_id=known_anilist, mal_id=known_mal,
+            local_name=exact_local["name"] if exact_local else None, local_season=exact_season,
+        ),
     )
 

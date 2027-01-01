@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,6 +38,7 @@ _GROUP = "complete-setup"
 _LOCK = threading.Lock()
 _STATE = {"state": "idle", "message": ""}
 _RESUME_ATTEMPTED = False
+_SUBSCRIPTION_ACTIVE = False
 
 
 class CompleteConfigurationError(Exception):
@@ -139,7 +141,7 @@ def _set_progress(state, message=""):
 
 def _enqueue(job, args, state):
     with _LOCK:
-        if _STATE["state"] in ("setting_up", "pausing"):
+        if _SUBSCRIPTION_ACTIVE or _STATE["state"] in ("setting_up", "pausing"):
             return False
         previous = dict(_STATE)
         _STATE.update(state=state, message="")
@@ -155,6 +157,29 @@ def request_setup(options):
 
 def request_pause():
     return _enqueue(_pause, (), "pausing")
+
+
+@contextmanager
+def subscription_operation():
+    """Keep configuration and series mutations from using the same profile concurrently."""
+    global _SUBSCRIPTION_ACTIVE
+    with _LOCK:
+        if _SUBSCRIPTION_ACTIVE or _STATE["state"] in ("setting_up", "pausing"):
+            raise CompleteConfigurationError("Automatic Downloads is busy. Try again shortly.")
+        _SUBSCRIPTION_ACTIVE = True
+    try:
+        profile = Path(get_user_data_dir()) / "complete"
+        saved = _read_state(profile)
+        if not saved.get("configured") or not (profile / "enabled.json").is_file():
+            raise CompleteConfigurationError("Enable Automatic Downloads in Settings first.")
+        try:
+            sonarr_path, port, api_key = companions.sonarr_connection()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise CompleteConfigurationError("The managed Sonarr service is unavailable. Check Settings.") from error
+        yield profile, saved, (port, api_key, sonarr_path)
+    finally:
+        with _LOCK:
+            _SUBSCRIPTION_ACTIVE = False
 
 
 def resume_pending_setup(profile):
