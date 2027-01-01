@@ -8,7 +8,7 @@ import threading
 
 APP_NAME = "AniBase"
 GITHUB_REPO = "anzuu-dev/anibase-local"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.5"
 APP_DATA_DIR_NAME = "AniBase"
 LEGACY_APP_DATA_DIR_NAMES = ("".join(("Anzu", "Anime Server")),)
 PROJECT_RUNTIME_ENV_NAMES = (
