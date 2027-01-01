@@ -1927,7 +1927,7 @@
                                     <input type="checkbox" name="include_watch_history" value="1" checked id="chkExportHistory">
                                     <div class="backup-option-copy">
                                         <strong>Watch History &amp; Progress</strong>
-                                        <small>Playback continue timestamps, duration, and completed episode checkmarks.</small>
+                                        <small>Playback progress, watched episodes, and manual Library Sources matches.</small>
                                     </div>
                                 </label>
 
@@ -2175,5 +2175,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/rss-sources.js', v='5') }}" defer></script>
-<script src="{{ url_for('static', filename='js/settings.js', v='43') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v='44') }}" defer></script>
 {% endblock %}

@@ -365,7 +365,7 @@ def refresh_library():
     if not sync_result.get("ok"):
         return json_error(
             "library_refresh_failed",
-            "Library refresh could not be completed.",
+            sync_result.get("message") or "Library refresh could not be completed.",
             500,
         )
 

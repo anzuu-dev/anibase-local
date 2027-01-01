@@ -1,5 +1,6 @@
 """Persistent series and source identities for the library transition."""
 
+import errno
 import hashlib
 import os
 import re
@@ -11,6 +12,13 @@ from anibase.media import parse_episode_identity
 from anibase.utils import open_media_file
 
 _ANILIST_TAG = re.compile(r"\s*\[anilist[-=]([1-9]\d{0,9})\]$", re.I)
+
+
+class InventoryReadError(OSError):
+    """File identity could not be verified during inventory publication."""
+
+    def __init__(self, path, reason):
+        super().__init__(errno.EIO, reason, path)
 
 
 def create_series(conn, title, *, anilist_id=None, mal_id=None):
@@ -175,10 +183,10 @@ def _record_files(conn, root, owner, paths, source, trusted_roots):
         """, (root, relative)).fetchone()
         try:
             evidence = _file_evidence(root, relative, old)
-        except OSError:
-            continue
+        except OSError as error:
+            raise InventoryReadError(path, str(error)) from error
         if evidence is None:
-            continue
+            raise InventoryReadError(path, "Video could not be verified or changed during the scan")
         file_key, signature, sample, _ = evidence
         if old and old[1] and (old[1], old[3]) != (file_key, sample):
             # A replacement at the old path must get its own watch state.

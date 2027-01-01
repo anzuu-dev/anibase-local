@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 @contextmanager
@@ -198,6 +198,10 @@ def init_db(db_path=None):
             ON library_files(root, relative_path) WHERE retired = 0
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_library_files_file_key ON library_files(file_key)")
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_library_files_backup_match
+            ON library_files(sample, relative_path) WHERE available = 1 AND retired = 0
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_library_files_source ON library_files(source_id, available)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS library_watch_progress (

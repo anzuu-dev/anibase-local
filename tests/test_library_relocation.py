@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from watchdog.events import FileMovedEvent
 
-from anibase import constants, db, library_folders, library_watch, scanner, watcher
+from anibase import constants, db, library_folders, library_identity, library_watch, scanner, watcher
 from anibase.library_review import assign_file
 from anibase.web import create_app
 from tests.test_data_sync_b3 import _IsolatedScannerBase
@@ -82,6 +82,32 @@ class LibraryRelocationTests(_IsolatedScannerBase):
         self.assertNotEqual(old, new)
         self.assertIsNone(self._progress(new))
         self.assertEqual(self._progress(old), (13, 0))
+
+    def test_transient_identity_read_error_preserves_previous_inventory_until_retry(self):
+        video = self._add("Show/01.mkv")
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        old = self._rows()["Show/01.mkv"]
+        library_watch.save_progress(old, 18, 80)
+        self._add("Show/00.mkv", b"actual new episode")
+        read_evidence = library_identity._file_evidence
+
+        def fail_late(root, relative, existing):
+            if relative.endswith("01.mkv"):
+                raise OSError("Temporary read error")
+            return read_evidence(root, relative, existing)
+
+        with patch.object(library_identity, "_file_evidence", side_effect=fail_late):
+            result = scanner.sync_library_branches(((str(self.root_path), "Show"),))
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["scan_errors"][0]["path"], str(video))
+            self.assertEqual(self._rows(), {"Show/01.mkv": old})
+            result = scanner.sync_all_library(enrich_metadata=False)
+            self.assertFalse(result["ok"])
+            self.assertEqual(self._rows(), {"Show/01.mkv": old})
+            self.assertEqual(self._progress(old), (18, 0))
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        self.assertEqual(self._rows()["Show/01.mkv"], old)
+        self.assertIn("Show/00.mkv", self._rows())
 
     def test_full_scan_preserves_rename_and_offline_root_defers_scan(self):
         video = self._add("Show/01.mkv")

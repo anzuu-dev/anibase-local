@@ -45,9 +45,15 @@ copy of the current profile first. Restore the snapshot into a spare profile dir
 using the SQLite backup API, with its watch mirrors from the manifest. Keep any current
 database WAL and SHM files with the current database. They belong to that database and
 should not be paired with the restored snapshot. The snapshot is from before the import
-and predates later playback changes. The regular Settings backup continues to cover
-the legacy watch store. To preserve new Library Sources progress separately, include the
-current SQLite database in a consistent profile backup.
+and predates later playback changes.
+
+In **Settings → Backup**, select **Watch History & Progress** to export legacy
+history together with Library Sources progress and manual file matches. Before
+restoring on a different profile, configure the anime folders and refresh the
+library. A file must match by its path relative to the library root, size and
+sampled content. The root and file ID may differ. Existing progress and manual
+matches are kept. Unavailable, changed or ambiguous files are reported in the
+restore summary. Keep the backup and retry after those files are indexed again.
 
 ## Moving and renaming files
 
@@ -67,6 +73,9 @@ Watchdog batches changes and scans the affected top-level branches. A move queue
 both the original and destination branches. An initial scan, a change in configured
 roots, and overlapping library roots can require a full scan. Unavailable roots
 prevent relinking from incomplete evidence.
+
+If reading a video fails during a scan, AniBase keeps the previous index for that
+scan. Refresh the library again after the files become readable.
 
 Changing the order of overlapping library folders can change a file's relative
 path. AniBase keeps the file ID when the resulting path on disk and file evidence

@@ -150,7 +150,7 @@ def import_library_history():
     if not result["ok"]:
         message = ("A library scan is running. Try again when it finishes."
                    if result.get("reason") == "sync_in_progress"
-                   else "Connect all configured anime folders before importing watch history.")
+                   else result.get("message") or "Connect all configured anime folders before importing watch history.")
         return library_sources(import_error=message), 409
     return library_sources(import_result=result)
 

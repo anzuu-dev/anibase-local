@@ -15,6 +15,7 @@ from flask import jsonify, redirect, request, send_file
 
 from anibase import watch
 from anibase.db import is_sqlite_busy
+from anibase.library_backup import export_library_state, restore_library_state, validate_library_state
 from anibase.desktop.download_configuration import (
     DownloadConfigurationError,
     validate_settings_storage,
@@ -91,6 +92,11 @@ def _validate_backup_payload(payload, max_schema_version):
         _validate_restore_rows(payload)
     except (TypeError, ValueError, OverflowError, OSError):
         return False, "Invalid backup data in watch history, reviews, mappings, or tracker"
+    if "library_identity" in payload:
+        try:
+            validate_library_state(payload["library_identity"])
+        except (TypeError, ValueError, OverflowError):
+            return False, "Invalid Library Sources backup data"
     return True, ""
 
 
@@ -378,6 +384,17 @@ def export_settings_backup():
         payload["watch_history"] = history_data if isinstance(history_data, dict) else {}
         payload["watch_status"] = status_data if isinstance(status_data, dict) else {}
         included_sections.append("watch_history")
+        try:
+            with api.db_connection() as conn:
+                conn.execute("BEGIN")
+                library_state = export_library_state(conn)
+        except (sqlite3.Error, RuntimeError) as error:
+            api.app_log(f"Export Library Sources error: {error}", "ERROR")
+            export_warnings.append("Failed to export Library Sources progress and manual matches.")
+        else:
+            if library_state["files"]:
+                payload["library_identity"] = library_state
+                included_sections.append("library_identity")
 
     if want_reviews:
         reviews = []
@@ -495,6 +512,7 @@ def inspect_settings_backup():
         if isinstance(watch_status, dict)
         else 0
     )
+    library_identity_count = len(payload.get("library_identity", {}).get("files", []))
 
     user_reviews = payload.get("user_reviews", [])
     review_count = len(user_reviews) if isinstance(user_reviews, list) else 0
@@ -520,9 +538,10 @@ def inspect_settings_backup():
             "anilist_mappings_count": anilist_map_count,
             "auto_import_mappings_count": auto_import_map_count,
             "episode_display_names_count": episode_names_count,
-            "has_watch_history": bool(history_count or status_episode_count),
+            "has_watch_history": bool(history_count or status_episode_count or library_identity_count),
             "watch_history_count": history_count,
             "watch_status_count": status_episode_count,
+            "library_identity_count": library_identity_count,
             "has_reviews": bool(review_count),
             "review_count": review_count,
             "has_tracker": has_tracker,
@@ -576,6 +595,19 @@ def import_settings_backup():
                 mirrors = _restore_watch_rows(api, conn, payload) if do_history else {}
                 if mirrors:
                     stats.append("Watch History & Progress")
+                if do_history and "library_identity" in payload:
+                    library_result = restore_library_state(conn, payload["library_identity"])
+                    if library_result["progress"] or library_result["matches"]:
+                        stats.append(
+                            f"Library Sources ({library_result['progress']} progress, {library_result['matches']} matches)"
+                        )
+                    if library_result["unmatched"]:
+                        warnings.append(
+                            f"{library_result['unmatched']} Library Sources files could not be matched. "
+                            "Refresh the library and restore this backup again after the files are available."
+                        )
+                    if library_result["kept"]:
+                        warnings.append("Existing Library Sources data was kept.")
 
                 if do_reviews:
                     count = 0

@@ -780,7 +780,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         statEls.mappings.textContent = totalMaps;
                     }
                     if (statEls.history) {
-                        const totalHist = (sum.watch_history_count || 0) + (sum.watch_status_count || 0);
+                        const totalHist = (sum.watch_history_count || 0) + (sum.watch_status_count || 0)
+                            + (sum.library_identity_count || 0);
                         statEls.history.textContent = totalHist;
                     }
                     if (statEls.reviews) statEls.reviews.textContent = sum.review_count || 0;

@@ -1375,6 +1375,13 @@ def _branch_winners(catalog, roots, names):
     return winners
 
 
+def _inventory_scan_failure(error):
+    app_log(f"Library inventory unchanged after read error: {error}", "WARN")
+    return {"ok": False, "reason": "scan_failed",
+            "message": "A video could not be read. The previous library index was kept.",
+            "scan_errors": [{"path": error.filename, "reason": error.strerror}]}
+
+
 def sync_library_branches(branches):
     """Rescan the touched top-level branches using the last complete scan."""
     global _BRANCH_SNAPSHOT
@@ -1462,6 +1469,8 @@ def sync_library_branches(branches):
                             index.setdefault(os.path.normcase(name), (name, path, paths[path]))
                     _FOLDER_INDEX[root, movie] = index
         return {"ok": True, "branches": len(scanned)}
+    except library_identity.InventoryReadError as error:
+        return _inventory_scan_failure(error)
     finally:
         _constants.LIBRARY_SYNC_LOCK.release()
         _schedule_pending_sync_drain()
@@ -1619,20 +1628,11 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         stale_names = []
 
         found_name_set = set(found_names)
-        if not (failed_roots or scan_errors or aborted_for_shutdown):
-            with db_connection() as conn:
-                pending_names = conn.execute("SELECT name FROM pending_catalog_deletions").fetchall()
-            for (name,) in pending_names:
-                if name not in found_name_set:
-                    reconcile_catalog_deletion(name)
-                else:
-                    # A failed deletion or a recreated folder is still present.
-                    with db_connection() as conn:
-                        conn.execute("DELETE FROM pending_catalog_deletions WHERE name = ?", (name,))
-
+        pending_names = []
         with db_connection() as conn:
             if not (failed_roots or scan_errors or aborted_for_shutdown):
                 library_identity.update_inventory(conn, identity_inventory)
+                pending_names = conn.execute("SELECT name FROM pending_catalog_deletions").fetchall()
             if can_delete_stale:
                 existing_rows = conn.execute("SELECT name FROM anime_library").fetchall()
                 stale_names = [
@@ -1681,6 +1681,15 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
             elif fts_items:
                 sync_anime_fts_batch(conn, fts_items, replace_all=False)
 
+        for (name,) in pending_names:
+            if name not in found_name_set:
+                reconcile_catalog_deletion(name)
+            else:
+                with db_connection() as conn:
+                    conn.execute("DELETE FROM pending_catalog_deletions WHERE name = ?", (name,))
+        if pending_names:
+            pending_set = {name for (name,) in pending_names}
+            stale_names = [name for name in stale_names if name not in pending_set]
         if not can_delete_stale:
             stale_names = []
         if (branch_signature and not (failed_roots or scan_errors or aborted_for_shutdown)
@@ -1710,6 +1719,8 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
             "failed_roots": failed_roots,
             "scan_errors": scan_errors
         }
+    except library_identity.InventoryReadError as error:
+        return _inventory_scan_failure(error)
     finally:
         _constants.LIBRARY_SYNC_LOCK.release()
         _schedule_pending_sync_drain()
