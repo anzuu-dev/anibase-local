@@ -7,6 +7,7 @@ import sqlite3
 from unittest.mock import patch
 
 from anibase import constants, db, library_watch, scanner, watch
+from anibase.library_review import review_progress_entries
 from anibase.web import create_app
 from tests.test_data_sync_b3 import _IsolatedScannerBase
 
@@ -56,6 +57,46 @@ class LibraryWatchTests(_IsolatedScannerBase):
         self.assertEqual(list(bundle.parent.iterdir()), [bundle])
         self.assertEqual(watch.load_history_data()["Action"]["last_seconds"], 93)
 
+    def test_import_does_not_replay_progress_when_renamed_file_path_is_reused(self):
+        self.make_anime(self.library_a, "Series", "01.mkv")
+        watch.db_save_watch_history_entry("Series", {
+            "episode": "01.mkv", "last_seconds": 30, "duration": 80,
+        })
+        self.assertEqual(self._import()["imported"], 1)
+        original = Path(self.library_a) / "Series/01.mkv"
+        original.rename(original.with_name("02.mkv"))
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        with db.db_connection() as conn:
+            self.assertEqual(review_progress_entries(conn), {})
+            self.assertEqual(conn.execute("""
+                SELECT f.relative_path FROM library_watch_matches m
+                JOIN library_files f ON f.id = m.file_id WHERE m.origin = ?
+            """, (library_watch.legacy_origin("Series", "01.mkv"),)).fetchone(), ("Series/02.mkv",))
+        original.write_bytes(b"a different video file")
+        result = self._import()
+        self.assertEqual((result["imported"], result["unresolved"]), (0, 0))
+        self.assertEqual(self._progress(), [("Series/02.mkv", 30, 0, 1)])
+
+    def test_preupgrade_import_stays_ambiguous_if_old_path_is_reused(self):
+        self.make_anime(self.library_a, "Series", "01.mkv")
+        watch.db_save_watch_history_entry("Series", {
+            "episode": "01.mkv", "last_seconds": 30, "duration": 80,
+        })
+        self.assertEqual(self._import()["imported"], 1)
+        # Schema 8 stored imported progress without an origin link or path history.
+        with db.db_connection() as conn:
+            conn.execute("DELETE FROM library_watch_matches")
+            conn.execute("DROP TABLE library_previous_paths")
+            conn.execute("PRAGMA user_version = 8")
+        db.init_db()
+        original = Path(self.library_a) / "Series/01.mkv"
+        original.rename(original.with_name("02.mkv"))
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        original.write_bytes(b"a different video file")
+        result = self._import()
+        self.assertEqual((result["imported"], result["unresolved"]), (0, 1))
+        self.assertEqual(self._progress(), [("Series/02.mkv", 30, 0, 1)])
+
     def test_ambiguous_and_disconnected_sources_are_not_imported(self):
         constants.ANIME_PATHS = [self.library_a, self.library_b]
         self.make_anime(self.library_a, "Action/Show", "01.mkv")
@@ -80,15 +121,16 @@ class LibraryWatchTests(_IsolatedScannerBase):
         self.assertEqual(self._progress(), [])
         with db.db_connection() as conn:
             conn.execute("""
-                CREATE TRIGGER fail_second_watch BEFORE INSERT ON library_watch_progress
-                WHEN NEW.file_id = (SELECT id FROM library_files WHERE relative_path = 'Series/02.mkv')
+                CREATE TRIGGER fail_second_match BEFORE INSERT ON library_watch_matches
+                WHEN NEW.origin = 'legacy:["Series", "02.mkv"]'
                 BEGIN SELECT RAISE(ABORT, 'Simulated interruption'); END
             """)
         with self.assertRaises(sqlite3.IntegrityError):
             self._import()
         self.assertEqual(self._progress(), [])
         with db.db_connection() as conn:
-            conn.execute("DROP TRIGGER fail_second_watch")
+            self.assertEqual(conn.execute("SELECT * FROM library_watch_matches").fetchall(), [])
+            conn.execute("DROP TRIGGER fail_second_match")
         self.assertEqual(self._import()["imported"], 2)
         self.assertEqual(len(watch.load_watch_status()["Series"]), 2)
 

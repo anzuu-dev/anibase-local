@@ -78,7 +78,7 @@ def review_progress_entries(conn):
         ORDER BY w.updated_at DESC
     """):
         entries[f"file:{file_id}"] = (path, root, seconds, watched, (file_id, ))
-    _, unresolved = _migration_plan(conn)
+    _, _, unresolved = _migration_plan(conn)
     for (name, episode), rows in unresolved.items():
         progress = summarize_progress(rows)
         if progress[0] > 0 or progress[2]:

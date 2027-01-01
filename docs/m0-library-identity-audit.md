@@ -30,6 +30,13 @@ and movie entries stay in the original watch store. Connect every configured lib
 before importing. You can retry after paths become available. A retry preserves progress
 already attached to an indexed file.
 
+An import records the original history entry and its destination file ID.
+Later imports keep that association even if the video moves and a new video
+uses the old path. For files indexed by earlier versions, the scanner records
+previous paths from this upgrade onward. A reused path with several plausible
+files stays in **Review Matches**. Progress duplicated before the upgrade
+remains available for inspection.
+
 Before a copy, AniBase saves a verified SQLite snapshot and any existing watch JSON
 mirrors and their backup files in the profile's `library-history-backups` directory.
 The manifest lists each saved file's original name. The import leaves the original
@@ -60,6 +67,12 @@ Watchdog batches changes and scans the affected top-level branches. A move queue
 both the original and destination branches. An initial scan, a change in configured
 roots, and overlapping library roots can require a full scan. Unavailable roots
 prevent relinking from incomplete evidence.
+
+Changing the order of overlapping library folders can change a file's relative
+path. AniBase keeps the file ID when the resulting path on disk and file evidence
+agree. If an earlier scan created a second ID for that same path, AniBase can
+recover the ID with saved progress or a manual correction when only one ID
+carries that data. Conflicting progress on two IDs stays separate.
 
 ## Reviewing matches
 

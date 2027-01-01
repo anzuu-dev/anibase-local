@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 @contextmanager
@@ -224,6 +224,13 @@ def init_db(db_path=None):
             CREATE TABLE IF NOT EXISTS library_watch_matches (
                 origin TEXT PRIMARY KEY,
                 file_id TEXT NOT NULL REFERENCES library_files(id)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_previous_paths (
+                file_id TEXT NOT NULL REFERENCES library_files(id),
+                relative_path TEXT NOT NULL,
+                PRIMARY KEY (file_id, relative_path)
             )
         """)
 

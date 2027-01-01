@@ -100,7 +100,12 @@ def _migration_plan(conn):
     # resolve. Include offline files in the ambiguity check.
     candidates = defaultdict(set)
     available = set()
-    for file_id, path, present in conn.execute("SELECT id, relative_path, available FROM library_files"):
+    for file_id, path, present in conn.execute("""
+        SELECT id, relative_path, available FROM library_files
+        UNION ALL
+        SELECT p.file_id, p.relative_path, f.available
+        FROM library_previous_paths p JOIN library_files f ON f.id = p.file_id
+    """):
         parts = _path_parts(path)
         if present:
             available.add(file_id)
@@ -109,6 +114,7 @@ def _migration_plan(conn):
     imported = {row[0] for row in conn.execute("SELECT file_id FROM library_watch_progress")}
     reviewed = {row[0] for row in conn.execute("SELECT origin FROM library_watch_matches")}
     matched = defaultdict(list)
+    origins = {}
     unresolved = defaultdict(list)
     for history, name, episode, seconds, duration, watched, updated in _read_old_rows(conn):
         if not isinstance(name, str) or name == "Movies" or name.startswith(constants.MOVIE_HISTORY_PREFIX):
@@ -128,7 +134,9 @@ def _migration_plan(conn):
         if file_id in imported:
             continue
         matched[file_id].append(entry)
-    return [(file_id, *summarize_progress(rows)) for file_id, rows in matched.items()], unresolved
+        origins[origin] = file_id
+    plan = [(file_id, *summarize_progress(rows)) for file_id, rows in matched.items()]
+    return plan, origins, unresolved
 
 
 def legacy_origin(name, episode):
@@ -179,17 +187,16 @@ def _backup_legacy(conn):
 def migrate_history():
     """Called after a complete scan while the library sync lock is held."""
     with constants.WATCH_DATA_LOCK, db_connection() as conn:
-        plan, unresolved = _migration_plan(conn)
+        plan, origins, unresolved = _migration_plan(conn)
         skipped = sum(len(rows) for rows in unresolved.values())
         if not plan or is_shutdown_requested():
             return {"imported": 0, "unresolved": skipped}
         backup = _backup_legacy(conn)
         if is_shutdown_requested():
             return {"imported": 0, "unresolved": skipped, "backup": backup}
-        conn.executemany("""
-            INSERT INTO library_watch_progress VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(file_id) DO NOTHING
-        """, plan)
+        conn.executemany("INSERT INTO library_watch_progress VALUES (?, ?, ?, ?, ?, ?)", plan)
+        conn.executemany("INSERT INTO library_watch_matches (origin, file_id) VALUES (?, ?)",
+                         origins.items())
     return {"imported": len(plan), "unresolved": skipped, "backup": backup}
 
 

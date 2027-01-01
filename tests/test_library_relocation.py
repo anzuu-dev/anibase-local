@@ -8,6 +8,7 @@ from unittest.mock import patch
 from watchdog.events import FileMovedEvent
 
 from anibase import constants, db, library_folders, library_watch, scanner, watcher
+from anibase.library_review import assign_file
 from anibase.web import create_app
 from tests.test_data_sync_b3 import _IsolatedScannerBase
 
@@ -100,6 +101,60 @@ class LibraryRelocationTests(_IsolatedScannerBase):
         self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
         self.assertEqual(self._rows()["Show/02.mkv"], old)
         self.assertEqual(self._progress(old), (11, 0))
+
+    def test_overlapping_root_order_preserves_progress_and_manual_match(self):
+        self._add("Action/Show/01.mkv")
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        old = self._rows()["Action/Show/01.mkv"]
+        library_watch.save_progress(old, 25, 80)
+        with db.db_connection() as conn:
+            assign_file(conn, old, series_id="", new_title="My Edition", season="", episode="7")
+        child = str(self.root_path / "Action")
+        for roots, expected_path in (
+            ([child, self.library_a], "Show/01.mkv"),
+            ([self.library_a, child], "Action/Show/01.mkv"),
+            ([child], "Show/01.mkv"),
+            ([self.library_a], "Action/Show/01.mkv"),
+        ):
+            with self.subTest(roots=roots):
+                constants.ANIME_PATHS = roots
+                self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+                self.assertEqual(self._rows(), {expected_path: old})
+                self.assertEqual(self._progress(old), (25, 0))
+                with db.db_connection() as conn:
+                    self.assertEqual(conn.execute(
+                        "SELECT label FROM library_file_matches WHERE file_id = ?", (old,)
+                    ).fetchone(), ("Episode 7",))
+
+    def test_existing_empty_alias_recovers_progress_but_conflicting_aliases_are_preserved(self):
+        self._add("Action/Show/01.mkv")
+        child = str(self.root_path / "Action")
+        for existing_progress in (False, True):
+            with self.subTest(existing_progress=existing_progress):
+                constants.ANIME_PATHS = [self.library_a]
+                self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+                original = self._rows()["Action/Show/01.mkv"]
+                library_watch.save_progress(original, 25, 80)
+                # Reproduce the duplicate row an earlier release could create.
+                with db.db_connection() as conn:
+                    conn.execute("""
+                        INSERT INTO library_files (id, source_id, root, relative_path, episode_key, label,
+                                                   available, file_key, signature, sample)
+                        SELECT 'old-alias', source_id, ?, 'Show/01.mkv', episode_key, label,
+                               0, file_key, signature, sample FROM library_files WHERE id = ?
+                    """, (child, original))
+                if existing_progress:
+                    library_watch.save_progress("old-alias", 12, 80)
+                constants.ANIME_PATHS = [child, self.library_a]
+                self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+                self.assertEqual(self._rows(), {
+                    "Show/01.mkv": "old-alias" if existing_progress else original,
+                })
+                self.assertEqual(self._progress(original), (25, 0))
+                self.assertEqual(self._progress("old-alias"), (12, 0) if existing_progress else None)
+                with db.db_connection() as conn:
+                    conn.execute("DELETE FROM library_watch_progress WHERE file_id = 'old-alias'")
+                    conn.execute("DELETE FROM library_files WHERE id = 'old-alias'")
 
     def test_hard_link_does_not_claim_old_progress(self):
         video = self._add("Show/01.mkv")

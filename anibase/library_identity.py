@@ -113,6 +113,34 @@ def _file_evidence(root, relative, old):
     return key, signature, digest.hexdigest(), info.st_nlink
 
 
+def _same_path_file(conn, root, relative, evidence, current):
+    """Resolve alternate library roots that address the same path on disk."""
+    key, signature, sample, _ = evidence
+    path = os.path.normcase(os.path.normpath(os.path.join(root, relative)))
+    rows = conn.execute("""
+        SELECT f.id, f.root, f.relative_path, f.signature,
+               EXISTS (SELECT 1 FROM library_watch_progress w WHERE w.file_id = f.id)
+               OR EXISTS (SELECT 1 FROM library_file_matches m WHERE m.file_id = f.id)
+        FROM library_files f
+        WHERE f.retired = 0 AND f.file_key = ? AND f.sample = ?
+    """, (key, sample))
+    aliases = []
+    for file_id, old_root, old_relative, old_signature, has_state in rows:
+        old_path = os.path.normcase(os.path.normpath(os.path.join(old_root, old_relative)))
+        if old_path == path and old_signature and old_signature.partition(":")[0] == signature.partition(":")[0]:
+            aliases.append((file_id, old_relative, has_state))
+    if current and not any(alias[0] == current for alias in aliases):
+        return None
+    if len(aliases) == 1:
+        return aliases[0][:2]
+    # Repair duplicate IDs left by earlier scans only when one of the aliases
+    # carries user data. If both carry data, leave each record intact.
+    with_state = [alias for alias in aliases if alias[2]]
+    if len(with_state) == 1:
+        return with_state[0][:2]
+    return None
+
+
 def _moved_file(conn, root, relative, evidence, trusted_roots):
     key, signature, sample, links = evidence
     if links != 1 or key.split(":")[1] == "0":
@@ -132,7 +160,7 @@ def _moved_file(conn, root, relative, evidence, trusted_roots):
         os.lstat(old_path)
     except FileNotFoundError:
         if os.path.isdir(old_root) and os.path.realpath(old_root) == old_root:
-            return file_id
+            return file_id, old_relative
     except OSError:
         pass
     return None
@@ -156,7 +184,19 @@ def _record_files(conn, root, owner, paths, source, trusted_roots):
             # A replacement at the old path must get its own watch state.
             conn.execute("UPDATE library_files SET retired = 1, available = 0 WHERE id = ?", (old[0],))
             old = None
-        file_id = old[0] if old else _moved_file(conn, root, relative, evidence, trusted_roots)
+        current = old[0] if old else None
+        previous = _same_path_file(conn, root, relative, evidence, current)
+        if previous is None and not current:
+            previous = _moved_file(conn, root, relative, evidence, trusted_roots)
+        file_id = previous[0] if previous else current
+        if current and current != file_id:
+            conn.execute("UPDATE library_files SET retired = 1, available = 0 WHERE id = ?", (current,))
+        if previous and previous[1] != relative:
+            # Keep old relative paths in the legacy matcher. If a different
+            # video later uses the old name, that match becomes ambiguous.
+            conn.execute("""
+                INSERT OR IGNORE INTO library_previous_paths (file_id, relative_path) VALUES (?, ?)
+            """, previous)
         key, label = _numbered_episode(path, owner)
         effective_source, effective_key, effective_label = source, key, label
         if file_id:
