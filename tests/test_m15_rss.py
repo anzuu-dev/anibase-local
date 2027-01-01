@@ -62,3 +62,44 @@ class BatchARssTests(unittest.TestCase):
     def replay(self):
         payload = replay_feed(ET.tostring(self.root), self.catalog)
         return ET.fromstring(payload).findall("./channel/item")
+
+
+class WeeklyRssAuditTests(unittest.TestCase):
+    """M15.1 Batch B. Lab-only metadata from December 25–31, 2026."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.week = json.loads(Path(__file__).with_name("m15_1_week.json").read_text("utf-8"))
+
+    def test_weekly_mapping_and_out_of_catalog_controls(self):
+        from tests.test_m15_mapping import resolve
+
+        catalog = self.week["catalog"]
+        self.assertEqual(len({target[0] for _, _, target in self.week["targets"]}), 13)
+        unresolved = set()
+        for name, number, target in self.week["targets"]:
+            hit = resolve(name, number, catalog)
+            if hit is None:
+                unresolved.add(name)
+            else:
+                self.assertEqual(hit, tuple(target), name)
+        self.assertEqual(unresolved, {"Tantei wa Mou, Shindeiru. S2", "Zombie Sagashitemasu"})
+        for name, number in self.week["controls"]:
+            self.assertIsNone(resolve(name, number, catalog), name)
+
+    def test_weekly_replay_excludes_packs_and_unresolved_items(self):
+        singles = [(name, number) for name, number, _ in self.week["targets"]]
+        singles.extend((name, number) for name, number in self.week["controls"])
+        self.assertEqual(len(set(singles)), 27)
+        titles = [f"[SubsPlease] {name} - {number:02d} (1080p) [1234ABCD].mkv"
+                  for name, number in singles]
+        packs = [f"[SubsPlease] {name} (1080p) [Batch]" for name in self.week["packs"]]
+        self.assertEqual(len(packs), 11)
+        feed = replay_feed(sample_xml(titles + packs), self.week["catalog"])
+        output = [item.findtext("title") for item in ET.fromstring(feed).findall("./channel/item")]
+        self.assertEqual(len(output), 11)
+        self.assertEqual(len(set(output)), 11)
+        self.assertFalse(any("[Batch]" in title for title in output))
+        self.assertTrue(any("Detective Conan S34E39" in title for title in output))
+        self.assertTrue(any("Ace of Diamond S04E25" in title for title in output))
+        self.assertTrue(any("Black Clover S02E13" in title for title in output))

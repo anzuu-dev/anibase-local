@@ -1,0 +1,61 @@
+{
+  "catalog": [
+    {"id": 397197, "title": "The Detective Is Already Dead", "aliases": [["The Detective Is Already Dead", null]], "episodes": [[2, 1, 13], [2, 13, 25]]},
+    {"id": 471609, "title": "PSYREN", "aliases": [["PSYREN", null], ["Psyren", null]], "episodes": [[1, 10, 10]]},
+    {"id": 273005, "title": "Ace of Diamond", "aliases": [["Ace of Diamond", null], ["Ace of the Diamond Second Season", 2], ["Ace of the Diamond act II -Second Season-", 4], ["Ace of the Diamond act II Season 2", 4], ["Ace of the Diamond act II", null], ["Ace of the Diamond", null], ["Daiya no A", null], ["Daiya no Ace 2", null], ["Daiya no Ace", null], ["Diamond no Ace act II", null], ["Diamond no Ace act II: Second Season Part 2", 4], ["Diamond no Ace act II: Second Season", 4], ["Diamond no Ace", null], ["Diamond no Ace: Second Season", 2], ["Ace of Diamond: Act II", null]], "episodes": [[1, 25, 25], [2, 25, 100], [3, 25, 151], [4, 25, 203]]},
+    {"id": 456463, "title": "HOTEL INHUMANS", "aliases": [["HOTEL INHUMANS Season 2", 2], ["HOTEL INHUMANS", null], ["Hotel Inhumans 2nd Season", 2], ["Hotel Inhumans", null]], "episodes": [[1, 13, 13], [2, 13, 26]]},
+    {"id": 473154, "title": "Dragon Ball Super: Beerus", "aliases": [["DBS Beerus", null], ["Dragon Ball Super: Beerus", null], ["DBS: Beerus", null], ["Dragon Ball Super: Beerus ENHANCED Edition", null]], "episodes": [[1, 12, 12]]},
+    {"id": 472640, "title": "Full Clearing Another World under a Goddess with Zero Believers", "aliases": [["Clear the World Like a Game with the Zero Believer Goddess", null], ["Full Clearing Another World under a Goddess with Zero Believers", null], ["Shinja Zero no Megami-sama to Hajimeru Isekai Kouryaku", null]], "episodes": [[1, 12, 12]]},
+    {"id": 459942, "title": "Reborn as a Space Mercenary: I Woke Up Piloting the Strongest Starship!", "aliases": [["Mezametara Saikyou Soubi to Uchuusen-mochi datta node, Ikkodate Mezashite Youhei to shite Jiyuu ni Ikitai", null], ["Reborn as a Space Mercenary: I Woke Up Piloting the Strongest Starship!", null], ["Saikyosoubi", null], ["Reborn as a Space Mercenary", null], ["When I Woke Up, I Got the Strongest Equipment and a Spaceship, so I Went and Became a Mercenary in Order to Live as I Please While Aiming for a Detached House", null], ["Mezametara Saikyou Soubi to Uchuusenmochi Datta node", null], ["Mezametara Saikyou Soubi to Uchuusenmochi Datta node, Ikkodate Mezashite Youhei toshite Jiyuu ni Ikitai", null]], "episodes": [[1, 13, 13]]},
+    {"id": 470961, "title": "Star Detective Precure!", "aliases": [["Star Detective Precure!", null], ["Star Detective PreCure!", null], ["Meitantei Precure!", null], ["Great Detective Pretty Cure!", null], ["Great Detective PreCure!", null], ["Star Detective Pretty Cure!", null]], "episodes": [[1, 47, 47]]},
+    {"id": 471316, "title": "HORROR COLLECTOR", "aliases": [["HORROR COLLECTOR", null], ["Horror Collector", null], ["Kyoufu Collector", null]], "episodes": [[1, 12, 12]]},
+    {"id": 331753, "title": "Black Clover", "aliases": [["Black Clover 2nd Season", 2], ["Black Clover Season 2", 2], ["Black Clover", null]], "episodes": [[2, 13, 183]]},
+    {"id": 468324, "title": "#I'm Looking for a Zombie", "aliases": [["#I'm Looking for a Zombie", null], ["#LookingForZombies", null], ["#I'm Looking for Zombie", null], ["I'm Looking for a Zombie", null]], "episodes": [[1, 12, 12]]},
+    {"id": 72454, "title": "Detective Conan", "aliases": [["Detective Conan", null], ["Great Detective Conan", null], ["Case Closed: One Truth Prevails", null], ["Case Closed (Detective Conan)", null], ["Case Closed", null], ["Detective Conan: Conan vs. The Black Organization", null], ["Detective Conan: Rivals of the Great Detective", null], ["Detective Conan: FBI Intervention", null]], "episodes": [[34, 39, 1225]]},
+    {"id": 472971, "title": "RILAKKUMA", "aliases": [["RILAKKUMA", null]], "episodes": [[1, 38, 38]]}
+  ],
+  "targets": [
+    ["Tantei wa Mou, Shindeiru. S2", 13, [397197, 2, 13]],
+    ["PSYREN", 10, [471609, 1, 10]],
+    ["Ace of Diamond Act II S2", 25, [273005, 4, 25]],
+    ["Hotel Inhumans S2", 13, [456463, 2, 13]],
+    ["Dragon Ball Super - Beerus", 12, [473154, 1, 12]],
+    ["Shinja Zero no Megami-sama to Hajimeru Isekai Kouryaku", 12, [472640, 1, 12]],
+    ["Saikyosoubi", 13, [459942, 1, 13]],
+    ["Meitantei Precure!", 47, [470961, 1, 47]],
+    ["Kyoufu Collector", 12, [471316, 1, 12]],
+    ["Black Clover", 183, [331753, 2, 13]],
+    ["Zombie Sagashitemasu", 12, [468324, 1, 12]],
+    ["Detective Conan", 1225, [72454, 34, 39]],
+    ["Rilakkuma", 38, [472971, 1, 38]]
+  ],
+  "controls": [
+    ["Wazamonogatari - Karen Ogre", 2],
+    ["Wazamonogatari - Karen Ogre", 1],
+    ["Sudachi no Maoujou", 1],
+    ["Xing Men", 2],
+    ["Xing Men", 1],
+    ["Tensei Elf", 1],
+    ["Paw and Palaces", 16],
+    ["Battle Spirits Re - Zekkai no Kuu", 12],
+    ["Huo Wang", 6],
+    ["Huo Wang", 5],
+    ["Shuiro no Kamen", 12],
+    ["Dark Summoner to Dekiteiru - Omake Shorts", 8],
+    ["Hotaru no Yomeiri", 12],
+    ["Toaru Anbu no Item", 11]
+  ],
+  "packs": [
+    "Doumo, Suki na Hito ni Horegusuri wo Irai sareta Majo desu. (01-12)",
+    "Ojisan wa Kawaii Mono ga Osuki. (01-12)",
+    "Ao Ashi S2 (01-12)",
+    "Dark Summoner to Dekiteiru (01-12)",
+    "Kashita Maryoku wa Revo Barai de Kyousei Choushuu (01-12)",
+    "Tensei shita Daiseijo wa, Seijo de Aru Koto wo Hitakakusu (01-13)",
+    "Magical Explorer (01-13)",
+    "VERTEX FORCE (01-12)",
+    "Romelia Senki (01-12)",
+    "Spirit Circle (01-07)",
+    "Uchi no Otouto-domo ga Sumimasen (01-24)"
+  ]
+}

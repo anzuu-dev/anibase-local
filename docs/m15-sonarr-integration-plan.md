@@ -27,6 +27,8 @@ Pengguna **AniBase** memilih folder library, folder kerja terpisah, dan satu fee
 
 ## 2. Studi indexer untuk penggunaan tanpa akun
 
+**[M15.1 Batch B — hasil validasi RSS](m15-1-batch-b-rss.md).** Belum ada preset yang lolos. Untuk pekan 25–31 Desember 2026, Sonarr mengenali 5 dari 13 episode uji pada judul asli. Eksperimen alias offline mengenali 11. Custom RSS tetap tersedia.
+
 **Pada studi Batch A**, SubsPlease menjadi kandidat melalui Torrent RSS Feed bawaan Sonarr. Shana Project gagal dalam pengujian ukuran konten. Setup saat ini menerima satu feed HTTPS yang diisi pengguna. Penerimaan preset untuk distribusi masih terbuka.
 
 | Kandidat | Akses dan kemampuan | Keputusan M15 |
