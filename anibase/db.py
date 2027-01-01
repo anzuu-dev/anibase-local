@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 @contextmanager
@@ -207,6 +207,23 @@ def init_db(db_path=None):
                 watched INTEGER NOT NULL,
                 updated_at TEXT NOT NULL,
                 continue_watching INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_file_matches (
+                file_id TEXT PRIMARY KEY REFERENCES library_files(id),
+                series_id TEXT NOT NULL REFERENCES library_series(id),
+                episode_key TEXT NOT NULL,
+                label TEXT NOT NULL,
+                detected_source TEXT REFERENCES library_sources(id),
+                detected_episode TEXT,
+                detected_label TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_watch_matches (
+                origin TEXT PRIMARY KEY,
+                file_id TEXT NOT NULL REFERENCES library_files(id)
             )
         """)
 

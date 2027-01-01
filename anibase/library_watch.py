@@ -107,30 +107,41 @@ def _migration_plan(conn):
         for index in range(len(parts) - 1):
             candidates[(parts[index], parts[index + 1:])].add(file_id)
     imported = {row[0] for row in conn.execute("SELECT file_id FROM library_watch_progress")}
+    reviewed = {row[0] for row in conn.execute("SELECT origin FROM library_watch_matches")}
     matched = defaultdict(list)
-    skipped = 0
+    unresolved = defaultdict(list)
     for history, name, episode, seconds, duration, watched, updated in _read_old_rows(conn):
         if not isinstance(name, str) or name == "Movies" or name.startswith(constants.MOVIE_HISTORY_PREFIX):
             continue
+        if not isinstance(episode, str) or not episode:
+            continue
+        origin = legacy_origin(name, episode)
+        if origin in reviewed:
+            continue
+        entry = (_timestamp(updated), history, _number(seconds), _number(duration), watched in (True, 1))
         titles = _path_parts(name)
         found = candidates.get((titles[0], _path_parts(episode)), set()) if len(titles) == 1 else set()
         if len(found) != 1 or not found.issubset(available):
-            skipped += 1
+            unresolved[(name, episode)].append(entry)
             continue
         file_id = next(iter(found))
         if file_id in imported:
             continue
-        matched[file_id].append((_timestamp(updated), history, _number(seconds), _number(duration),
-                                 watched in (True, 1)))
-    plan = []
-    for file_id, rows in matched.items():
-        updated, _, seconds, duration, _ = max(rows)
-        status_row = max((row for row in rows if not row[1]), default=None)
-        watched = bool(status_row and status_row[4])
-        has_history = any(row[1] for row in rows)
-        plan.append((file_id, min(seconds, duration) if duration else seconds, duration, watched,
-                     updated, has_history and seconds > 0 and not watched))
-    return plan, skipped
+        matched[file_id].append(entry)
+    return [(file_id, *summarize_progress(rows)) for file_id, rows in matched.items()], unresolved
+
+
+def legacy_origin(name, episode):
+    return "legacy:" + json.dumps([os.path.normcase(name), os.path.normcase(episode.replace("\\", "/"))])
+
+
+def summarize_progress(rows):
+    updated, _, seconds, duration, _ = max(rows)
+    status_row = max((row for row in rows if not row[1]), default=None)
+    watched = bool(status_row and status_row[4])
+    has_history = any(row[1] for row in rows)
+    return (min(seconds, duration) if duration else seconds, duration, watched, updated,
+            has_history and seconds > 0 and not watched)
 
 
 def _backup_legacy(conn):
@@ -168,7 +179,8 @@ def _backup_legacy(conn):
 def migrate_history():
     """Called after a complete scan while the library sync lock is held."""
     with constants.WATCH_DATA_LOCK, db_connection() as conn:
-        plan, skipped = _migration_plan(conn)
+        plan, unresolved = _migration_plan(conn)
+        skipped = sum(len(rows) for rows in unresolved.values())
         if not plan or is_shutdown_requested():
             return {"imported": 0, "unresolved": skipped}
         backup = _backup_legacy(conn)

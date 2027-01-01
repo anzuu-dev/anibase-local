@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Review Matches · AniBase{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/library-sources.css', v=3) }}">
+{% endblock %}
+{% block content %}
+<section class="library-sources" aria-labelledby="libraryReviewTitle">
+    <a href="{{ url_for('library_review' if file_id or origin else 'library_sources') }}">{{ "Review Matches" if file_id or origin else "Library Sources" }}</a>
+    <h1 id="libraryReviewTitle">{{ "Edit File Match" if file_id else ("Link Watch Progress" if origin else "Review Matches") }}</h1>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% if saved %}<p role="status">Match saved.</p>{% endif %}
+
+    {% if file_id %}
+    <p class="library-sources-path">{{ file[0] }}{% if file[2] %}<small>Current series · {{ file[2] }}</small>{% endif %}</p>
+    {% set season, _, episode = (file[1] or ':').partition(':') %}
+    <form class="library-review-form" method="post" action="{{ url_for('save_library_review') }}">
+        <input type="hidden" name="action_token" value="{{ action_token }}">
+        <input type="hidden" name="file_id" value="{{ file_id }}">
+        <label>Existing series
+            <select name="series">
+                <option value="">Choose a series</option>
+                {% for id, title, folder in series %}
+                <option value="{{ id }}" {% if id == request.form.get('series') %}selected{% endif %}>{{ title }}{% if folder and folder != '.' %} · {{ folder }}{% endif %}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Or new series title
+            <input name="new_title" maxlength="160" value="{{ request.form.get('new_title', '') }}">
+        </label>
+        <div class="library-review-numbers">
+            <label>Season (optional)
+                <input name="season" inputmode="numeric" maxlength="3" value="{{ request.form.get('season', season if season != 'absolute' else '') }}">
+            </label>
+            <label>Episode
+                <input name="episode" inputmode="decimal" maxlength="9" value="{{ request.form.get('episode', episode) }}">
+            </label>
+        </div>
+        <div class="library-review-actions">
+            <button name="action" value="assign" type="submit">Save Match</button>
+            {% if file[3] %}<button class="library-review-secondary" name="action" value="reset" type="submit">Use Detected Match</button>{% endif %}
+        </div>
+    </form>
+    {% elif origin %}
+    <p class="library-sources-path">{{ entry[0] }} <small>{{ entry[1] }} · {{ "Watched" if entry[3] else (entry[2]|int ~ " seconds watched") }}</small></p>
+    <form class="library-review-form" method="get" action="{{ url_for('library_review') }}">
+        <input type="hidden" name="origin" value="{{ origin }}">
+        <label>Find a file <input type="search" name="q" maxlength="160" value="{{ search }}" required></label>
+        <div class="library-review-actions"><button type="submit">Search</button></div>
+    </form>
+    {% if targets %}
+    <form class="library-review-form" method="post" action="{{ url_for('save_library_review') }}">
+        <input type="hidden" name="action_token" value="{{ action_token }}">
+        <input type="hidden" name="origin" value="{{ origin }}">
+        <label>Destination file
+            <select name="target" required>
+                <option value="">Choose a file</option>
+                {% for id, path, root, label in targets %}
+                <option value="{{ id }}">{{ label }} · {{ root }}/{{ path }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <div class="library-review-actions"><button name="action" value="link" type="submit">Link Progress</button></div>
+    </form>
+    {% if more %}<p>Refine your search to see more matches.</p>{% endif %}
+    {% elif search %}<p>No available files without saved progress match your search.</p>{% endif %}
+    {% else %}
+    <h2>Unmatched Files</h2>
+    <ul class="library-sources-list">
+        {% for id, path in unmatched %}
+        <li><a href="{{ url_for('library_review', file=id) }}">{{ path }}</a></li>
+        {% else %}<li>No unmatched files.</li>{% endfor %}
+    </ul>
+    <h2>Unlinked Watch Progress</h2>
+    <ul class="library-sources-list">
+        {% for origin, entry in entries.items() %}
+        <li><a href="{{ url_for('library_review', origin=origin) }}">{{ entry[0] }}</a>
+            <small>{{ entry[1] }} · {{ "Watched" if entry[3] else (entry[2]|int ~ " seconds watched") }}</small></li>
+        {% else %}<li>No unlinked watch progress.</li>{% endfor %}
+    </ul>
+    <p>To correct a file already assigned to a series, open that series in Library Sources and choose Edit match.</p>
+    {% endif %}
+</section>
+{% endblock %}

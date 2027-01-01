@@ -59,8 +59,23 @@ folder-based progress and links still use their old paths.
 Watchdog batches changes and scans the affected top-level branches. A move queues
 both the original and destination branches. An initial scan, a change in configured
 roots, and overlapping library roots can require a full scan. Unavailable roots
-prevent relinking from incomplete evidence. Batch G covers reviewing and correcting
-uncertain matches.
+prevent relinking from incomplete evidence.
+
+## Reviewing matches
+
+On the host, open **Library Sources → Review Matches**. Assign an unmatched file
+to an existing series or create a series, then enter its episode and optional
+season. Open a series and use **Edit match** to correct an assigned file. For
+files that belong to a different edition, create a separate series and assign
+each file to it. **Use Detected Match** restores the latest scan result.
+Corrections are stored by file ID and survive rescans and verified same-filesystem
+moves. Files and folders remain where they are.
+
+**Unlinked Watch Progress** lists unresolved legacy history and progress attached
+to unavailable or replaced indexed files. Open an entry, search for a destination,
+and use **Link Progress** to copy its position and watched status. The original
+entry stays in its store and the selected destination must be available and have
+no saved progress. A manually linked entry is skipped by later imports.
 
 ## Current behavior and evidence
 

@@ -158,6 +158,18 @@ def _record_files(conn, root, owner, paths, source, trusted_roots):
             old = None
         file_id = old[0] if old else _moved_file(conn, root, relative, evidence, trusted_roots)
         key, label = _numbered_episode(path, owner)
+        effective_source, effective_key, effective_label = source, key, label
+        if file_id:
+            manual = conn.execute("""
+                SELECT series_id, episode_key, label FROM library_file_matches WHERE file_id = ?
+            """, (file_id,)).fetchone()
+            if manual:
+                conn.execute("""
+                    UPDATE library_file_matches
+                    SET detected_source = ?, detected_episode = ?, detected_label = ? WHERE file_id = ?
+                """, (source, key, label, file_id))
+                effective_source = manual_source(conn, root, relative, manual[0])
+                effective_key, effective_label = manual[1:]
         conn.execute("""
             INSERT INTO library_files (id, source_id, root, relative_path, episode_key, label,
                                        available, file_key, signature, sample)
@@ -166,8 +178,20 @@ def _record_files(conn, root, owner, paths, source, trusted_roots):
                 relative_path = excluded.relative_path, episode_key = excluded.episode_key,
                 label = excluded.label, available = 1, file_key = excluded.file_key,
                 signature = excluded.signature, sample = excluded.sample
-        """, (file_id or uuid.uuid4().hex, source, root, relative, key, label,
+        """, (file_id or uuid.uuid4().hex, effective_source, root, relative, effective_key, effective_label,
               file_key, signature, sample))
+
+
+def manual_source(conn, root, relative, series_id):
+    folder = relative.rpartition("/")[0] or "."
+    group = f"manual:{series_id}"
+    conn.execute("""
+        INSERT INTO library_sources (id, series_id, root, relative_path, group_key)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(root, relative_path, group_key) DO NOTHING
+    """, (uuid.uuid4().hex, series_id, root, folder, group))
+    return conn.execute("""
+        SELECT id FROM library_sources WHERE root = ? AND relative_path = ? AND group_key = ?
+    """, (root, folder, group)).fetchone()[0]
 
 
 def _owner_files(conn, root, owner, paths, container, trusted_roots):
@@ -182,6 +206,7 @@ def _owner_files(conn, root, owner, paths, container, trusted_roots):
     groups, unresolved = group_candidates(paths)
     had_mixed_sources = conn.execute("""
         SELECT 1 FROM library_sources WHERE root = ? AND relative_path = ? AND group_key <> ''
+        AND group_key <> 'manual:' || series_id
         LIMIT 1
     """, (root, relative)).fetchone()
     if container or len(groups) > 1 or had_mixed_sources:
@@ -236,7 +261,16 @@ def update_inventory(conn, scanned_roots, *, branches=None, trusted_roots=None):
 def is_mixed_source(conn, path):
     target = os.path.normcase(os.path.normpath(path))
     rows = conn.execute("""
-        SELECT DISTINCT root, relative_path FROM library_sources WHERE group_key <> ''
+        SELECT DISTINCT l.root, l.relative_path FROM library_sources l WHERE l.group_key <> ''
+        AND (l.group_key <> 'manual:' || l.series_id OR EXISTS (
+            SELECT 1 FROM library_files f WHERE f.source_id = l.id AND f.available = 1
+        ))
     """)
-    return any(os.path.normcase(os.path.normpath(os.path.join(root, relative))) == target
-               for root, relative in rows)
+    for root, relative in rows:
+        source = os.path.normcase(os.path.normpath(os.path.join(root, relative)))
+        try:
+            if os.path.commonpath((target, source)) == target:
+                return True
+        except ValueError:
+            continue
+    return False

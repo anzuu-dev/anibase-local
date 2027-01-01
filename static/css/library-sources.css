@@ -65,3 +65,74 @@
     outline: 2px solid var(--v2-accent);
     outline-offset: 3px;
 }
+
+.library-sources-import a {
+    margin-inline-start: 12px;
+}
+
+.library-sources-path {
+    overflow-wrap: anywhere;
+}
+
+.library-sources-review-link {
+    font-size: 0.875rem;
+}
+
+.library-review-form {
+    display: grid;
+    gap: 16px;
+    width: min(100%, 36rem);
+    margin-block: 24px;
+}
+
+.library-review-form label {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.library-review-form input,
+.library-review-form select {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--v2-glass-border);
+    border-radius: 6px;
+    background: var(--v2-surface);
+    color: var(--v2-ink);
+    font: inherit;
+}
+
+.library-review-numbers {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.library-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.library-review-actions button {
+    padding: 8px 14px;
+    border: 1px solid var(--v2-ink);
+    border-radius: 6px;
+    background: var(--v2-ink);
+    color: var(--v2-ink-dark);
+    font: inherit;
+    cursor: pointer;
+}
+
+.library-review-actions .library-review-secondary {
+    border-color: var(--v2-glass-border);
+    background: var(--v2-surface);
+    color: var(--v2-ink);
+}
+
+.library-review-form :is(input, select, button):focus-visible {
+    outline: 2px solid var(--v2-accent);
+    outline-offset: 3px;
+}

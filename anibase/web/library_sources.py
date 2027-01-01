@@ -3,11 +3,12 @@
 import os
 import sqlite3
 
-from flask import abort, jsonify, render_template, request, url_for
+from flask import abort, jsonify, redirect, render_template, request, url_for
 
 from anibase import constants, library_folders
 from anibase.db import db_connection
 from anibase.library_identity import file_stat_key
+from anibase.library_review import ReviewConflict, assign_file, link_progress, reset_file, review_progress_entries
 from anibase.library_watch import save_progress
 from anibase.logging import app_log
 from anibase.media import get_episode_sort_key
@@ -65,11 +66,22 @@ def library_series(series_id):
         suggested_id = None
     episodes = {}
     for file_id, path, episode_key, label, root, source_path, watched, seconds in sorted(
-            files, key=lambda row: get_episode_sort_key(row[1])):
+            files, key=_series_file_order):
         episodes.setdefault(episode_key or file_id, (label, []))[1].append(
             (file_id, os.path.basename(path), os.path.basename(root), source_path, watched, seconds))
     return render_template("library_sources.html", title=series[0], anilist_id=series[1],
-                           suggested_id=suggested_id, episodes=episodes.values())
+                           suggested_id=suggested_id, episodes=episodes.values(),
+                           can_review=is_local_request())
+
+
+def _series_file_order(row):
+    season, _, number = (row[2] or "").partition(":")
+    if number:
+        try:
+            return 0, int(season) if season != "absolute" else 0, float(number), row[1].casefold()
+        except ValueError:
+            pass
+    return 1, *get_episode_sort_key(row[1])
 
 
 def _file_target(file_id):
@@ -158,6 +170,90 @@ def library_file_progress(file_id):
     return jsonify(ok=True)
 
 
+def _review_page(*, file_id="", origin="", error=None, status=200):
+    search = request.values.get("q", "").strip()[:160]
+    with constants.WATCH_DATA_LOCK, db_connection() as conn:
+        if file_id:
+            _file_target(file_id)
+            file = conn.execute("""
+                SELECT f.relative_path, f.episode_key, s.title, m.file_id IS NOT NULL
+                FROM library_files f LEFT JOIN library_sources l ON l.id = f.source_id
+                LEFT JOIN library_series s ON s.id = l.series_id
+                LEFT JOIN library_file_matches m ON m.file_id = f.id WHERE f.id = ?
+            """, (file_id,)).fetchone()
+            if not file:
+                abort(404)
+            series = conn.execute("""
+                SELECT s.id, s.title, MIN(l.relative_path)
+                FROM library_series s LEFT JOIN library_sources l ON l.series_id = s.id
+                GROUP BY s.id ORDER BY s.title COLLATE NOCASE, s.id
+            """).fetchall()
+            return render_template("library_review.html", file_id=file_id, file=file,
+                                   series=series, error=error), status
+        entries = review_progress_entries(conn)
+        if origin and origin not in entries:
+            abort(404)
+        if origin:
+            targets = conn.execute("""
+                SELECT f.id, f.relative_path, f.root, f.label
+                FROM library_files f LEFT JOIN library_sources l ON l.id = f.source_id
+                LEFT JOIN library_series s ON s.id = l.series_id
+                WHERE f.available = 1 AND f.retired = 0
+                  AND NOT EXISTS (SELECT 1 FROM library_watch_progress w WHERE w.file_id = f.id)
+                  AND (instr(lower(f.relative_path), lower(?)) > 0
+                       OR instr(lower(s.title), lower(?)) > 0)
+                ORDER BY f.relative_path LIMIT 81
+            """, (search, search)).fetchall() if search else []
+            return render_template("library_review.html", origin=origin, entry=entries[origin],
+                                   targets=targets[:80], more=len(targets) > 80, search=search, error=error), status
+        unmatched = conn.execute("""
+            SELECT id, relative_path FROM library_files
+            WHERE available = 1 AND source_id IS NULL ORDER BY relative_path
+        """).fetchall()
+        return render_template("library_review.html", unmatched=unmatched, entries=entries,
+                               saved=request.args.get("saved") == "1", error=error), status
+
+
+@host_only
+def library_review():
+    return _review_page(file_id=request.args.get("file", ""), origin=request.args.get("origin", ""))
+
+
+@host_only
+@require_action_token
+def save_library_review():
+    action = request.form.get("action")
+    file_id = request.form.get("file_id", "")
+    origin = request.form.get("origin", "")
+    if action not in {"assign", "reset", "link"}:
+        abort(400)
+    if action == "link":
+        file_id = ""
+        _file_target(request.form.get("target", ""))
+    else:
+        origin = ""
+        _file_target(file_id)
+    try:
+        with constants.WATCH_DATA_LOCK, db_connection(timeout=1) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if action == "assign":
+                assign_file(conn, file_id, series_id=request.form.get("series", ""),
+                            new_title=request.form.get("new_title", "").strip(),
+                            season=request.form.get("season", "").strip(),
+                            episode=request.form.get("episode", "").strip())
+            elif action == "reset":
+                reset_file(conn, file_id)
+            else:
+                link_progress(conn, origin, request.form.get("target", ""))
+    except ReviewConflict as error:
+        return _review_page(error=str(error), status=409)
+    except ValueError as error:
+        return _review_page(file_id=file_id, origin=origin, error=str(error), status=400)
+    except sqlite3.Error:
+        return _review_page(error="The library is busy. Try again shortly.", status=503)
+    return redirect(url_for("library_review", saved="1"), code=303)
+
+
 def register_library_source_routes(app):
     app.add_url_rule("/library/sources", view_func=library_sources)
     app.add_url_rule("/library/series/<series_id>", view_func=library_series)
@@ -165,3 +261,5 @@ def register_library_source_routes(app):
     app.add_url_rule("/library/file/<file_id>/stream", view_func=library_file_stream)
     app.add_url_rule("/library/file/<file_id>/progress", view_func=library_file_progress, methods=["POST"])
     app.add_url_rule("/library/sources/import-history", view_func=import_library_history, methods=["POST"])
+    app.add_url_rule("/library/sources/review", view_func=library_review)
+    app.add_url_rule("/library/sources/review", view_func=save_library_review, methods=["POST"])
