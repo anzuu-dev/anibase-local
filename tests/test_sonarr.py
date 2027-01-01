@@ -15,7 +15,8 @@ import requests
 from anibase.background import join_background_jobs
 from anibase.desktop import companions
 from anibase.desktop import download_configuration as configuration
-from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
+from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths, plan_download_paths
+from anibase.desktop.rss_sources import Source
 from anibase.integrations.qbittorrent import (
     QBittorrentSetupError,
     configure_qbittorrent,
@@ -144,6 +145,123 @@ class DownloadSetupTests(unittest.TestCase):
         self.library.mkdir()
         self.working.mkdir()
         self.settings = {"library_paths": [str(self.library)], "lan_access_enabled": True}
+        self.profile = self.base / "automatic-downloads"
+        self.work_default = self.base / "AniBase Downloads"
+
+    def test_preflight_plans_one_library_without_creating_anything(self):
+        with patch.object(configuration, "get_user_data_dir", return_value=str(self.base)):
+            result = configuration.preflight_setup(self.settings, {})
+        self.assertEqual(result["library_path"], str(self.library.resolve()))
+        self.assertEqual(result["working_path"], str(self.work_default.resolve()))
+        self.assertTrue(result["create_working_folder"])
+        self.assertTrue(result["same_volume"])
+        self.assertFalse(self.profile.exists())
+        self.assertFalse(self.work_default.exists())
+
+    def test_setup_requires_selection_for_multiple_libraries_and_preserves_saved_paths(self):
+        paths = [str(self.library), str(self.working)]
+        for roots in ([], paths):
+            with self.assertRaises(DownloadPathError) as caught:
+                plan_download_paths({"library_paths": roots}, {}, {})
+            self.assertEqual(caught.exception.code, "library_required")
+        options = {"library_path": paths[1]}
+        result = plan_download_paths({"library_paths": paths}, options, {})
+        self.assertEqual(result["library_path"], str(self.working.resolve()))
+        self.assertFalse(self.work_default.exists())
+        old = {"library_path": paths[0], "working_path": paths[1]}
+        retained = plan_download_paths(self.settings, {}, old)
+        self.assertEqual(retained["working_path"], str(self.working.resolve()))
+        self.assertFalse(retained["create_working_folder"])
+
+    def test_default_folder_protects_other_roots_disk_and_existing_content(self):
+        for key in ("movie_path", "auto_import_downloads_path"):
+            with self.subTest(key=key), self.assertRaises(DownloadPathError) as caught:
+                plan_download_paths({**self.settings, key: str(self.work_default / "other")}, {}, {})
+            self.assertEqual(caught.exception.code, "folder_overlap")
+        with patch("anibase.desktop.download_setup.shutil.disk_usage", return_value=Mock(free=0)), \
+             self.assertRaises(DownloadPathError) as caught:
+            plan_download_paths(self.settings, {}, {})
+        self.assertEqual(caught.exception.code, "disk_full")
+        self.assertFalse(self.work_default.exists())
+        self.work_default.mkdir()
+        (self.work_default / "mine").touch()
+        with self.assertRaises(DownloadPathError) as caught:
+            plan_download_paths(self.settings, {}, {})
+        self.assertEqual(caught.exception.code, "folder_taken")
+        self.assertEqual(list(self.work_default.iterdir()), [self.work_default / "mine"])
+
+    def test_auto_working_folder_refuses_symlinks(self):
+        try:
+            self.work_default.symlink_to(self.working, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory symlinks are unavailable")
+        with self.assertRaises(DownloadPathError):
+            plan_download_paths(self.settings, {}, {})
+        self.assertEqual(list(self.working.iterdir()), [])
+
+    def test_worker_creates_once_and_retry_reuses_folder_and_revision(self):
+        self.profile.mkdir()
+        feed = Source("custom", "Custom RSS", "https://example.com/feed")
+        with patch.object(configuration, "load_settings", return_value=self.settings):
+            _, work, state = configuration._prepare_configuration(self.profile, {}, feed)
+            self.assertEqual(work, self.work_default.resolve())
+            self.assertTrue((work / "complete").is_dir())
+            self.assertTrue((work / "incomplete").is_dir())
+            existing = work / "incomplete" / "partial"
+            existing.touch()
+            state["resources"]["working_folder"] = True
+            configuration._write_state(self.profile, state)
+            _, again, retry = configuration._prepare_configuration(self.profile, {}, feed)
+            self.assertEqual((again, retry["revision"]), (work, state["revision"]))
+            with self.assertRaises(DownloadPathError) as caught:
+                configuration._prepare_configuration(self.profile, {"working_path": str(self.working)}, feed)
+            self.assertEqual(caught.exception.code, "folder_locked")
+            self.assertTrue(existing.is_file())
+
+    def test_pause_remembers_notice_without_granting_startup(self):
+        self.profile.mkdir()
+        configuration._write_state(self.profile, {"schema": 1, "configured": True, "options": {
+            "library_path": str(self.library), "working_path": str(self.working),
+        }})
+        with patch.object(configuration, "get_user_data_dir", return_value=str(self.base)), \
+             patch.object(companions, "get_user_data_dir", return_value=str(self.base)), \
+             patch.object(companions, "_claim_profile"), patch.object(companions, "stop") as stop, \
+             patch.object(companions, "companion_bundle", return_value=self.base), \
+             patch.object(configuration, "_STATE", {"state": "idle", "message": ""}):
+            self.assertFalse(configuration.configuration_status()["notice_accepted"])
+            (self.profile / "enabled.json").write_text(json.dumps({"schema": 1, "legal_notice_accepted": True}))
+            companions.deactivate()
+            stop.assert_called_once_with()
+            status = configuration.configuration_status()
+            self.assertEqual(status["state"], "paused")
+            self.assertTrue(status["notice_accepted"])
+            self.assertTrue(status["working_locked"])
+            self.assertFalse(status["enabled"])
+            self.assertFalse(companions.start())
+            (self.profile / "notice-accepted.json").write_text('{"schema":1,"legal_notice_accepted":1}')
+            self.assertFalse(configuration.configuration_status()["notice_accepted"])
+
+    def test_quick_setup_api_requires_consent_and_ignores_client_folder_creation_flags(self):
+        client = create_app().test_client()
+        headers = {"X-Action-Token": "host"}
+        payload = {"rss_url": "https://example.com/feed", "create_working_folder": True}
+        with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host"), \
+             patch("anibase.web.api.subscription_routes.load_settings", return_value=self.settings), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=self.base), \
+             patch.object(configuration, "get_user_data_dir", return_value=str(self.base)), \
+             patch("anibase.web.api.subscription_routes.request_setup", return_value=True) as schedule:
+            preview = client.post("/api/subscriptions/preflight", headers=headers, json={})
+            self.assertEqual(preview.get_json()["folders"]["working_path"], str(self.work_default.resolve()))
+            path = "/api/subscriptions/enable"
+            self.assertEqual(client.post(path, headers=headers, json=payload).status_code, 400)
+            payload["legal_notice_accepted"] = True
+            self.assertEqual(client.post(path, headers=headers, json={**payload, "working_path": []}).status_code, 400)
+            schedule.assert_not_called()
+            self.assertEqual(client.post(path, headers=headers, json=payload).status_code, 202)
+            schedule.assert_called_once_with({"rss_url": payload["rss_url"]})
+            self.assertFalse(self.work_default.exists())
+            self.assertFalse(self.profile.exists())
 
     def test_existing_library_and_working_folders_are_inspected(self):
         result = inspect_download_paths(self.settings, str(self.library), str(self.working))

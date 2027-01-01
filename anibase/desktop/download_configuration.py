@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from anibase import constants
 from anibase.background import start_background_job
 from anibase.desktop import companions, rss_sources
-from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
+from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths, plan_download_paths
 from anibase.integrations.qbittorrent import (
     CATEGORY,
     USERNAME,
@@ -64,6 +64,23 @@ def _write_state(profile, data):
     atomic_write_json_file(str(profile / _STATE_FILE), data, "Automatic Downloads setup", private=True)
 
 
+def _working_folder_locked(saved):
+    return bool(saved.get("configured") or saved.get("resources", {}).get("working_folder"))
+
+
+def _setup_paths(settings, options, saved):
+    previous = saved.get("options", {})
+    folders = plan_download_paths(settings, options, previous)
+    if _working_folder_locked(saved) and previous.get("working_path") != folders["working_path"]:
+        raise DownloadPathError("folder_locked", "Reconnect the original working folder to keep your downloads.")
+    return folders
+
+
+def preflight_setup(settings, options):
+    profile = companions.profile_path(get_user_data_dir())
+    return _setup_paths(settings, options, _read_state(profile))
+
+
 def configuration_status():
     """Return progress and saved user inputs, excluding provider credentials."""
     with _LOCK:
@@ -95,6 +112,9 @@ def configuration_status():
         progress["message"] = "The saved RSS source is unavailable. Choose another source."
     return {
         "state": state, "message": progress["message"], "enabled": enabled,
+        "notice_accepted": companions.notice_accepted(profile),
+        "working_locked": _working_folder_locked(saved),
+        "storage_error": progress.get("storage_error", False),
         "options": inputs, "rss": rss,
     }
 
@@ -144,9 +164,9 @@ def validate_saved_storage(profile):
             raise companions.CompanionSetupError(str(error)) from error
 
 
-def _set_progress(state, message=""):
+def _set_progress(state, message="", *, storage_error=False):
     with _LOCK:
-        _STATE.update(state=state, message=message)
+        _STATE.update(state=state, message=message, storage_error=storage_error)
 
 
 def _enqueue(job, args, state):
@@ -154,7 +174,7 @@ def _enqueue(job, args, state):
         if _SUBSCRIPTION_ACTIVE or _STATE["state"] in ("setting_up", "pausing"):
             return False
         previous = dict(_STATE)
-        _STATE.update(state=state, message="")
+        _STATE.update(state=state, message="", storage_error=False)
         if not start_background_job(_GROUP, "configuration", 1, job, *args, run_if_stopping=True):
             _STATE.update(previous)
             return False
@@ -273,7 +293,7 @@ def _prepare_work_tree(work):
         folder = work / name
         folder.mkdir(exist_ok=True)
         if not folder.is_dir() or folder.resolve() != folder:
-            raise DownloadConfigurationError("The managed download subfolders must stay inside the working folder.")
+            raise DownloadPathError("folder_overlap", "Choose a working folder without redirected download subfolders.")
 
 
 def _wait_for_sonarr(port, key, profile, deadline):
@@ -291,31 +311,34 @@ def _wait_for_sonarr(port, key, profile, deadline):
 
 def _prepare_configuration(profile, options, source):
     with constants.SETTINGS_LOCK:
-        folders = inspect_download_paths(load_settings(), options.get("library_path"), options.get("working_path"))
         saved = _read_state(profile)
+        folders = _setup_paths(load_settings(), options, saved)
         desired = {
             "library_path": folders["library_path"], "working_path": folders["working_path"],
             **rss_sources.saved_options(source, options, saved.get("options", {})),
         }
-        previous_work = saved.get("options", {}).get("working_path")
-        managed_work_confirmed = saved.get("configured") or saved.get("resources", {}).get("working_folder")
-        if managed_work_confirmed and previous_work and previous_work != desired["working_path"]:
-            raise DownloadConfigurationError("Use the existing managed working folder to preserve its downloads.")
         revision = saved.get("revision", 0)
         if not isinstance(revision, int):
             raise DownloadConfigurationError("Could not read the saved Automatic Downloads revision.")
-        resources = {"working_folder": True} if managed_work_confirmed else {}
+        resources = {"working_folder": True} if _working_folder_locked(saved) else {}
         state = {"schema": 1, "options": desired, "revision": revision + int(saved.get("options") != desired),
                  "configured": False, "resources": resources}
         work = Path(folders["working_path"])
-        _prepare_work_tree(work)
+        try:
+            if folders["create_working_folder"]:
+                work.mkdir(mode=0o700)
+            if work.resolve(strict=True) != work:
+                raise DownloadPathError("folder_unavailable", "The working folder changed. Check Download location.")
+            _prepare_work_tree(work)
+        except (OSError, RuntimeError) as error:
+            raise DownloadPathError("folder_unavailable", "Could not prepare the working folder. Check Download location.") from error
         _write_state(profile, state)
     return folders, work, state
 
 
 def _configure(options):
     try:
-        _set_progress("setting_up", "Checking folders and the RSS address…")
+        _set_progress("setting_up", "Checking your folders and RSS feed…")
         profile = companions.claim_setup_profile()
         if profile is None:
             raise DownloadConfigurationError("The Automatic Downloads tools are missing. Reinstall AniBase.")
@@ -330,12 +353,12 @@ def _configure(options):
             raise DownloadConfigurationError("Could not start the managed download services.")
         sonarr_profile, sonarr_port, key, qbit_port, password = companions.setup_connection()
         deadline = time.monotonic() + 60
-        _set_progress("setting_up", "Preparing qBittorrent…")
+        _set_progress("setting_up", "Starting the download services…")
         _wait_for_sonarr(sonarr_port, key, sonarr_profile, min(deadline, time.monotonic() + 20))
         configure_qbittorrent(qbit_port, password, work, deadline)
         state["resources"]["working_folder"] = True
         _write_state(profile, state)
-        _set_progress("setting_up", "Configuring Sonarr and testing the RSS feed…")
+        _set_progress("setting_up", "Testing your RSS feed…")
 
         def record_progress(name, identifier):
             state["resources"][name] = identifier
@@ -372,7 +395,9 @@ def _configure(options):
         state["release_profile_revision"] = RELEASE_PROFILE_REVISION
         _write_state(profile, state)
         _set_progress("configured")
-    except (rss_sources.SourceError, DownloadConfigurationError, DownloadPathError, companions.CompanionSetupError,
+    except DownloadPathError as error:
+        _set_progress("error", str(error), storage_error=True)
+    except (rss_sources.SourceError, DownloadConfigurationError, companions.CompanionSetupError,
             QBittorrentSetupError, SonarrDiagnosticError) as error:
         _set_progress("error", str(error))
     except Exception:

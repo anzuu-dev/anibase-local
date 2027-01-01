@@ -8,10 +8,11 @@ from anibase.desktop.companions import companion_bundle, sonarr_status
 from anibase.desktop.download_configuration import (
     DownloadConfigurationError,
     configuration_status,
+    preflight_setup,
     request_pause,
     request_setup,
 )
-from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
+from anibase.desktop.download_setup import DownloadPathError
 from anibase.integrations.sonarr import SonarrDiagnosticError
 from anibase.settings import get_settings_library_paths, load_settings
 from anibase.web.helpers import (
@@ -53,10 +54,23 @@ def api_subscription_preflight():
         return bundle_error
 
     try:
-        folders = inspect_download_paths(load_settings(), body.get("library_path"), body.get("working_path"))
+        folders = preflight_setup(load_settings(), _folder_options(body))
     except DownloadPathError as error:
         return json_error(error.code, str(error), 400)
+    except DownloadConfigurationError as error:
+        return json_error("invalid_download_settings", str(error), 409)
     return jsonify(ok=True, folders=folders)
+
+
+def _folder_options(body):
+    options = {}
+    for field in ("library_path", "working_path"):
+        value = body.get(field, "")
+        if not isinstance(value, str):
+            raise DownloadPathError("invalid_path", "Choose a valid folder.")
+        if value.strip():
+            options[field] = value.strip()
+    return options
 
 
 def _require_companion_bundle():
@@ -79,14 +93,13 @@ def api_subscription_enable():
         return bundle_error
     if body.get("legal_notice_accepted") is not True:
         return json_error("acceptance_required", "Confirm the qBittorrent and BitTorrent notice to continue.", 400)
-    fields = ("library_path", "working_path")
-    if any(not isinstance(body.get(field), str) or not body[field].strip() for field in fields):
-        return json_error("invalid_download_settings", "Choose a library folder, working folder, and RSS feed.", 400)
     try:
         options = rss_sources.selection(body)
+        options.update(_folder_options(body))
+    except DownloadPathError as error:
+        return json_error(error.code, str(error), 400)
     except rss_sources.SourceError as error:
         return json_error("invalid_rss_source", str(error), 400)
-    options.update({field: body[field].strip() for field in fields})
     if not request_setup(options):
         return json_error("setup_busy", "Automatic Downloads setup is busy. Check its status and try again.", 409)
     return jsonify(ok=True, state="setting_up"), 202

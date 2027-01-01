@@ -1,6 +1,23 @@
 /* Shared by Settings and the first-time Subscribe dialog. */
 window.AniBaseRssSources = {
     init(form, setup) {
+        const library = form.elements.library_path;
+        const paths = Array.from(library.options, option => option.value).filter(Boolean);
+        const saved = setup.options.library_path;
+        library.value = paths.includes(saved) ? saved : paths.length === 1 ? paths[0] : '';
+        form.querySelectorAll('[data-library-choice]').forEach(node => {
+            node.hidden = paths.length === 1;
+        });
+        const destination = form.querySelector('[data-library-destination]');
+        if (destination) {
+            const showLibrary = () => {
+                destination.hidden = !library.value;
+                destination.textContent = 'Episodes will be saved in ' + library.value;
+            };
+            library.addEventListener('change', showLibrary);
+            showLibrary();
+        }
+        form.elements.working_path.value = setup.options.working_path || '';
         const selector = form.elements.rss_source;
         const input = form.elements.rss_url;
         const choices = setup.rss?.choices || [{ id: 'custom', label: 'Custom RSS' }];
@@ -23,9 +40,29 @@ window.AniBaseRssSources = {
         return sync;
     },
 
+    update(form, setup) {
+        const accepted = setup.notice_accepted === true;
+        const notice = form.elements.legal_notice_accepted;
+        const row = form.querySelector('[data-download-notice]');
+        if (accepted || row.hidden) notice.checked = accepted;
+        row.hidden = accepted;
+
+        const work = form.elements.working_path;
+        if (setup.working_locked && setup.options.working_path) {
+            work.value = setup.options.working_path;
+            work.readOnly = true;
+            form.querySelector('[data-work-browse]').hidden = true;
+            form.querySelector('[data-working-help]').textContent =
+                'AniBase keeps this folder to preserve existing downloads.';
+        }
+        work.title = work.value;
+        if (setup.storage_error) form.querySelector('[data-download-location]').open = true;
+    },
+
     payload(form) {
         const values = Object.fromEntries(new FormData(form));
         if (values.rss_source !== 'custom') delete values.rss_url;
+        if (!values.working_path?.trim()) delete values.working_path;
         values.legal_notice_accepted = form.elements.legal_notice_accepted.checked;
         return values;
     },

@@ -155,7 +155,14 @@ def deactivate():
         if not profile.is_dir():
             return
         _claim_profile(profile)
-        (profile / "enabled.json").unlink(missing_ok=True)
+        # Keep the accepted notice across pauses without authorizing startup.
+        marker = profile / "enabled.json"
+        if marker.is_file():
+            try:
+                marker.replace(profile / "notice-accepted.json")
+            except OSError:
+                # Pausing takes priority if the notice cannot be retained.
+                marker.unlink(missing_ok=True)
     stop()
 
 
@@ -184,14 +191,24 @@ def companions_running():
         return not _STOP.is_set() and all(process is not None and process.poll() is None for process in processes)
 
 
-def _is_enabled(profile):
-    marker = profile / "enabled.json"
+def _accepted_notice(marker):
     if not marker.is_file():
         return False
     data = json.loads(marker.read_text(encoding="utf-8"))
-    if data != {"schema": 1, "legal_notice_accepted": True}:
+    if data != {"schema": 1, "legal_notice_accepted": True} or data["legal_notice_accepted"] is not True:
         raise ValueError("Invalid Automatic Downloads activation state")
     return True
+
+
+def _is_enabled(profile):
+    return _accepted_notice(profile / "enabled.json")
+
+
+def notice_accepted(profile):
+    try:
+        return _is_enabled(profile) or _accepted_notice(profile / "notice-accepted.json")
+    except (OSError, ValueError):
+        return False
 
 
 def _claim_profile(root):

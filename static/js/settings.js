@@ -50,7 +50,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function setBusy(busy) {
-            enable.disabled = busy;
+            enable.disabled = busy || form.elements.library_path.options.length < 2;
             pause.disabled = busy;
         }
 
@@ -63,18 +63,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!initialized) {
                     initialized = true;
                     window.AniBaseRssSources.init(form, setup);
-                    for (const [name, value] of Object.entries(setup.options)) {
-                        const input = form.elements.namedItem(name);
-                        if (input && !input.value) input.value = value;
-                    }
-                    if (setup.options.library_path && Array.from(form.elements.library_path.options).some(
-                        option => option.value === setup.options.library_path
-                    )) form.elements.library_path.value = setup.options.library_path;
-                    form.elements.legal_notice_accepted.checked = setup.enabled;
                 }
+                window.AniBaseRssSources.update(form, setup);
                 setBusy(busy);
                 pause.hidden = !setup.enabled;
                 enable.textContent = ['error', 'incomplete'].includes(setupState) ? 'Retry Setup'
+                    : setupState === 'paused' ? 'Resume Automatic Downloads'
                     : setup.enabled ? 'Apply Configuration' : 'Enable Automatic Downloads';
                 const messages = {
                     idle: 'Automatic Downloads is off.',
@@ -86,8 +80,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     configured: 'Configuration saved. Checking the managed Sonarr service…',
                 };
                 let text = setup.message || messages[setupState] || 'Setup could not be completed.';
-                let error = setupState === 'error';
-                if (setupState === 'configured' && setup.message) {
+                let error = ['error', 'incomplete'].includes(setupState);
+                if (['configured', 'paused'].includes(setupState) && setup.message) {
                     error = true;
                 } else if (setupState === 'configured' && sonarr.state === 'connected') {
                     const feed = setup.rss?.active || 'RSS';

@@ -55,19 +55,19 @@
             setupInitialized = true;
             setup.elements.library_path.replaceChildren(new Option('Choose a library folder', ''),
                 ...paths.map(path => new Option(path, path)));
-            const { library_path: library, working_path: working } = configuration.options;
-            const selectedPath = paths.includes(library) ? library : paths.length === 1 ? paths[0] : '';
-            setup.elements.library_path.value = selectedPath;
-            setup.elements.working_path.value = working || '';
             syncSource = window.AniBaseRssSources.init(setup, configuration);
-            setup.elements.legal_notice_accepted.checked = configuration.enabled;
         }
+        if (setupInitialized) window.AniBaseRssSources.update(setup, configuration);
+        const retry = ['error', 'incomplete'].includes(setupState);
+        setup.querySelector('[type="submit"]').textContent = retry ? 'Retry & Subscribe'
+            : setupState === 'paused' ? 'Resume & Subscribe' : 'Enable & Subscribe';
         settings.hidden = paths.length > 0;
         setup.hidden = inProgress || !paths.length;
-        const fallback = inProgress ? 'Waiting for Automatic Downloads to be ready…'
-            : paths.length ? 'Set up Automatic Downloads to subscribe to this anime.'
-                : 'Add an anime library folder in Settings to continue.';
-        announce(data.message || fallback, ['error', 'incomplete'].includes(setupState));
+        const fallback = inProgress ? 'Preparing Automatic Downloads…'
+            : setupState === 'paused' ? 'Resume downloads to subscribe to this anime.'
+                : 'Set up downloads once to follow new episodes.';
+        announce(paths.length ? data.message || fallback : 'Add an anime library folder in Settings to continue.',
+            retry || (setupState === 'paused' && Boolean(data.message)));
     }
 
     function render(data) {
@@ -177,7 +177,7 @@
             await lookup();
         } else if (current.state === 'adding') {
             await subscribe({});
-        } else if (current.state === 'disabled' && ['setting_up', 'starting'].includes(setupState)) {
+        } else if (current.state === 'disabled' && ['setting_up', 'starting', 'pausing'].includes(setupState)) {
             if (attempts > 0) {
                 poll = window.setTimeout(() => run(() => refreshSetup(attempts - 1)), 1500);
             } else {
@@ -234,7 +234,10 @@
     });
     setup.querySelector('[data-subscription-browse]').addEventListener('click', () => run(async () => {
         const { path } = await post('folder');
-        if (path) setup.elements.working_path.value = path;
+        if (path) {
+            setup.elements.working_path.value = path;
+            setup.elements.working_path.title = path;
+        }
     }));
     choice.elements.series.addEventListener('change', fillSeasons);
     choice.addEventListener('submit', event => {

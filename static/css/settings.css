@@ -548,6 +548,11 @@ body.settings-v2-body :is(
 }
 
 /* Horizontal Row */
+#completeDownloadsForm summary {
+    cursor: pointer;
+    padding-block: 12px;
+}
+
 .settings-row {
     display: grid;
     grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.5fr);

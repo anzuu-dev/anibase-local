@@ -15,7 +15,7 @@ platforms: [linux-x86_64, windows-x86_64]
 
 ## 1. Distribusi dan cakupan
 
-Pengguna **AniBase** memilih folder library, folder kerja terpisah, dan satu feed torrent RSS publik melalui HTTPS di **Settings → Automatic Downloads**. Setelah aktivasi, **Subscribe** memantau episode mendatang pada musim yang cocok. AniBase menyiapkan proses lokal, akses API, profil kualitas dan konfigurasi RSS.
+Pengguna **AniBase** memasukkan satu feed torrent RSS publik melalui HTTPS di **Subscribe** atau **Settings → Automatic Downloads**. AniBase memilih library tunggal dan menyiapkan folder kerja terpisah, proses lokal, akses API, profil kualitas dan konfigurasi RSS. Langganan memantau episode mendatang pada musim yang cocok.
 
 **M15.1 Batch A — 1 Januari 2027.** Setiap paket rilis menyertakan Sonarr v4 dan qBittorrent headless. Layanan hanya berjalan setelah pengguna menyetujui pemberitahuan BitTorrent dan mengaktifkan Automatic Downloads. Pemutar, Auto Import, Schedule dan sinkronisasi MAL tetap dapat digunakan secara mandiri. Setup tersedia langsung di **Subscribe** atau melalui Settings. Pemilihan RSS bawaan masih menunggu validasi sumber.
 
@@ -83,7 +83,7 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 
 ## 4. Alur pengguna dan kontrak folder
 
-1. **Aktivasi sekali.** Pilih root anime yang sudah terdaftar, folder kerja terpisah dan satu feed torrent RSS publik melalui HTTPS. Konfirmasi pemberitahuan BitTorrent. Profil kelolaan memakai rasio seeding `0` dengan aksi Pause. File unduhan dipertahankan.
+1. **Aktivasi sekali.** Bila ada beberapa library, pilih tujuan episode. Masukkan satu feed torrent RSS publik melalui HTTPS dan konfirmasi pemberitahuan BitTorrent. Profil kelolaan memakai rasio seeding `0` dengan aksi Pause. File unduhan dipertahankan.
 2. **Persiapan otomatis.** Settings menampilkan tahap pemeriksaan folder, proses, qBittorrent dan RSS. Jika salah satu tahap gagal, perbaiki input lalu pilih **Retry**.
 3. **Subscribe.** Buka detail anime lokal atau eksternal, termasuk lewat Schedule. Satu klik cukup saat identitas seri dan musim cocok. Jika perlu konfirmasi, dialog menampilkan kandidat berdasarkan judul, tahun, TVDB ID dan musim.
 4. **Pantau.** **Subscribed** berarti Sonarr telah mengonfirmasi monitoring. **Check Status** memeriksa antrean dan impor. **Play Episode** muncul ketika file sesuai dengan episode dan musim serta bisa dibuka dari library.
@@ -92,7 +92,7 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 
 | Lokasi contoh | Arch Linux | Windows x64 |
 | --- | --- | --- |
-| Sumber milik klien | `/data/downloads/AniBase/` | `D:\Downloads\AniBase\` |
+| Folder kerja otomatis | `/data/AniBase Downloads/` | `D:\AniBase Downloads\` |
 | Root akhir di kedua aplikasi | `/data/Anime/` | `D:\Anime\` |
 | Video relatif ke root | `Example/Season 02/Example - S02E03.mkv` | `Example\Season 02\Example - S02E03.mkv` |
 | Subtitle di sebelah video | `Example - S02E03.id.ass` | `Example - S02E03.en.srt` |
@@ -100,6 +100,13 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 **Pemisahan folder.** Buat subfolder sementara dan selesai di folder kerja yang dikelola klien. Sonarr mengimpor ke root akhir dengan kategori khusus AniBase. Utamakan hardlink pada filesystem yang mendukung, sediakan kapasitas salinan lintas volume dan pertahankan sumber selama seeding. Pakai nama stabil `SxxEyy`, satu tingkat folder musim dan impor file subtitle yang cocok. [Panduan impor Sonarr](https://wiki.servarr.com/sonarr/quick-start-guide) · [Pengaturan Sonarr](https://wiki.servarr.com/sonarr/settings)
 
 **Validasi.** Cocokkan root dengan `get_settings_library_paths()` memakai path kanonis, periksa izin dan volume. Tolak path tumpang tindih antara sumber Auto Import, folder kerja, Movie dan root anime kelolaan. Ulangi saat menyimpan Settings, restore, **Scan Now**, startup dan sebelum mendaftarkan seri. Tangani symlink, junction, perbedaan kapitalisasi dan drive yang dilepas. Bila root hilang, tangguhkan impor dan pertahankan data sampai kembali tersedia.
+
+### M15.1 Batch E — aktivasi dari Subscribe, 1 Januari 2027
+
+- **Subscribe** dan **Settings** memakai pengaturan yang sama. Bila belum ada library, tambahkan di Settings. Satu library dipilih otomatis. Pilihan lama tetap dipakai jika tersedia. Setelah **Enable & Subscribe**, dialog yang masih terbuka melanjutkan ke pencocokan seri dan musim.
+- **Download location** menyediakan pilihan folder kerja manual sebelum aktivasi. Bila kosong, AniBase merencanakan `AniBase Downloads` di samping library pada volume yang sama. Preflight hanya memeriksa lokasi. Setelah persetujuan dan validasi alamat RSS, proses setup membuat folder baru beserta `complete` dan `incomplete`. Folder bernama sama, symlink, lokasi lintas volume atau induk yang tidak dapat ditulis memerlukan pilihan manual. Kesalahan penyimpanan membuka bagian lokasi saat retry.
+- Setup ulang mempertahankan folder yang sudah dipakai qBittorrent. **Pause** memindahkan penanda persetujuan dari `enabled.json` ke `notice-accepted.json`. Hanya `enabled.json` yang mengizinkan layanan mulai saat aplikasi dibuka. **Resume** tetap memerlukan tindakan pengguna pada host dengan token yang valid. Profil lama tanpa catatan persetujuan yang sah perlu mengonfirmasi sekali lagi.
+- Pengujian Linux memakai Sonarr dan qBittorrent dari masukan rilis, profil sementara dan RSS sintetis dalam jaringan loopback. Uji mencakup penolakan sebelum persetujuan, pembuatan folder, aktivasi, jeda, pembukaan kembali saat dijeda dan aktivasi ulang dengan ID sumber daya yang sama. Validasi HTTPS diganti khusus di pengujian ini untuk mengarah ke server lokal. Tidak ada transfer media.
 
 ## 5. Proses lokal yang dikelola AniBase
 

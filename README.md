@@ -60,7 +60,9 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 Each Linux and Windows release includes Sonarr and qBittorrent. Both services stay off until you enable Automatic Downloads. You can use the library, player, Auto Import, schedule and MyAnimeList sync independently.
 
-On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Choose a library folder and a separate working folder. Under **Custom RSS Feed**, enter a public HTTPS torrent feed you are authorized to use. Review the BitTorrent notice before enabling downloads.
+On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Enter a public HTTPS torrent RSS feed you are authorized to use and review the BitTorrent notice. If you have multiple libraries, choose where to save episodes. Select **Enable & Subscribe** to continue.
+
+AniBase creates a separate **AniBase Downloads** folder next to your library when possible. To use an existing folder instead, expand **Download location** before activation. Keep it separate from your libraries, Movies and Auto Import. If setup fails, correct the highlighted problem and retry. Pausing preserves the working folder, feed and accepted notice. Select **Resume** to start the services again.
 
 The same feed serves all subscriptions. AniBase keeps your existing URL and shows source problems reported by Sonarr in Settings. Custom RSS is currently the only option. [Source testing](docs/m15-1-batch-b-rss.md) has yet to identify a provider suitable for a built-in preset.
 

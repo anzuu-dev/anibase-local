@@ -102,6 +102,22 @@
     color: var(--v2-muted);
 }
 
+.subscription-location {
+    min-width: 0;
+    margin-block: .25rem;
+}
+
+.subscription-location summary {
+    cursor: pointer;
+    padding-block: .5rem;
+}
+
+.subscription-location :is(small, label) {
+    display: block;
+    margin-block: .45rem;
+    overflow-wrap: anywhere;
+}
+
 .subscription-consent {
     display: flex;
     align-items: flex-start;
@@ -110,6 +126,11 @@
 }
 
 .subscription-consent input {
+    flex: 0 0 1.125rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: .1rem 0 0;
+    padding: 0;
     accent-color: var(--v2-accent);
 }
 
@@ -123,7 +144,7 @@
     border-color: var(--v2-accent-border);
 }
 
-.subscription-dialog :is(button, a, select, input):focus-visible {
+.subscription-dialog :is(button, a, select, input, summary):focus-visible {
     outline: 2px solid var(--v2-accent);
     outline-offset: 2px;
 }

@@ -3,7 +3,7 @@
 {% block title %}Settings - AniBase{% endblock %}
 {% block meta_description %}Manage library paths, playback, integrations, and automation on AniBase.{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css', v='65') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css', v='66') }}">
 {% endblock %}
 {% block body_class %}settings-body settings-v2-body{% endblock %}
 
@@ -2064,8 +2064,7 @@
                 <div class="settings-card-head">
                     <div>
                         <h2>Automatic Downloads</h2>
-                        <p>Configure the Sonarr and qBittorrent services bundled with AniBase.</p>
-                        <p>Sonarr prefers releases marked with Indonesian subtitles, then English.</p>
+                        <p>AniBase sets up Sonarr and qBittorrent for you. One feed covers all subscriptions.</p>
                     </div>
                 </div>
                 <form id="completeDownloadsForm"
@@ -2076,6 +2075,9 @@
                     <div class="settings-row">
                         <div class="settings-row-meta">
                             <label class="settings-label" for="completeLibraryPath">Library Folder</label>
+                            {% if not auto_import_destination_paths %}
+                            <p class="settings-helper">Add a folder in <a class="settings-inline-link" href="#settings-library">Library Folders</a> and save your settings first.</p>
+                            {% endif %}
                         </div>
                         <div class="settings-row-control">
                             <select id="completeLibraryPath" name="library_path" class="settings-input" required>
@@ -2084,20 +2086,6 @@
                                 <option value="{{ folder }}">{{ folder }}</option>
                                 {% endfor %}
                             </select>
-                        </div>
-                    </div>
-                    <div class="settings-row">
-                        <div class="settings-row-meta">
-                            <label class="settings-label" for="completeWorkingPath">Download Working Folder</label>
-                            <p class="settings-helper">Choose an existing folder outside the library and Auto Import source.</p>
-                        </div>
-                        <div class="settings-row-control">
-                            <div class="settings-path-row">
-                                <input id="completeWorkingPath" name="working_path" class="settings-input settings-path-input"
-                                       type="text" autocomplete="off" required>
-                                <button class="settings-browse-btn" type="button" data-picker="folder"
-                                        data-target="completeWorkingPath">Browse</button>
-                            </div>
                         </div>
                     </div>
                     <div class="settings-row" data-rss-selector hidden>
@@ -2121,10 +2109,25 @@
                                    autocomplete="off" maxlength="2048" required>
                         </div>
                     </div>
-                    <div class="settings-row">
-                        <p class="settings-helper">Prefers 1080p with a 720p fallback. Completed torrents pause without deleting their files.</p>
-                    </div>
-                    <label class="settings-row settings-toggle-row">
+                    <details data-download-location>
+                        <summary class="settings-label">Download location</summary>
+                        <div class="settings-row">
+                            <div class="settings-row-meta">
+                                <label class="settings-label" for="completeWorkingPath">Working Folder</label>
+                                <p class="settings-helper" data-working-help>AniBase creates “AniBase Downloads” next to your library. You can also choose a separate existing folder.</p>
+                            </div>
+                            <div class="settings-row-control">
+                                <div class="settings-path-row">
+                                    <input id="completeWorkingPath" name="working_path" class="settings-input settings-path-input"
+                                           type="text" placeholder="Automatic" autocomplete="off">
+                                    <button class="settings-browse-btn" type="button" data-picker="folder"
+                                            data-target="completeWorkingPath" data-work-browse>Browse</button>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                    <p class="settings-helper">Prefers Indonesian subtitles, then English. For the same subtitle preference, 1080p takes priority over 720p. Completed torrents pause and keep their files.</p>
+                    <label class="settings-row settings-toggle-row" data-download-notice>
                         <span class="settings-row-meta">
                             <strong>Accept the qBittorrent notice</strong>
                             <small>BitTorrent can upload to peers while downloading. Only download and share content you have permission to use.</small>
@@ -2164,6 +2167,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/rss-sources.js', v='1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/settings.js', v='41') }}" defer></script>
+<script src="{{ url_for('static', filename='js/rss-sources.js', v='2') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v='42') }}" defer></script>
 {% endblock %}
