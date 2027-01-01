@@ -82,11 +82,11 @@ class FolderDiscoveryTests(_IsolatedScannerBase):
         self.assertEqual(self.fts_names(), set())
         self.assertIsNone(scanner.find_anime_path("AS1"))
 
-    def test_watchdog_maps_episode_and_season_changes_to_title(self):
+    def test_watchdog_maps_episode_and_season_changes_to_branch(self):
         path = self.add("2026/Action/86/Season 01/1080p/86 - 07.mkv")
         with patch.object(watcher, "queue_anime_sync") as queued:
             watcher.LibraryHandler().process_event(str(path))
-            queued.assert_called_once_with("86")
+            queued.assert_called_once_with(((str(self.root_dir.resolve()), "2026"),))
         with patch.object(scanner, "get_cached_anilist_info", return_value={}):
             self.assertTrue(scanner.sync_anime_to_db("86")["ok"])
         self.assertEqual(self.db_names(), {"86"})
@@ -95,7 +95,7 @@ class FolderDiscoveryTests(_IsolatedScannerBase):
         path.unlink()
         with patch.object(watcher, "queue_anime_sync") as queued:
             watcher.LibraryHandler().process_event(str(path))
-            queued.assert_called_once_with("86")
+            queued.assert_called_once_with(((str(self.root_dir.resolve()), "2026"),))
         scanner.sync_anime_to_db("86")
         self.assertEqual(self.db_names(), set())
 

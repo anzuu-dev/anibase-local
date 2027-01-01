@@ -31,7 +31,7 @@ from anibase.scanner import (
     get_valid_anime_paths,
     sync_anime_to_db,
     sync_all_library,
-    queue_settings_library_sync,
+    sync_library_branches,
     clear_media_path_cache,
 )
 
@@ -715,7 +715,6 @@ def run_debounced_anime_sync(anime_name):
                 _constants.LIBRARY_SYNC_TIMERS.pop(anime_name, None)
 
 
-_TREE_CHANGE = object()
 _DEBOUNCE_READY = threading.Condition(_constants.LIBRARY_SYNC_DEBOUNCE_LOCK)
 _DEBOUNCE_THREAD = None
 _DEBOUNCE_MAX_TITLES = 256
@@ -739,13 +738,21 @@ def _run_debounce_scheduler():
                     _DEBOUNCE_READY.wait(min(remaining, 0.2))
                     continue
                 deadlines.pop(name)
+                if isinstance(name, tuple):
+                    branches = set(name)
+                    now = time.monotonic()
+                    for pending, deadline in list(deadlines.items()):
+                        if isinstance(pending, tuple) and deadline <= now:
+                            branches.update(pending)
+                            deadlines.pop(pending)
+                    name = tuple(sorted(branches))
             try:
-                if name is _TREE_CHANGE:
-                    # Serialize tree and title updates on the same worker. A
-                    # directory event must not start a competing metadata job.
-                    result = sync_all_library("Watchdog folder sync", enrich_metadata=False)
+                if isinstance(name, tuple):
+                    result = sync_library_branches(name)
+                    if result.get("reason") == "full_scan_required":
+                        result = sync_all_library("Watchdog folder sync", enrich_metadata=False)
                     if result.get("reason") == "sync_in_progress":
-                        queue_settings_library_sync()
+                        queue_anime_sync(name)
                 else:
                     sync_anime_to_db(name, trigger_label=f"Watchdog sync for {name}")
             except Exception as error:
@@ -786,10 +793,9 @@ def _clear_debounced_syncs():
 
 
 class LibraryHandler(FileSystemEventHandler):
-    def process_event(self, event_path, *, directory=False, modified=False):
-        if is_shutdown_requested():
-            return
-
+    def _event_branch(self, event_path, *, directory=False):
+        if not event_path or is_shutdown_requested():
+            return None
         event_real = os.path.realpath(os.path.abspath(event_path))
         event_norm = os.path.normcase(event_real)
 
@@ -815,24 +821,21 @@ class LibraryHandler(FileSystemEventHandler):
                 parts = relative.split(os.sep)
                 if any(library_folders.ignored(part) for part in parts):
                     return
-                if not modified:
-                    clear_media_path_cache()
-                if directory or os.path.isdir(event_real):
-                    # A directory move may include many titles. Coalesce the
-                    # rescan outside the observer thread, even for deletions.
-                    queue_anime_sync(_TREE_CHANGE)
+                is_folder = directory or os.path.isdir(event_real)
+                if not is_folder and not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
                     return
-                if not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
-                    return
-                if len(parts) == 1:
-                    queue_anime_sync(_TREE_CHANGE)
-                    return
-                queue_anime_sync(parts[library_folders.owner_index(parts[:-1])])
-                return
+                return base_real, parts[0] if is_folder or len(parts) > 1 else ""
             except ValueError:
                 continue
 
-        debug_log(f"Watchdog event for {event_real} did not resolve to a specific anime; skipping synchronous full sync.")
+        return None
+
+    def process_event(self, event_path, *, directory=False, modified=False):
+        branch = self._event_branch(event_path, directory=directory)
+        if branch:
+            if not modified:
+                clear_media_path_cache()
+            queue_anime_sync((branch,))
 
     def on_created(self, event):
         self.process_event(event.src_path, directory=event.is_directory)
@@ -841,8 +844,11 @@ class LibraryHandler(FileSystemEventHandler):
         self.process_event(event.src_path, directory=event.is_directory)
 
     def on_moved(self, event):
-        self.process_event(event.src_path, directory=event.is_directory)
-        self.process_event(event.dest_path, directory=event.is_directory)
+        branches = {branch for path in (event.src_path, event.dest_path)
+                    if (branch := self._event_branch(path, directory=event.is_directory))}
+        if branches:
+            clear_media_path_cache()
+            queue_anime_sync(tuple(sorted(branches)))
 
     def on_modified(self, event):
         if not event.is_directory and event.src_path.lower().endswith(_constants.VIDEO_EXTENSIONS):

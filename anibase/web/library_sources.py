@@ -7,6 +7,7 @@ from flask import abort, jsonify, render_template, request, url_for
 
 from anibase import constants, library_folders
 from anibase.db import db_connection
+from anibase.library_identity import file_stat_key
 from anibase.library_watch import save_progress
 from anibase.logging import app_log
 from anibase.media import get_episode_sort_key
@@ -74,11 +75,11 @@ def library_series(series_id):
 def _file_target(file_id):
     with db_connection() as conn:
         row = conn.execute("""
-            SELECT root, relative_path FROM library_files WHERE id = ? AND available = 1
+            SELECT root, relative_path, file_key, signature FROM library_files WHERE id = ? AND available = 1
         """, (file_id,)).fetchone()
     if not row:
         abort(404)
-    root, relative = row
+    root, relative, indexed_key, signature = row
     roots = {os.path.normcase(os.path.realpath(path)) for path in get_valid_anime_paths()}
     if os.path.normcase(root) not in roots or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):
         abort(404)
@@ -103,6 +104,10 @@ def _file_target(file_id):
     try:
         if not list(library_folders.video_files(os.path.dirname(path), [parts[-1]])):
             abort(404)
+        if indexed_key and signature:
+            info = os.lstat(path)
+            if file_stat_key(info) != indexed_key or str(info.st_mtime_ns) != signature.partition(":")[0]:
+                abort(404)
     except OSError:
         abort(404)
     return root, relative

@@ -1,11 +1,14 @@
 """Persistent series and source identities for the library transition."""
 
+import hashlib
 import os
 import re
+import stat
 import uuid
 
 from anibase.library_candidates import group_candidates
 from anibase.media import parse_episode_identity
+from anibase.utils import open_media_file
 
 _ANILIST_TAG = re.compile(r"\s*\[anilist[-=]([1-9]\d{0,9})\]$", re.I)
 
@@ -78,25 +81,102 @@ def _numbered_episode(path, owner):
     return key, label
 
 
-def _record_files(conn, root, owner, paths, source):
+def file_stat_key(info):
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}"
+
+
+def _file_evidence(root, relative, old):
+    """Read bounded samples only for a new path or a changed stat signature."""
+    path = os.path.join(root, relative)
+    info = os.lstat(path)
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or os.path.normcase(os.path.realpath(path)) != os.path.normcase(os.path.normpath(path))):
+        return None
+    key = file_stat_key(info)
+    signature = f"{info.st_mtime_ns}:{info.st_ctime_ns}"
+    if old and old[1:3] == (key, signature) and old[3]:
+        return key, signature, old[3], info.st_nlink
+    digest = hashlib.sha256()
+    window = 65536
+    with open_media_file(root, relative) as video:
+        opened = os.fstat(video.fileno())
+        if not os.path.samestat(info, opened):
+            return None
+        for offset in sorted({0, max(0, (info.st_size - window) // 2), max(0, info.st_size - window)}):
+            video.seek(offset)
+            digest.update(video.read(window))
+        after = os.fstat(video.fileno())
+        if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns):
+            return None
+    return key, signature, digest.hexdigest(), info.st_nlink
+
+
+def _moved_file(conn, root, relative, evidence, trusted_roots):
+    key, signature, sample, links = evidence
+    if links != 1 or key.split(":")[1] == "0":
+        return None
+    matches = conn.execute("""
+        SELECT id, root, relative_path, signature FROM library_files
+        WHERE retired = 0 AND file_key = ? AND sample = ?
+    """, (key, sample)).fetchall()
+    if len(matches) != 1:
+        return None
+    file_id, old_root, old_relative, old_signature = matches[0]
+    if (old_root not in trusted_roots or (root, relative) == (old_root, old_relative)
+            or not old_signature or signature.partition(":")[0] != old_signature.partition(":")[0]):
+        return None
+    old_path = os.path.join(old_root, old_relative)
+    try:
+        os.lstat(old_path)
+    except FileNotFoundError:
+        if os.path.isdir(old_root) and os.path.realpath(old_root) == old_root:
+            return file_id
+    except OSError:
+        pass
+    return None
+
+
+def _record_files(conn, root, owner, paths, source, trusted_roots):
     for path in paths:
         relative = os.path.relpath(path, root).replace(os.sep, "/")
+        old = conn.execute("""
+            SELECT id, file_key, signature, sample FROM library_files
+            WHERE root = ? AND relative_path = ? AND retired = 0
+        """, (root, relative)).fetchone()
+        try:
+            evidence = _file_evidence(root, relative, old)
+        except OSError:
+            continue
+        if evidence is None:
+            continue
+        file_key, signature, sample, _ = evidence
+        if old and old[1] and (old[1], old[3]) != (file_key, sample):
+            # A replacement at the old path must get its own watch state.
+            conn.execute("UPDATE library_files SET retired = 1, available = 0 WHERE id = ?", (old[0],))
+            old = None
+        file_id = old[0] if old else _moved_file(conn, root, relative, evidence, trusted_roots)
         key, label = _numbered_episode(path, owner)
         conn.execute("""
-            INSERT INTO library_files (id, source_id, root, relative_path, episode_key, label, available)
-            VALUES (?, ?, ?, ?, ?, ?, 1)
-            ON CONFLICT(root, relative_path) DO UPDATE SET source_id = excluded.source_id,
-                episode_key = excluded.episode_key, label = excluded.label, available = 1
-        """, (uuid.uuid4().hex, source, root, relative, key, label))
+            INSERT INTO library_files (id, source_id, root, relative_path, episode_key, label,
+                                       available, file_key, signature, sample)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET source_id = excluded.source_id, root = excluded.root,
+                relative_path = excluded.relative_path, episode_key = excluded.episode_key,
+                label = excluded.label, available = 1, file_key = excluded.file_key,
+                signature = excluded.signature, sample = excluded.sample
+        """, (file_id or uuid.uuid4().hex, source, root, relative, key, label,
+              file_key, signature, sample))
 
 
-def _owner_files(conn, root, owner, paths, container):
+def _owner_files(conn, root, owner, paths, container, trusted_roots):
     relative = os.path.relpath(owner, root).replace(os.sep, "/")
     title = os.path.basename(owner)
     tag = _ANILIST_TAG.search(title)
     if tag and title[:tag.start()].strip():
         source = _source_for(conn, root, relative, "", title[:tag.start()].strip(), int(tag[1]))
-        _record_files(conn, root, owner, paths, source)
+        _record_files(conn, root, owner, paths, source, trusted_roots)
         return
 
     groups, unresolved = group_candidates(paths)
@@ -107,16 +187,31 @@ def _owner_files(conn, root, owner, paths, container):
     if container or len(groups) > 1 or had_mixed_sources:
         for key, entries in groups.items():
             source = _source_for(conn, root, relative, key, entries[0][1]["title"], None)
-            _record_files(conn, root, owner, (path for path, _ in entries), source)
-        _record_files(conn, root, owner, unresolved, None)
+            _record_files(conn, root, owner, (path for path, _ in entries), source, trusted_roots)
+        _record_files(conn, root, owner, unresolved, None, trusted_roots)
     else:
         source = _source_for(conn, root, relative, "", title, None)
-        _record_files(conn, root, owner, paths, source)
+        _record_files(conn, root, owner, paths, source, trusted_roots)
 
 
-def update_inventory(conn, scanned_roots):
-    """Publish a complete scan without deleting identities or user data."""
-    conn.execute("UPDATE library_files SET available = 0 WHERE available = 1")
+def update_inventory(conn, scanned_roots, *, branches=None, trusted_roots=None):
+    """Publish a complete scan or replace only the availability of scanned branches."""
+    if branches is None:
+        conn.execute("UPDATE library_files SET available = 0 WHERE available = 1")
+    else:
+        for root, branch in branches:
+            if branch:
+                prefix = branch + "/"
+                conn.execute("""
+                    UPDATE library_files SET available = 0 WHERE root = ? AND retired = 0 AND available = 1
+                    AND relative_path >= ? AND relative_path < ?
+                """, (root, prefix, branch + "0"))
+            else:
+                conn.execute("""
+                    UPDATE library_files SET available = 0 WHERE root = ? AND available = 1
+                    AND instr(relative_path, '/') = 0
+                """, (root,))
+    trusted_roots = trusted_roots if trusted_roots is not None else {root for root, _ in scanned_roots}
     seen = set()
     for root, owners in scanned_roots:
         containers = set()
@@ -135,7 +230,7 @@ def update_inventory(conn, scanned_roots):
                     seen.add(key)
                     new_paths.append(path)
             if new_paths:
-                _owner_files(conn, root, owner, new_paths, owner in containers or owner == root)
+                _owner_files(conn, root, owner, new_paths, owner in containers or owner == root, trusted_roots)
 
 
 def is_mixed_source(conn, path):

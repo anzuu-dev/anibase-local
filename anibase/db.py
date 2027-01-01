@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 @contextmanager
@@ -168,8 +168,8 @@ def init_db(db_path=None):
             """)
             conn.execute("DROP TABLE old_library_sources")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_library_sources_series ON library_sources(series_id)")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS library_files (
+        file_schema = """
+            CREATE TABLE IF NOT EXISTS {table} (
                 id TEXT PRIMARY KEY,
                 source_id TEXT REFERENCES library_sources(id),
                 root TEXT NOT NULL,
@@ -177,9 +177,27 @@ def init_db(db_path=None):
                 episode_key TEXT,
                 label TEXT NOT NULL,
                 available INTEGER NOT NULL,
-                UNIQUE(root, relative_path)
+                retired INTEGER NOT NULL DEFAULT 0,
+                file_key TEXT,
+                signature TEXT,
+                sample TEXT
             )
+        """
+        if version in (5, 6):
+            conn.execute(file_schema.format(table="library_files_v7"))
+            conn.execute("""
+                INSERT INTO library_files_v7 (id, source_id, root, relative_path, episode_key, label, available)
+                SELECT id, source_id, root, relative_path, episode_key, label, available FROM library_files
+            """)
+            conn.execute("DROP TABLE library_files")
+            conn.execute("ALTER TABLE library_files_v7 RENAME TO library_files")
+        else:
+            conn.execute(file_schema.format(table="library_files"))
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_library_files_location
+            ON library_files(root, relative_path) WHERE retired = 0
         """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_library_files_file_key ON library_files(file_key)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_library_files_source ON library_files(source_id, available)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS library_watch_progress (

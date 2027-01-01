@@ -42,8 +42,25 @@ and predates later playback changes. The regular Settings backup continues to co
 the legacy watch store. To preserve new Library Sources progress separately, include the
 current SQLite database in a consistent profile backup.
 
-Batch F covers incremental indexing and relinking moved files. Batch G covers reviewing
-and correcting uncertain matches.
+## Moving and renaming files
+
+After a complete scan, AniBase can keep the file ID and Library Sources progress
+when you rename a file or move it within the same filesystem. The scanner requires
+one previous location, matching filesystem identity, file size, modification time
+and sampled content, and an absent original path. The first scan after upgrading
+records this evidence for files already in the library. Run that scan before moving
+files you want to keep linked.
+
+An independent copy, hard-link ambiguity, a move across filesystems, or a replacement
+at the original path keeps its own identity. Previous progress is retained for possible
+recovery. This applies to the indexed playback history in Library Sources. Legacy
+folder-based progress and links still use their old paths.
+
+Watchdog batches changes and scans the affected top-level branches. A move queues
+both the original and destination branches. An initial scan, a change in configured
+roots, and overlapping library roots can require a full scan. Unavailable roots
+prevent relinking from incomplete evidence. Batch G covers reviewing and correcting
+uncertain matches.
 
 ## Current behavior and evidence
 

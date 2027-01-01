@@ -260,6 +260,7 @@ def is_configured_movie_folder_name(folder_name):
 _FOLDER_LOCK = threading.Lock()
 _FOLDER_INDEX = {}
 _FOLDER_GENERATION = 0
+_BRANCH_SNAPSHOT = None
 
 
 def clear_media_path_cache():
@@ -275,7 +276,7 @@ def _valid_title(name):
             and not os.path.isabs(name) and not re.match(r"^[a-zA-Z]:", name))
 
 
-def _scan_root(base, entries, errors, *, inventory=None):
+def _scan_root(base, entries, errors, *, inventory=None, branch_catalog=None):
     root = os.path.realpath(base)
     movie = _movie_key()
     if os.path.normcase(root) == movie:
@@ -288,8 +289,11 @@ def _scan_root(base, entries, errors, *, inventory=None):
         if is_shutdown_requested():
             break
         if _valid_title(name):
-            found.update(library_folders.discover_branch(os.path.join(root, name), movie, errors,
-                                                        inventory=inventory))
+            branch_found = library_folders.discover_branch(os.path.join(root, name), movie, errors,
+                                                          inventory=inventory)
+            found.update(branch_found)
+            if branch_catalog is not None and branch_found:
+                branch_catalog[root, name] = branch_found
     # The database is keyed by title. Prefer direct folders, then the shortest
     # path, then lexical order. Configured root order takes precedence over all.
     records = {}
@@ -1347,9 +1351,126 @@ def _count_anime_episodes(anime_path):
     return counts.get(anime_path, 0), errors
 
 
+def _branch_signature(paths):
+    try:
+        roots = tuple(os.path.realpath(path) for path in paths)
+        markers = tuple((info.st_dev, info.st_ino) for info in map(os.stat, roots))
+    except OSError:
+        return None
+    return roots, markers, _movie_key()
+
+
+def _branch_winners(catalog, roots, names):
+    rank = {root: index for index, root in enumerate(roots)}
+    winners = {}
+    for (root, _), paths in catalog.items():
+        for path, count in paths.items():
+            name = os.path.basename(path)
+            key = os.path.normcase(name)
+            if key not in names or not _valid_title(name):
+                continue
+            priority = (rank[root], path.count(os.sep), os.path.normcase(path))
+            if key not in winners or priority < winners[key][0]:
+                winners[key] = (priority, name, count)
+    return winners
+
+
+def sync_library_branches(branches):
+    """Rescan the touched top-level branches using the last complete scan."""
+    global _BRANCH_SNAPSHOT
+    label = "Watchdog branch sync"
+    if not acquire_library_sync(label):
+        return make_library_sync_skipped_result(label)
+    try:
+        with _FOLDER_LOCK:
+            generation = _FOLDER_GENERATION
+        signature = _branch_signature(get_configured_anime_paths())
+        if not signature or _BRANCH_SNAPSHOT is None or _BRANCH_SNAPSHOT[0] != signature:
+            return {"ok": False, "reason": "full_scan_required"}
+        roots, _, movie = signature
+        # An overlapping root can own the same physical files with different
+        # relative paths. Resolve that precedence in a complete scan.
+        for index, root in enumerate(roots):
+            for other in roots[index + 1:]:
+                try:
+                    if os.path.commonpath((root, other)) in (root, other):
+                        return {"ok": False, "reason": "full_scan_required"}
+                except ValueError:
+                    continue
+        old_catalog = _BRANCH_SNAPSHOT[1]
+        catalog = old_catalog.copy()
+        affected = set()
+        errors = []
+        inventories = {}
+        scanned = set()
+        for root, branch in sorted(set(branches)):
+            if root not in roots or (branch and not _valid_title(branch)):
+                return {"ok": False, "reason": "full_scan_required"}
+            if is_shutdown_requested():
+                return {"ok": False, "reason": "shutdown"}
+            if os.path.normcase(root) == movie:
+                continue
+            scanned.add((root, branch))
+            inventory = inventories.setdefault(root, {})
+            if branch:
+                path = os.path.join(root, branch)
+                found = library_folders.discover_branch(path, movie, errors, inventory=inventory)
+                affected.update(os.path.normcase(os.path.basename(path))
+                                for path in catalog.pop((root, branch), {}))
+                affected.update(os.path.normcase(os.path.basename(path)) for path in found)
+                if found:
+                    catalog[root, branch] = found
+            else:
+                try:
+                    videos = library_folders.video_files(root, os.listdir(root))
+                    inventory[root] = [os.path.join(root, name) for name in videos]
+                except OSError as error:
+                    errors.append({"path": root, "reason": str(error)})
+        if errors or is_shutdown_requested() or _branch_signature(get_configured_anime_paths()) != signature:
+            return {"ok": False, "reason": "scan_failed", "scan_errors": errors}
+
+        old_winners = _branch_winners(old_catalog, roots, affected)
+        winners = _branch_winners(catalog, roots, affected)
+        with db_connection() as conn:
+            library_identity.update_inventory(conn, inventories.items(), branches=scanned, trusted_roots=set(roots))
+            for key, (_, name, _) in old_winners.items():
+                if key not in winners or winners[key][1] != name:
+                    conn.execute("DELETE FROM anime_library WHERE name = ?", (name,))
+                    delete_anime_fts(conn, name)
+            for _, name, count in winners.values():
+                info = get_cached_metadata_only(name) or {}
+                conn.execute("""
+                    INSERT INTO anime_library (name, episodes, score, genres, year, season, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET episodes = excluded.episodes
+                """, (name, count, info.get("score"), json.dumps(info["genres"]) if "genres" in info else None,
+                      info.get("year"), info.get("season"), info.get("status")))
+                sync_anime_fts(conn, name, title=info.get("title") or name,
+                               genres=info.get("genres"), synonyms=info.get("synonyms"),
+                               description=info.get("description"))
+        _BRANCH_SNAPSHOT = (signature, catalog)
+        by_root = {root: {} for root in roots}
+        for (root, _), paths in catalog.items():
+            by_root[root].update(paths)
+        with _FOLDER_LOCK:
+            if generation == _FOLDER_GENERATION:
+                for root, paths in by_root.items():
+                    index = {}
+                    for path in sorted(paths, key=lambda item: (item.count(os.sep), os.path.normcase(item))):
+                        name = os.path.basename(path)
+                        if _valid_title(name):
+                            index.setdefault(os.path.normcase(name), (name, path, paths[path]))
+                    _FOLDER_INDEX[root, movie] = index
+        return {"ok": True, "branches": len(scanned)}
+    finally:
+        _constants.LIBRARY_SYNC_LOCK.release()
+        _schedule_pending_sync_drain()
+
+
 def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, progress_callback=None,
                      *, import_watch_history=False):
     """Pemindaian penuh seluruh folder anime di latar belakang."""
+    global _BRANCH_SNAPSHOT
     if not acquire_library_sync(trigger_label):
         return make_library_sync_skipped_result(trigger_label)
 
@@ -1359,6 +1480,9 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         found_names = []
         fts_info_by_name = {}
         configured_paths = get_configured_anime_paths()
+        branch_signature = _branch_signature(configured_paths)
+        branch_catalog = {}
+        _BRANCH_SNAPSHOT = None
         previous_row_count = count_library_rows()
         scan_roots, failed_roots = collect_library_scan_roots(configured_paths)
         scan_errors = []
@@ -1368,7 +1492,8 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         for root_info in scan_roots:
             inventory = {}
             root = os.path.realpath(root_info["path"])
-            records = _scan_root(root, root_info["entries"], scan_errors, inventory=inventory)
+            records = _scan_root(root, root_info["entries"], scan_errors, inventory=inventory,
+                                 branch_catalog=branch_catalog)
             if os.path.normcase(root) != _movie_key():
                 try:
                     direct_videos = list(library_folders.video_files(root, root_info["entries"]))
@@ -1395,6 +1520,8 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
             from anibase.library_watch import migrate_history
             with db_connection() as conn:
                 library_identity.update_inventory(conn, identity_inventory)
+            # Import refreshes the file inventory only. The next Watchdog
+            # event rebuilds the legacy catalog baseline when necessary.
             return {"ok": True, **migrate_history()}
 
         processed_anime = 0
@@ -1556,6 +1683,9 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
 
         if not can_delete_stale:
             stale_names = []
+        if (branch_signature and not (failed_roots or scan_errors or aborted_for_shutdown)
+                and _branch_signature(get_configured_anime_paths()) == branch_signature):
+            _BRANCH_SNAPSHOT = branch_signature, branch_catalog
 
         for stale_name in stale_names:
             summary = cleanup_anime_cache(stale_name)
