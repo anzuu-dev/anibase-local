@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 import tempfile
 import unittest
@@ -438,6 +439,60 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(subscriptions._read(self.profile)[0]["series_id"], 8)
         self.assertEqual(self.posts, 1)
 
+    def test_settings_manages_the_exact_saved_subscription_and_rejects_stale_choices(self):
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        subscriptions.subscribe(source(41), choice)
+        subscriptions.subscribe(source(42), choice)
+        app = create_app()
+        headers = {"X-Action-Token": "host-token"}
+        with patch.object(subscriptions.companions, "profile_path", return_value=self.profile), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}):
+            client = app.test_client()
+            route = "/api/subscriptions/list"
+            self.assertEqual(client.post(route, json={}).status_code, 403)
+            self.assertEqual(client.post(route, json={}, headers=headers,
+                                         environ_overrides={"REMOTE_ADDR": "192.168.0.10"}).status_code, 403)
+            rows = client.post(route, json={}, headers=headers).json["subscriptions"]
+            self.assertEqual([row["detail_url"] for row in rows], ["/anime/external/41", "/anime/external/42"])
+            self.assertNotIn(str(self.library), json.dumps(rows))
+            first = {"subscription": rows[0]["subscription"]}
+            response = client.post("/api/subscriptions/status", json=first, headers=headers)
+            self.assertEqual(response.json["state"], "active")
+            stop_url = "/api/subscriptions/unsubscribe"
+            self.assertEqual(client.post(stop_url, json={"subscription": "bad"}, headers=headers).status_code, 400)
+            self.assertTrue(client.post(stop_url, json=first, headers=headers).json["same_season"])
+            self.assertEqual(self.monitored(), [12])
+            remaining = client.post(route, json={}, headers=headers).json["subscriptions"]
+            self.assertEqual([row["detail_url"] for row in remaining], ["/anime/external/42"])
+            self.assertEqual(client.post(stop_url, json=first, headers=headers).json["state"], "inactive")
+            subscriptions.subscribe(source(41), None)
+            self.assertEqual(client.post(stop_url, json=first, headers=headers).status_code, 409)
+            self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["active", "active"])
+
+    def test_settings_list_is_paginated_and_available_while_paused(self):
+        subscriptions._save(self.profile, [
+            {"keys": [f"anilist:{number}"], "title": f"Anime {number:02d}", "tvdb_id": number, "season": 1,
+             "path": str(self.library / str(number)), "phase": "active" if number < 32 else "inactive"}
+            for number in range(1, 33)
+        ])
+        with patch.object(subscriptions.companions, "profile_path", return_value=self.profile), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "paused"}):
+            client = create_app().test_client()
+            route = "/api/subscriptions/list"
+            headers = {"X-Action-Token": "host-token"}
+            first = client.post(route, json={}, headers=headers).json
+            self.assertEqual(first["setup_state"], "paused")
+            self.assertEqual(len(first["subscriptions"]), 30)
+            second = client.post(route, json={"page": first["next_page"]}, headers=headers).json
+            self.assertIsNone(second["next_page"])
+            self.assertEqual([row["title"] for row in second["subscriptions"]], ["Anime 31"])
+            self.assertEqual(client.post(route, json={"page": True}, headers=headers).status_code, 400)
+
     def test_local_path_requires_compatible_existing_files(self):
         folder = self.library / "Example Show"
         season_folder = folder / "Season 01"
@@ -609,6 +664,53 @@ class SubscriptionRoutesTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("ANIBASE_BROWSER_TESTS") == "1", "Opt-in browser test")
 class SubscriptionBrowserTests(unittest.TestCase):
+    def test_settings_subscription_can_check_play_and_confirm_unsubscribe(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with create_app().test_request_context():
+            html = render_template("_settings_subscriptions.html", action_token="host-token")
+        launch = {"headless": True}
+        if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
+            launch["executable_path"] = executable
+        elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
+            launch["channel"] = channel
+        with sync_playwright() as pw, pw.chromium.launch(**launch) as browser:
+            page = browser.new_page(viewport={"width": 390, "height": 800})
+            page.set_content(html)
+            page.evaluate("""() => {
+                let active = true;
+                window.operations = [];
+                window.fetch = async (url, request) => {
+                    const action = url.split('/').pop();
+                    const body = JSON.parse(request.body);
+                    operations.push([action, body.subscription || null]);
+                    let result;
+                    if (action === 'list') result = {setup_state: 'configured', next_page: null, subscriptions: active ? [
+                        {title: 'Fixture Show', season: 2, state: 'active', subscription: 'signed-row'},
+                    ] : []};
+                    else if (action === 'status') result = {state: 'active', import_status: {
+                        state: 'available', episode: 7, play_url: '/player/fixture?file_id=verified',
+                    }};
+                    else { active = false; result = {state: 'inactive'}; }
+                    return {ok: true, json: async () => ({ok: true, ...result})};
+                };
+            }""")
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/settings-subscriptions.js"))
+            expect(page.locator('[data-subscriptions-list] li')).to_have_count(1)
+            page.get_by_role("button", name="Check Status for Fixture Show, Season 2").click()
+            expect(page.get_by_role("link", name="Play Episode 7")).to_have_attribute("href", "/player/fixture?file_id=verified")
+            stop = page.get_by_role("button", name="Unsubscribe from Fixture Show, Season 2")
+            stop.click()
+            page.get_by_role("button", name="Keep Subscription").click()
+            expect(stop).to_be_focused()
+            stop.click()
+            page.get_by_role("dialog").get_by_role("button", name="Unsubscribe", exact=True).click()
+            expect(page.locator('[data-subscriptions-list] li')).to_have_count(0)
+            expect(page.locator('[data-subscriptions-message]')).to_contain_text("watch progress are kept")
+            self.assertEqual(page.evaluate("operations"), [
+                ["list", None], ["status", "signed-row"], ["unsubscribe", "signed-row"], ["list", None],
+            ])
+
     def test_dialog_opens_during_prefetch_and_ignores_the_late_response(self):
         from playwright.sync_api import expect, sync_playwright
 

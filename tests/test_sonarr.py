@@ -4,6 +4,7 @@ import re
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -17,6 +18,7 @@ from anibase.desktop import companions
 from anibase.desktop import download_configuration as configuration
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths, plan_download_paths
 from anibase.desktop.rss_sources import Source
+from anibase.integrations import qbittorrent
 from anibase.integrations.qbittorrent import (
     QBittorrentSetupError,
     configure_qbittorrent,
@@ -513,6 +515,19 @@ class DownloadSetupTests(unittest.TestCase):
             with self.assertRaisesRegex(QBittorrentSetupError, "rejected the managed login"):
                 configure_qbittorrent(18981, "fixture", self.working, 100)
         request.assert_called_once()
+
+    def test_qbittorrent_setup_waits_for_webui_before_authenticating(self):
+        replies = [qbittorrent.QBittorrentUnreachable("WebUI starting"), b"Ok.", b"v5.3.1",
+                   b'{"web_ui_address":"127.0.0.1","bypass_local_auth":false}']
+        with patch.object(qbittorrent, "_request", side_effect=replies) as request, \
+                patch.object(qbittorrent, "wait_for_shutdown", return_value=False), \
+                patch.object(requests, "Session") as session:
+            session.return_value.__enter__.return_value.cookies = {"SID": "fixture"}
+            with qbittorrent._authenticated_api(18981, "fixture", time.monotonic() + 15, wait_for_startup=True):
+                pass
+
+        self.assertEqual([call.args[3] for call in request.call_args_list],
+                         ["auth/login", "auth/login", "app/version", "app/preferences"])
 
     @unittest.skipIf(os.name == "nt", "Unix socket port reuse")
     def test_companion_port_can_reopen_after_webui_connections_close(self):

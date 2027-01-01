@@ -1,0 +1,46 @@
+<section class="download-subscriptions" aria-labelledby="downloadSubscriptionsHeading"
+         data-settings-subscriptions data-action-token="{{ action_token }}"
+         data-list-url="{{ url_for('api_subscription_list') }}"
+         data-status-url="{{ url_for('api_subscription_status') }}"
+         data-unsubscribe-url="{{ url_for('api_subscription_unsubscribe') }}">
+    <div class="download-subscriptions-head">
+        <h3 id="downloadSubscriptionsHeading">Subscriptions</h3>
+        <button type="button" class="settings-ghost-btn" data-subscriptions-refresh>Refresh List</button>
+    </div>
+    <div class="download-subscriptions-feedback" role="status" aria-atomic="true" data-subscriptions-feedback>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" data-subscriptions-warning hidden><path d="M10.3 3.9 2.6 17.2a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"></path></svg>
+        <span data-subscriptions-message>Loading subscriptions…</span>
+    </div>
+    <p class="settings-helper" data-subscriptions-empty hidden>No subscriptions yet. Subscribe from an anime’s detail page.</p>
+    <ul class="download-subscriptions-list" data-subscriptions-list></ul>
+    <button type="button" class="settings-ghost-btn" data-subscriptions-more hidden>Show More</button>
+
+    <template data-subscriptions-row>
+        <li class="download-subscriptions-row">
+            <div class="download-subscriptions-title">
+                <a class="settings-inline-link" data-subscription-detail-link hidden></a>
+                <strong data-subscription-name></strong>
+                <span class="settings-helper" data-subscription-season-label></span>
+            </div>
+            <span class="settings-helper" data-subscription-current-status></span>
+            <div class="download-subscriptions-controls">
+                <a class="settings-ghost-btn" data-subscription-play-link hidden></a>
+                <button type="button" class="settings-ghost-btn" data-subscription-check>Check Status</button>
+                <button type="button" class="settings-remove-path-btn" data-subscription-cancel-link>Unsubscribe</button>
+            </div>
+        </li>
+    </template>
+
+    <dialog class="download-subscriptions-dialog" aria-labelledby="downloadUnsubscribeHeading" aria-describedby="downloadUnsubscribeNote">
+        <h3 id="downloadUnsubscribeHeading">Unsubscribe</h3>
+        <p id="downloadUnsubscribeNote">AniBase keeps downloaded episodes and watch progress.</p>
+        <p role="alert" class="download-subscriptions-dialog-error" data-unsubscribe-error hidden>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10.3 3.9 2.6 17.2a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"></path></svg>
+            <span data-unsubscribe-error-text></span>
+        </p>
+        <form method="dialog" class="download-subscriptions-controls">
+            <button value="cancel" class="settings-ghost-btn" autofocus>Keep Subscription</button>
+            <button type="button" class="settings-ghost-btn" data-unsubscribe-confirm>Unsubscribe</button>
+        </form>
+    </dialog>
+</section>

@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let setupState = 'idle';
         let timer;
         let initialized = false;
+        let statusRevision = 0;
 
         async function post(url, payload = {}) {
             let response, data;
@@ -61,11 +62,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         async function refresh() {
+            const revision = ++statusRevision;
             window.clearTimeout(timer);
             checkAgain.hidden = true;
             try {
                 const { setup, sonarr } = await post(form.dataset.statusUrl);
+                if (revision !== statusRevision) return;
                 setupState = setup.state;
+                document.dispatchEvent(new CustomEvent('anibase:downloads-state', { detail: setupState }));
                 const busy = ['setting_up', 'pausing', 'starting'].includes(setupState);
                 if (!initialized) {
                     initialized = true;
@@ -112,6 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     timer = window.setTimeout(refresh, 1500);
                 }
             } catch (error) {
+                if (revision !== statusRevision) return;
                 setBusy(true);
                 checkAgain.hidden = false;
                 announce(error.message || 'Automatic Downloads status is unavailable.', true);
@@ -119,6 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         async function change(url, payload, messageText) {
+            statusRevision += 1;
             window.clearTimeout(timer);
             setBusy(true);
             announce(messageText);

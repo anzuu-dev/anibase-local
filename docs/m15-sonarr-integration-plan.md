@@ -257,6 +257,18 @@ Dialog Subscribe dapat langsung dibuka. Pemeriksaan yang sudah tidak relevan dib
 
 Tes konkurensi menahan respons Sonarr dan memverifikasi bahwa API Pause menerima permintaan dengan HTTP 202. Chromium memverifikasi respons terlambat, konfirmasi Unsubscribe, navigasi keyboard, dan tampilan status pada empat tema di lebar 320, 390, dan 1440 piksel.
 
+### M15.1 Batch 4 — daftar langganan di Settings
+
+**Settings → Automatic Downloads → Subscriptions** menampilkan judul, season, dan status langganan yang tersimpan. **Check Status** memeriksa satu entri dan menawarkan **Play Episode** setelah file terverifikasi di library. Daftar tetap terlihat ketika layanan dijeda. **Unsubscribe** meminta konfirmasi dan mempertahankan file serta riwayat tontonan.
+
+Daftar dibaca dari profil lokal. Pemeriksaan Sonarr dilakukan saat pengguna memeriksa satu entri. Referensi bertanda tangan mengikat tindakan ke satu tautan sehingga dua langganan pada season yang sama dapat dikelola terpisah. Jika tautan dibuat ulang setelah Unsubscribe, referensi lama perlu diperbarui.
+
+Uji Resume menemukan bahwa proses qBittorrent bisa berjalan sebelum WebUI mulai menerima koneksi. Setup kini memberi percobaan login ulang hingga 10 detik ketika WebUI belum dapat dijangkau. Penolakan login tetap langsung dilaporkan.
+
+**Uji Linux.** Sonarr 4.0.20.3014 dan qBittorrent-nox 5.3.1 memakai profil sementara, RSS sintetis, dan web seed lokal di jaringan terisolasi. Satu episode 720p selesai ditransfer dan Sonarr mengimpor salinan yang identik dengan sumber. Chromium membuka file itu dari daftar Settings, memutar video setelah seek ke detik 70, dan menyimpan progres pada ID file yang tepat. Pause dan Resume mempertahankan ID seri dan indexer. Sesudah Unsubscribe, pemantauan berhenti dan file serta progres tetap tersimpan. Uji ini mencakup kode sumber Linux dengan feed simulasi.
+
+**Regresi.** Sebanyak 152 tes terarah lulus dengan Chromium aktif. Pemeriksaan tampilan dan keyboard lulus pada empat tema di lebar 320, 390, dan 1440 piksel.
+
 ## 5. Proses lokal yang dikelola AniBase
 
 ### Paket pendamping
@@ -290,6 +302,7 @@ Gunakan modul `anibase/integrations/sonarr.py`, adapter klien dan `anibase/web/a
 | `enable`, `retry` | Aktifkan atau perbaiki konfigurasi kelolaan, termasuk prioritas subtitle di profil kualitas. Baca skema versi terpasang dan validasi respons. | `/system/status`, `/rootfolder`, `/customformat`, `/qualityprofile`, `/config/naming`, `/config/mediamanagement`, `/downloadclient`, `/indexer`, `/health` |
 | `lookup` | Temukan seri atau tampilkan kandidat bila perlu. | `GET /series/lookup?term=…` |
 | `subscribe` | Pastikan seri ada sekali dan pantau episode mendatang. | `GET /series?tvdbId=…`, `POST /series` untuk seri baru, baca ulang. |
+| `list` | Tampilkan tautan langganan dari profil lokal, 30 entri per halaman. | Profil lokal. |
 | `status` | Periksa monitoring. Dialog mengirim `include_import: true` untuk membaca antrean dan mencocokkan file lokal. | `GET /series?tvdbId=…`, `/queue`, `/episode`, `/episodefile` sesuai kebutuhan. |
 | `unsubscribe` | Hentikan pemantauan musim saat tautan aktif terakhir pada musim itu dilepas. Hentikan pemantauan seri saat seluruh musim dilepas. | `PUT /series/{id}` dan `PUT /episode/monitor`, lalu baca ulang. |
 | `disable` | Jeda pendamping dan pertahankan profil. | Penghentian proses kelolaan secara tertib. |

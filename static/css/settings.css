@@ -607,6 +607,99 @@ body.settings-v2-body :is(
     cursor: default;
 }
 
+.download-subscriptions {
+    margin-top: 32px;
+}
+
+.download-subscriptions [hidden] {
+    display: none;
+}
+
+.download-subscriptions-head,
+.download-subscriptions-controls,
+.download-subscriptions-feedback {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.download-subscriptions-head {
+    justify-content: space-between;
+}
+
+.download-subscriptions h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.download-subscriptions-feedback {
+    color: var(--v2-muted);
+    font-size: 13px;
+}
+
+.download-subscriptions-feedback svg,
+.download-subscriptions-dialog-error {
+    color: var(--st-err);
+}
+
+.download-subscriptions-list {
+    display: grid;
+    gap: 8px;
+    list-style: none;
+    margin: 8px 0;
+    padding: 0;
+}
+
+.download-subscriptions-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+    gap: 8px 16px;
+    align-items: center;
+    padding-block: 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+.download-subscriptions-row:hover {
+    background: color-mix(in srgb, var(--v2-ink) 4%, transparent);
+}
+
+.download-subscriptions-title {
+    min-width: 0;
+}
+
+.download-subscriptions-title > * {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.download-subscriptions-dialog {
+    box-sizing: border-box;
+    max-width: min(440px, calc(100% - 32px));
+    padding: 24px;
+    color: var(--v2-ink);
+    background: var(--v2-modal-bg);
+    backdrop-filter: var(--v2-modal-blur);
+    border: 1px solid var(--v2-modal-border);
+    border-radius: 16px;
+    box-shadow: var(--v2-modal-shadow);
+    overflow-wrap: anywhere;
+}
+
+.download-subscriptions-dialog::backdrop {
+    background: var(--v2-modal-backdrop);
+    backdrop-filter: var(--v2-modal-backdrop-blur);
+}
+
+@media (max-width: 900px) {
+    .download-subscriptions-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 @media (max-width: 560px) {
     .download-settings-actions button {
         width: 100%;

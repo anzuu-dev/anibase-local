@@ -1,0 +1,236 @@
+(() => {
+    const root = document.querySelector('[data-settings-subscriptions]');
+    if (!root) return;
+
+    const list = root.querySelector('[data-subscriptions-list]');
+    const rowTemplate = root.querySelector('[data-subscriptions-row]');
+    const refresh = root.querySelector('[data-subscriptions-refresh]');
+    const more = root.querySelector('[data-subscriptions-more]');
+    const empty = root.querySelector('[data-subscriptions-empty]');
+    const feedback = root.querySelector('[data-subscriptions-feedback]');
+    const message = root.querySelector('[data-subscriptions-message]');
+    const warning = root.querySelector('[data-subscriptions-warning]');
+    const dialog = root.querySelector('dialog');
+    const confirm = dialog.querySelector('[data-unsubscribe-confirm]');
+    const confirmError = dialog.querySelector('[data-unsubscribe-error]');
+    const confirmErrorText = dialog.querySelector('[data-unsubscribe-error-text]');
+    const confirmTitle = dialog.querySelector('#downloadUnsubscribeHeading');
+    let setupState;
+    let nextPage;
+    let listRequest;
+    let confirmation;
+    let changing = false;
+
+    async function post(action, body, signal) {
+        let response, data;
+        try {
+            response = await fetch(root.dataset[action + 'Url'], {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Action-Token': root.dataset.actionToken },
+                body: JSON.stringify(body),
+                signal,
+            });
+            data = await response.json();
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            throw new Error('Could not reach AniBase. Try again.');
+        }
+        if (!response.ok || !data.ok) throw new Error(data.message || 'Could not check subscriptions. Try again.');
+        return data;
+    }
+
+    function announce(text = '', isError = false) {
+        feedback.setAttribute('role', isError ? 'alert' : 'status');
+        warning.hidden = !isError;
+        message.textContent = text;
+        feedback.hidden = !text;
+    }
+
+    function updateControls() {
+        const ready = setupState === 'configured';
+        for (const row of list.children) {
+            const disabled = !ready || row.getAttribute('aria-busy') === 'true';
+            row.querySelector('[data-subscription-check]').disabled = disabled;
+            row.querySelector('[data-subscription-cancel-link]').disabled = disabled || changing;
+        }
+        confirm.disabled = !ready || changing;
+        confirm.textContent = changing ? 'Unsubscribing…' : 'Unsubscribe';
+    }
+
+    function statusLabel(data) {
+        const imported = data.import_status;
+        if (data.state === 'disabled') return data.setup_state === 'paused' ? 'Paused' : 'Downloads unavailable';
+        if (data.state === 'adding') return 'Preparing subscription';
+        if (data.state === 'removing') return 'Stopping subscription';
+        if (data.state === 'needs_attention') return 'Monitoring is off';
+        if (data.feed_issue && ['available', 'waiting'].includes(imported?.state)) {
+            return data.feed_issue === 'rate_limited' ? 'Release source is limiting requests' : 'Release feed unavailable';
+        }
+        switch (imported?.state) {
+            case 'available': return `Episode ${imported.episode} is ready to play`;
+            case 'downloading': return `Downloading episode ${imported.episode}` +
+                (Number.isInteger(imported.progress_percent) ? ` · ${imported.progress_percent}%` : '');
+            case 'importing': return `Importing episode ${imported.episode}`;
+            case 'indexing': return `Indexing episode ${imported.episode}`;
+            case 'queued': return imported.reason === 'transfer_waiting' ? 'Waiting for download to resume' : 'Queued';
+            case 'paused': return 'Download paused';
+            case 'blocked': return imported.reason === 'import_blocked' ? 'Import on hold' : 'Download needs attention';
+            case 'library_unavailable': return 'Reconnect the library folder';
+            case 'unavailable': return 'Download status unavailable';
+            case 'waiting': return 'Waiting for a matching release';
+            default: return setupState === 'paused' ? 'Paused' : 'Subscribed';
+        }
+    }
+
+    function renderRowState(row, data) {
+        row.querySelector('[data-subscription-current-status]').textContent = statusLabel(data);
+        const imported = data.import_status;
+        const playable = imported?.state === 'available' ? imported : imported?.latest_available;
+        const play = row.querySelector('[data-subscription-play-link]');
+        play.hidden = !playable?.play_url;
+        if (playable?.play_url) {
+            play.href = playable.play_url;
+            play.textContent = `Play Episode ${playable.episode}`;
+        } else {
+            play.removeAttribute('href');
+        }
+    }
+
+    function makeRow(record) {
+        const row = rowTemplate.content.firstElementChild.cloneNode(true);
+        const name = row.querySelector('[data-subscription-name]');
+        const detail = row.querySelector('[data-subscription-detail-link]');
+        const check = row.querySelector('[data-subscription-check]');
+        const stop = row.querySelector('[data-subscription-cancel-link]');
+        const season = `Season ${record.season}`;
+        const title = record.detail_url ? detail : name;
+        title.textContent = record.title;
+        title.title = record.title;
+        if (record.detail_url) {
+            detail.href = record.detail_url;
+            detail.hidden = false;
+            name.hidden = true;
+        }
+        row.querySelector('[data-subscription-season-label]').textContent = season;
+        check.setAttribute('aria-label', `Check Status for ${record.title}, ${season}`);
+        stop.setAttribute('aria-label', `Unsubscribe from ${record.title}, ${season}`);
+        renderRowState(row, record);
+        check.addEventListener('click', () => checkStatus(row, record));
+        stop.addEventListener('click', () => {
+            confirmation = { record, row, stop };
+            confirmTitle.textContent = `Unsubscribe from ${record.title}, ${season}?`;
+            confirmError.hidden = true;
+            dialog.showModal();
+            updateControls();
+        });
+        return row;
+    }
+
+    async function loadList(page = 1, keepFeedback = false) {
+        listRequest?.abort();
+        const controller = new AbortController();
+        listRequest = controller;
+        const timeout = window.setTimeout(() => controller.abort(new DOMException('Could not load subscriptions. Try again.', 'TimeoutError')), 28000);
+        refresh.disabled = true;
+        more.disabled = true;
+        list.setAttribute('aria-busy', 'true');
+        try {
+            const data = await post('list', { page }, controller.signal);
+            if (listRequest !== controller) return;
+            setupState = data.setup_state;
+            const rows = data.subscriptions.map(makeRow);
+            if (page === 1) list.replaceChildren(...rows);
+            else list.append(...rows);
+            nextPage = data.next_page;
+            more.hidden = !nextPage;
+            empty.hidden = list.children.length !== 0;
+            updateControls();
+            if (!keepFeedback) {
+                const guidance = {
+                    paused: 'Resume Automatic Downloads to check or change subscriptions.',
+                    setting_up: 'Wait for Automatic Downloads setup to finish.',
+                    starting: 'Wait for Automatic Downloads to start.',
+                    pausing: 'Waiting for Automatic Downloads to pause.',
+                };
+                announce(list.children.length && setupState !== 'configured'
+                    ? guidance[setupState] || 'Check Automatic Downloads setup above.' : '');
+            }
+        } catch (error) {
+            if (listRequest === controller && error.name !== 'AbortError') announce(error.message, true);
+        } finally {
+            window.clearTimeout(timeout);
+            if (listRequest === controller) {
+                list.removeAttribute('aria-busy');
+                refresh.disabled = false;
+                more.disabled = false;
+                listRequest = undefined;
+            }
+        }
+    }
+
+    async function checkStatus(row, record) {
+        row.setAttribute('aria-busy', 'true');
+        updateControls();
+        announce(`Checking ${record.title}…`);
+        try {
+            const data = await post('status', { subscription: record.subscription }, AbortSignal.timeout(28000));
+            if (!row.isConnected) return;
+            if (data.state === 'inactive') {
+                await loadList();
+                return;
+            }
+            renderRowState(row, data);
+            announce();
+        } catch (error) {
+            if (row.isConnected) announce(error.message, true);
+        } finally {
+            row.removeAttribute('aria-busy');
+            updateControls();
+        }
+    }
+
+    confirm.addEventListener('click', async () => {
+        if (!confirmation || changing) return;
+        const { record, row } = confirmation;
+        changing = true;
+        confirmError.hidden = true;
+        updateControls();
+        try {
+            const data = await post('unsubscribe', { subscription: record.subscription });
+            if (dialog.open) dialog.close();
+            if (data.state === 'removing') {
+                if (row.isConnected) renderRowState(row, data);
+                announce('Stopping subscription. Refresh the list to check again.');
+            } else {
+                announce(data.same_season ? 'Unsubscribed. Another subscription still monitors this season.'
+                    : 'Unsubscribed. Downloaded episodes and watch progress are kept.');
+                await loadList(1, true);
+                refresh.focus();
+            }
+        } catch (error) {
+            if (dialog.open) {
+                confirmErrorText.textContent = error.message;
+                confirmError.hidden = false;
+            } else {
+                announce(error.message, true);
+            }
+        } finally {
+            changing = false;
+            updateControls();
+        }
+    });
+
+    dialog.addEventListener('close', () => {
+        if (confirmation?.stop.isConnected) confirmation.stop.focus();
+        confirmation = undefined;
+    });
+    document.addEventListener('anibase:downloads-state', event => {
+        if (setupState === event.detail) return;
+        setupState = event.detail;
+        updateControls();
+        loadList();
+    });
+    refresh.addEventListener('click', () => loadList());
+    more.addEventListener('click', () => { if (nextPage) loadList(nextPage); });
+    loadList();
+})();

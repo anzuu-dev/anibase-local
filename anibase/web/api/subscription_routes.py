@@ -22,7 +22,9 @@ from anibase.web.helpers import (
     json_error,
     require_action_token,
 )
-from anibase.web.subscription_detail import read_choice, read_detail, sign_choice
+from anibase.web.subscription_detail import (
+    read_choice, read_detail, read_saved_subscription, sign_choice, sign_saved_subscription,
+)
 
 
 @host_only
@@ -31,7 +33,7 @@ def api_subscription_status():
     body, error_response = get_json_body()
     if body is None:
         return error_response
-    if "detail" in body:
+    if "detail" in body or "subscription" in body:
         return _detail_operation("status", body)
     bundle_error = _require_companion_bundle()
     if bundle_error:
@@ -42,6 +44,36 @@ def api_subscription_status():
     else:
         sonarr = sonarr_status(check_rss=setup["state"] == "configured")
     return jsonify(ok=True, sonarr=sonarr, setup=setup)
+
+
+@host_only
+@require_action_token
+def api_subscription_list():
+    body, error_response = get_json_body()
+    if body is None:
+        return error_response
+    page = body.get("page", 1)
+    if type(page) is not int or not 1 <= page <= 10_000:
+        return json_error("invalid_subscription_page", "Choose a valid subscriptions page.", 400)
+    try:
+        links = subscriptions.saved_links()
+    except subscriptions.SubscriptionError as error:
+        return json_error("subscription_storage_error", str(error), 503)
+    start, end = (page - 1) * 30, page * 30
+    rows = [{"title": link["title"], "season": link["season"], "state": link["phase"],
+             "subscription": sign_saved_subscription(subscriptions.link_reference(link)),
+             "detail_url": _saved_detail_url(link["keys"])} for link in links[start:end]]
+    return jsonify(ok=True, subscriptions=rows, next_page=page + 1 if end < len(links) else None,
+                   setup_state=configuration_status()["state"])
+
+
+def _saved_detail_url(keys):
+    for provider in ("anilist", "mal"):
+        for key in keys:
+            name, _, value = key.partition(":")
+            if name == provider and value.isascii() and value.isdecimal() and 0 < len(value) <= 10 and int(value):
+                return url_for("external_anime_detail", **{f"{provider}_id": int(value)})
+    return None
 
 
 @host_only
@@ -125,6 +157,8 @@ def _detail_operation(operation, body):
     if bundle_error:
         return bundle_error
     try:
+        if "subscription" in body:
+            return _saved_operation(operation, body)
         token = body.get("detail")
         if not isinstance(token, str) or len(token) > 4096:
             raise ValueError("Invalid detail context")
@@ -155,15 +189,11 @@ def _detail_operation(operation, body):
                     setup=setup, library_paths=get_settings_library_paths(load_settings()),
                 )
             result = subscriptions.status(source, include_import=include_import)
-            imported = result.get("import_status")
-            if imported:
-                available = imported if imported["state"] == "available" else imported.get("latest_available")
-                if available:
-                    available["play_url"] = url_for("player", anime_name=available.pop("anime_name"),
-                                                    episode=available.pop("episode_path"),
-                                                    file_id=available.pop("file_id"))
+            _add_play_url(result)
         return jsonify(ok=True, **result)
     except (BadData, ValueError):
+        if "subscription" in body:
+            return json_error("invalid_saved_subscription", "Refresh the subscriptions list and try again.", 400)
         return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)
     except SubscriptionReadBusy as error:
         return json_error("subscription_read_busy", str(error), 409)
@@ -173,6 +203,31 @@ def _detail_operation(operation, body):
         return json_error(error.code, str(error), 503)
     except OSError:
         return json_error("subscription_storage_error", "Could not access the subscription folders or saved links.", 503)
+
+
+def _add_play_url(result):
+    imported = result.get("import_status")
+    if not imported:
+        return
+    available = imported if imported["state"] == "available" else imported.get("latest_available")
+    if available:
+        available["play_url"] = url_for("player", anime_name=available.pop("anime_name"),
+                                        episode=available.pop("episode_path"), file_id=available.pop("file_id"))
+
+
+def _saved_operation(operation, body):
+    if "detail" in body or operation not in ("status", "unsubscribe"):
+        raise ValueError("Expected a saved subscription")
+    reference = read_saved_subscription(body["subscription"])
+    if operation == "unsubscribe":
+        result = subscriptions.unsubscribe_saved(reference)
+    else:
+        setup_state = configuration_status()["state"]
+        if setup_state != "configured":
+            return jsonify(ok=True, state="disabled", setup_state=setup_state)
+        result = subscriptions.saved_status(reference)
+        _add_play_url(result)
+    return jsonify(ok=True, **result)
 
 
 @host_only

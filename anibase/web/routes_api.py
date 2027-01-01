@@ -315,6 +315,7 @@ from anibase.web.api.desktop_tracker_routes import (
 from anibase.web.api.subscription_routes import (
     api_subscription_disable,
     api_subscription_enable,
+    api_subscription_list,
     api_subscription_lookup,
     api_subscription_preflight,
     api_subscription_status,
@@ -327,6 +328,7 @@ def register_api_routes(app):
     """Register all API, streaming, and RPC endpoints on the Flask application."""
     app.add_url_rule("/setup/sync", endpoint="setup_sync", view_func=setup_sync, methods=["GET", "POST"])
     app.add_url_rule("/api/subscriptions/status", view_func=api_subscription_status, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/list", view_func=api_subscription_list, methods=["POST"])
     app.add_url_rule("/api/subscriptions/preflight", view_func=api_subscription_preflight, methods=["POST"])
     app.add_url_rule("/api/subscriptions/enable", view_func=api_subscription_enable, methods=["POST"])
     app.add_url_rule("/api/subscriptions/retry", endpoint="api_subscription_retry",

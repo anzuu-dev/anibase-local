@@ -13,7 +13,7 @@ from pathlib import Path
 
 import requests
 
-from anibase.utils import is_shutdown_requested
+from anibase.utils import is_shutdown_requested, wait_for_shutdown
 
 CATEGORY = "anibase"
 USERNAME = "anibase"
@@ -21,6 +21,10 @@ _MAX_BYTES = 256 * 1024
 
 
 class QBittorrentSetupError(Exception):
+    pass
+
+
+class QBittorrentUnreachable(QBittorrentSetupError):
     pass
 
 
@@ -52,7 +56,7 @@ def _request(session, origin, method, path, deadline, *, fields=None):
                 body.extend(chunk)
             return bytes(body)
     except requests.RequestException:
-        raise QBittorrentSetupError("The managed qBittorrent WebUI is unreachable.") from None
+        raise QBittorrentUnreachable("The managed qBittorrent WebUI is unreachable.") from None
 
 
 def _object(body):
@@ -66,16 +70,22 @@ def _object(body):
 
 
 @contextmanager
-def _authenticated_api(port, password, deadline):
+def _authenticated_api(port, password, deadline, *, wait_for_startup=False):
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Invalid managed qBittorrent port")
     origin = f"http://127.0.0.1:{port}"
     with requests.Session() as session:
         session.trust_env = False
         session.headers.update({"Origin": origin, "Referer": origin + "/"})
-        logged_in = _request(session, origin, "POST", "auth/login", deadline, fields={
-            "username": USERNAME, "password": password,
-        })
+        credentials = {"username": USERNAME, "password": password}
+        login_deadline = min(deadline, time.monotonic() + 10) if wait_for_startup else deadline
+        while True:
+            try:
+                logged_in = _request(session, origin, "POST", "auth/login", login_deadline, fields=credentials)
+                break
+            except QBittorrentUnreachable:
+                if not wait_for_startup or time.monotonic() >= login_deadline or wait_for_shutdown(0.25):
+                    raise
         if logged_in.strip() not in (b"", b"Ok.") or not session.cookies:
             raise QBittorrentSetupError("qBittorrent rejected the managed login.")
         if not _request(session, origin, "GET", "app/version", deadline).strip().startswith(b"v5."):
@@ -105,7 +115,7 @@ def configure_qbittorrent(port: int, password: str, work: Path, deadline: float)
         "upnp": False,
         "web_ui_upnp": False,
     }
-    with _authenticated_api(port, password, deadline) as (call, current):
+    with _authenticated_api(port, password, deadline, wait_for_startup=True) as (call, current):
         def read(path):
             return _object(call(path))
 

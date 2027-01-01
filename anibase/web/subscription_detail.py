@@ -49,6 +49,16 @@ def read_detail(token):
     return _signer.loads(token, salt="subscription-detail", max_age=43200)
 
 
+def sign_saved_subscription(reference):
+    return _signer.dumps(reference, salt="saved-subscription")
+
+
+def read_saved_subscription(token):
+    if not isinstance(token, str) or len(token) > 4096:
+        raise ValueError("Invalid saved subscription")
+    return _signer.loads(token, salt="saved-subscription", max_age=43200)
+
+
 def sign_choice(source, tvdb_id, seasons, revision):
     return _signer.dumps({"keys": source["keys"], "tvdb_id": tvdb_id, "seasons": seasons, "revision": revision},
                          salt="subscription-choice")

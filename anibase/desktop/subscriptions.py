@@ -103,6 +103,23 @@ def _show(link, state=None, **extra):
             "season": link["season"], **extra}
 
 
+def link_reference(link):
+    return {**{name: link[name] for name in ("keys", "tvdb_id", "season")}, "since": link.get("since")}
+
+
+def saved_links():
+    links = _read(companions.profile_path(get_user_data_dir()))
+    return sorted((link for link in links if link["phase"] != "inactive"),
+                  key=lambda link: (link["title"].casefold(), link["season"], link["tvdb_id"]))
+
+
+def _saved_link(links, reference):
+    matches = [link for link in links if link_reference(link) == reference]
+    if len(matches) != 1:
+        raise SubscriptionError("The saved subscription changed. Refresh the list and try again.")
+    return matches[0]
+
+
 def _other_seasons(links, link):
     return {row["season"] for row in links if row is not link and row["tvdb_id"] == link["tvdb_id"]
             and row["phase"] == "active"}
@@ -453,12 +470,20 @@ def _import_status(call, link, series_id, library_path):
 
 
 def status(source, *, include_import=False):
+    return _status_for(lambda links: _link_for(links, source), include_import)
+
+
+def saved_status(reference):
+    return _status_for(lambda links: _saved_link(links, reference), True)
+
+
+def _status_for(select, include_import):
     profile = companions.profile_path(get_user_data_dir())
-    link = _link_for(_read(profile), source)
+    link = select(_read(profile))
     if not link or link["phase"] != "active":
         return _show(link) if link else {"state": "idle"}
     with subscription_read() as (current, config, connection):
-        link = _link_for(_read(current), source)
+        link = select(_read(current))
         if not link or link["phase"] != "active":
             return _show(link) if link else {"state": "idle"}
         with series_api(*connection) as call:
@@ -594,9 +619,17 @@ def subscribe(source, choice):
 
 
 def unsubscribe(source):
+    return _unsubscribe(lambda links: _link_for(links, source))
+
+
+def unsubscribe_saved(reference):
+    return _unsubscribe(lambda links: _saved_link(links, reference))
+
+
+def _unsubscribe(select):
     with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
         links = _read(profile)
-        link = _link_for(links, source)
+        link = select(links)
         if not link or link["phase"] == "inactive":
             return _show(link) if link else {"state": "idle"}
         if any(row is not link and row["tvdb_id"] == link["tvdb_id"] and row["phase"] in ("adding", "removing")
