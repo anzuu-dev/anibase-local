@@ -60,7 +60,11 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 Each Linux and Windows release includes Sonarr and qBittorrent. Both services stay off until you enable Automatic Downloads. You can use the library, player, Auto Import, schedule and MyAnimeList sync independently.
 
-On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Choose a library folder, a separate working folder and one public HTTPS torrent RSS feed you are authorized to use. Review the BitTorrent notice before enabling downloads. Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
+On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Choose a library folder and a separate working folder. Under **Custom RSS Feed**, enter a public HTTPS torrent feed you are authorized to use. Review the BitTorrent notice before enabling downloads.
+
+The same feed serves all subscriptions. AniBase keeps your existing URL and shows source problems reported by Sonarr in Settings. Custom RSS is currently the only option. [Source testing](docs/m15-1-batch-b-rss.md) has yet to identify a provider suitable for a built-in preset.
+
+Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
 
 The subscription workflow was verified on Linux with synthetic media. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
 

@@ -381,6 +381,7 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/external-anime.js', v='3') }}" defer></script>
 {% if subscription_detail %}
-<script src="{{ url_for('static', filename='js/subscriptions.js', v='4') }}" defer></script>
+<script src="{{ url_for('static', filename='js/rss-sources.js', v='1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/subscriptions.js', v='5') }}" defer></script>
 {% endif %}
 {% endblock %}

@@ -3,7 +3,7 @@
 from flask import jsonify, url_for
 from itsdangerous import BadData
 
-from anibase.desktop import subscriptions
+from anibase.desktop import rss_sources, subscriptions
 from anibase.desktop.companions import companion_bundle, sonarr_status
 from anibase.desktop.download_configuration import (
     DownloadConfigurationError,
@@ -35,7 +35,10 @@ def api_subscription_status():
     if bundle_error:
         return bundle_error
     setup = configuration_status()
-    sonarr = {"state": "checking"} if setup["state"] in ("setting_up", "pausing") else sonarr_status()
+    if setup["state"] in ("setting_up", "pausing"):
+        sonarr = {"state": "checking"}
+    else:
+        sonarr = sonarr_status(check_rss=setup["state"] == "configured")
     return jsonify(ok=True, sonarr=sonarr, setup=setup)
 
 
@@ -76,10 +79,15 @@ def api_subscription_enable():
         return bundle_error
     if body.get("legal_notice_accepted") is not True:
         return json_error("acceptance_required", "Confirm the qBittorrent and BitTorrent notice to continue.", 400)
-    fields = ("library_path", "working_path", "rss_url")
+    fields = ("library_path", "working_path")
     if any(not isinstance(body.get(field), str) or not body[field].strip() for field in fields):
         return json_error("invalid_download_settings", "Choose a library folder, working folder, and RSS feed.", 400)
-    if not request_setup({field: body[field].strip() for field in fields}):
+    try:
+        options = rss_sources.selection(body)
+    except rss_sources.SourceError as error:
+        return json_error("invalid_rss_source", str(error), 400)
+    options.update({field: body[field].strip() for field in fields})
+    if not request_setup(options):
         return json_error("setup_busy", "Automatic Downloads setup is busy. Check its status and try again.", 409)
     return jsonify(ok=True, state="setting_up"), 202
 

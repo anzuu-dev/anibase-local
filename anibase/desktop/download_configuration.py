@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from anibase import constants
 from anibase.background import start_background_job
-from anibase.desktop import companions
+from anibase.desktop import companions, rss_sources
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
 from anibase.integrations.qbittorrent import (
     CATEGORY,
@@ -86,10 +86,16 @@ def configuration_status():
         else:
             state = "incomplete"
     options = saved.get("options", {})
+    inputs = {key: options[key] for key in ("library_path", "working_path") if isinstance(options.get(key), str)}
+    if custom := rss_sources.custom_url(options):
+        inputs["rss_url"] = custom
+    rss = rss_sources.describe(options)
+    if rss["unavailable"] and state not in ("setting_up", "pausing"):
+        state = "error"
+        progress["message"] = "The saved RSS source is unavailable. Choose another source."
     return {
         "state": state, "message": progress["message"], "enabled": enabled,
-        "options": {key: options[key] for key in ("library_path", "working_path", "rss_url")
-                    if isinstance(options.get(key), str)},
+        "options": inputs, "rss": rss,
     }
 
 
@@ -130,6 +136,8 @@ def validate_saved_storage(profile):
     saved = _read_state(profile)
     if saved:
         options = saved["options"]
+        if rss_sources.describe(options)["unavailable"]:
+            raise companions.CompanionSetupError("The saved RSS source is unavailable. Choose another source.")
         try:
             inspect_download_paths(load_settings(), options.get("library_path"), options.get("working_path"))
         except DownloadPathError as error:
@@ -232,13 +240,32 @@ def _verified_feed(value):
         value = value.strip()
         try:
             url = urlsplit(value)
+            if url.port == 0 or "\\" in value or any(c.isspace() for c in value):
+                url = None
         except ValueError:
             url = None
-        if url and url.scheme == "https" and not url.fragment and not url.username and not url.password:
+        if (url and url.scheme == "https" and not url.fragment and url.username is None
+                and url.password is None and validate_external_provider_url(value, resolve_dns=False)[0]):
             valid, clean, _ = validate_external_provider_url(value)
+            if not valid and not wait_for_shutdown(1):
+                valid, clean, _ = validate_external_provider_url(value)
             if valid:
                 return clean
     raise DownloadConfigurationError("Enter a public HTTPS torrent RSS feed without embedded credentials.")
+
+
+def _next_source(candidates):
+    for candidate in candidates:
+        if is_shutdown_requested():
+            raise DownloadConfigurationError("Automatic Downloads setup was interrupted.")
+        try:
+            url = _verified_feed(candidate.url)
+        except DownloadConfigurationError:
+            if candidate.key == rss_sources.CUSTOM:
+                raise
+            continue
+        return rss_sources.Source(candidate.key, candidate.label, url)
+    raise rss_sources.SourceError("No selected RSS source is available. Check your connection or use Custom RSS.")
 
 
 def _prepare_work_tree(work):
@@ -262,12 +289,13 @@ def _wait_for_sonarr(port, key, profile, deadline):
     raise DownloadConfigurationError("The managed Sonarr service did not become ready.")
 
 
-def _prepare_configuration(profile, options, rss_url):
+def _prepare_configuration(profile, options, source):
     with constants.SETTINGS_LOCK:
         folders = inspect_download_paths(load_settings(), options.get("library_path"), options.get("working_path"))
         saved = _read_state(profile)
         desired = {
-            "library_path": folders["library_path"], "working_path": folders["working_path"], "rss_url": rss_url,
+            "library_path": folders["library_path"], "working_path": folders["working_path"],
+            **rss_sources.saved_options(source, options, saved.get("options", {})),
         }
         previous_work = saved.get("options", {}).get("working_path")
         managed_work_confirmed = saved.get("configured") or saved.get("resources", {}).get("working_folder")
@@ -288,11 +316,16 @@ def _prepare_configuration(profile, options, rss_url):
 def _configure(options):
     try:
         _set_progress("setting_up", "Checking folders and the RSS address…")
-        rss_url = _verified_feed(options.get("rss_url"))
         profile = companions.claim_setup_profile()
         if profile is None:
             raise DownloadConfigurationError("The Automatic Downloads tools are missing. Reinstall AniBase.")
-        folders, work, state = _prepare_configuration(profile, options, rss_url)
+        previous = _read_state(profile)
+        was_enabled = (profile / "enabled.json").is_file()
+        old_options = previous.get("options", {})
+        candidates = iter(rss_sources.candidates(options, old_options))
+
+        source = _next_source(candidates)
+        folders, work, state = _prepare_configuration(profile, options, source)
         if is_shutdown_requested() or not companions.activate(legal_notice_accepted=True):
             raise DownloadConfigurationError("Could not start the managed download services.")
         sonarr_profile, sonarr_port, key, qbit_port, password = companions.setup_connection()
@@ -308,17 +341,38 @@ def _configure(options):
             state["resources"][name] = identifier
             _write_state(profile, state)
 
-        configure_sonarr(
-            sonarr_port, key, sonarr_profile, folders, rss_url, qbit_port, USERNAME,
-            password, CATEGORY, deadline, record_progress,
-        )
+        def fallback():
+            alternate = _next_source(candidates)
+            _set_progress("setting_up", f"Testing {alternate.label}…")
+            state["options"].update(rss_sources.saved_options(alternate, options, old_options))
+            state["revision"] = previous.get("revision", 0) + int(state["options"] != old_options)
+            _write_state(profile, state)
+            return alternate.url
+
+        try:
+            configure_sonarr(
+                sonarr_port, key, sonarr_profile, folders, source.url, qbit_port, USERNAME,
+                password, CATEGORY, deadline, record_progress,
+                next_feed=fallback if options.get("rss_source") == rss_sources.AUTO else None,
+            )
+        except (SonarrDiagnosticError, rss_sources.SourceError) as error:
+            # Restore only on a definitive feed rejection, never an uncertain write.
+            rejected = isinstance(error, rss_sources.SourceError) or error.code == "sonarr_rss_rejected"
+            if (rejected and previous.get("configured")
+                    and all(old_options.get(k) == folders[k] for k in ("library_path", "working_path"))):
+                if not was_enabled or rss_sources.describe(old_options)["unavailable"]:
+                    companions.deactivate()
+                _write_state(profile, previous)
+                _set_progress("idle", "The RSS source was rejected. Your previous configuration was kept.")
+                return
+            raise
         if is_shutdown_requested() or not companions.companions_running():
             raise DownloadConfigurationError("Setup was interrupted. Start the managed services and retry.")
         state["configured"] = True
         state["release_profile_revision"] = RELEASE_PROFILE_REVISION
         _write_state(profile, state)
         _set_progress("configured")
-    except (DownloadConfigurationError, DownloadPathError, companions.CompanionSetupError,
+    except (rss_sources.SourceError, DownloadConfigurationError, DownloadPathError, companions.CompanionSetupError,
             QBittorrentSetupError, SonarrDiagnosticError) as error:
         _set_progress("error", str(error))
     except Exception:

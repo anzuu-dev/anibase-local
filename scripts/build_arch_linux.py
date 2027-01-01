@@ -52,7 +52,7 @@ REQUIRED_ASSETS = (
     'templates/movies.html', 'templates/schedule.html', 'templates/settings.html',
     'templates/studio.html', 'templates/seiyuu.html', 'templates/mal_profile.html',
     'templates/external_anime.html', 'templates/external_anime_error.html',
-    'templates/_anime_subscription.html', 'static/css/subscriptions.css', 'static/js/subscriptions.js',
+    'templates/_anime_subscription.html', 'static/css/subscriptions.css', 'static/js/subscriptions.js', 'static/js/rss-sources.js',
     'templates/_app_icons.html', 'templates/_brand.html',
     'templates/project-overview.html', 'templates/_topbar_notifications.html',
     'templates/setup.html', 'templates/setup_loading.html', 'templates/_spotlight.html', 'templates/anime_not_found.html',

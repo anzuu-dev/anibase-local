@@ -62,6 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const busy = setupState === 'setting_up' || setupState === 'pausing';
                 if (!initialized) {
                     initialized = true;
+                    window.AniBaseRssSources.init(form, setup);
                     for (const [name, value] of Object.entries(setup.options)) {
                         const input = form.elements.namedItem(name);
                         if (input && !input.value) input.value = value;
@@ -86,10 +87,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 };
                 let text = setup.message || messages[setupState] || 'Setup could not be completed.';
                 let error = setupState === 'error';
-                if (setupState === 'configured' && sonarr.state === 'connected') {
-                    error = sonarr.health.error > 0;
-                    text = error ? 'Configuration saved. Sonarr reports an error. Retry setup to check the services.'
-                        : 'Automatic Downloads is ready.';
+                if (setupState === 'configured' && setup.message) {
+                    error = true;
+                } else if (setupState === 'configured' && sonarr.state === 'connected') {
+                    const feed = setup.rss?.active || 'RSS';
+                    if (sonarr.rss_state === 'missing') {
+                        text = 'Sonarr has no matching RSS source. Apply your configuration again.';
+                        error = true;
+                    } else if (sonarr.rss_state === 'warning') {
+                        text = `${feed} has a problem. Sonarr will retry automatically.`;
+                        error = true;
+                    } else {
+                        error = sonarr.health.error > 0;
+                        text = error ? 'Configuration saved. Sonarr reports an error. Retry setup to check the services.'
+                            : `Automatic Downloads is ready. Using ${feed}.`;
+                    }
                 } else if (setupState === 'configured' && sonarr.state === 'unavailable') {
                     text = sonarr.message || 'The managed Sonarr service is unavailable.';
                     error = true;
@@ -119,8 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         form.addEventListener('submit', (event) => {
             event.preventDefault();
-            const payload = Object.fromEntries(new FormData(form));
-            payload.legal_notice_accepted = form.elements.legal_notice_accepted.checked;
+            const payload = window.AniBaseRssSources.payload(form);
             const url = ['error', 'incomplete'].includes(setupState) ? form.dataset.retryUrl : form.dataset.enableUrl;
             change(url, payload, 'Setting up downloads…');
         });

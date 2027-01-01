@@ -90,7 +90,7 @@ def _read_api_key(path):
     return key
 
 
-def sonarr_status():
+def sonarr_status(*, check_rss=False):
     """Inspect the owned, enabled process without starting it or changing its profile."""
     with _LOCK:
         try:
@@ -111,7 +111,7 @@ def sonarr_status():
     if not _SONARR_PROBE_LOCK.acquire(blocking=False):
         return {"state": "checking"}
     try:
-        diagnostics = probe_sonarr(_PORTS["sonarr"], key, profile / "sonarr")
+        diagnostics = probe_sonarr(_PORTS["sonarr"], key, profile / "sonarr", check_rss=check_rss)
     except SonarrDiagnosticError as error:
         diagnostics = {"error": error.code, "message": str(error)}
     finally:

@@ -31,9 +31,14 @@
             <button type="button" class="subscription-secondary" data-subscription-browse>Browse</button>
         </div>
         <small>Use an existing folder outside your library and Auto Import folders.</small>
-        <label for="subscriptionFeed">Torrent RSS feed</label>
-        <input id="subscriptionFeed" name="rss_url" type="url" autocomplete="off" maxlength="2048" required>
-        <small>Use a public HTTPS feed you have permission to use.</small>
+        <label for="subscriptionRssSource" data-rss-selector hidden>Release source</label>
+        <select id="subscriptionRssSource" name="rss_source" data-rss-selector hidden required>
+            <option value="custom">Custom RSS</option>
+        </select>
+        <small data-rss-selector hidden>Automatic can try another listed source during setup.</small>
+        <label for="subscriptionFeed" data-rss-custom>Custom RSS feed</label>
+        <input id="subscriptionFeed" name="rss_url" type="url" autocomplete="off" maxlength="2048" data-rss-custom required>
+        <small data-rss-custom>Use a public HTTPS torrent feed you have permission to use.</small>
         <label class="subscription-consent">
             <input name="legal_notice_accepted" type="checkbox" required>
             <span>I understand that BitTorrent can upload to peers while downloading.</span>

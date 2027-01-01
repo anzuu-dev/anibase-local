@@ -2100,10 +2100,21 @@
                             </div>
                         </div>
                     </div>
-                    <div class="settings-row">
+                    <div class="settings-row" data-rss-selector hidden>
                         <div class="settings-row-meta">
-                            <label class="settings-label" for="completeRssUrl">Torrent RSS Feed</label>
-                            <p class="settings-helper">Use a public HTTPS feed you are allowed to use.</p>
+                            <label class="settings-label" for="downloadRssSource">Release Source</label>
+                            <p class="settings-helper">Automatic can try another listed source during setup.</p>
+                        </div>
+                        <div class="settings-row-control">
+                            <select id="downloadRssSource" name="rss_source" class="settings-input" required>
+                                <option value="custom">Custom RSS</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="settings-row" data-rss-custom>
+                        <div class="settings-row-meta">
+                            <label class="settings-label" for="completeRssUrl">Custom RSS Feed</label>
+                            <p class="settings-helper">Use a public HTTPS torrent feed you have permission to use.</p>
                         </div>
                         <div class="settings-row-control">
                             <input id="completeRssUrl" name="rss_url" class="settings-input" type="url"
@@ -2153,5 +2164,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v='40') }}" defer></script>
+<script src="{{ url_for('static', filename='js/rss-sources.js', v='1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v='41') }}" defer></script>
 {% endblock %}

@@ -21,6 +21,7 @@
     let poll;
     let setupInitialized = false;
     let setupState = '';
+    let syncSource;
 
     async function post(action, payload = {}) {
         const response = await fetch(root.dataset[action + 'Url'], {
@@ -54,11 +55,11 @@
             setupInitialized = true;
             setup.elements.library_path.replaceChildren(new Option('Choose a library folder', ''),
                 ...paths.map(path => new Option(path, path)));
-            const { library_path: library, working_path: working, rss_url: feed } = configuration.options;
+            const { library_path: library, working_path: working } = configuration.options;
             const selectedPath = paths.includes(library) ? library : paths.length === 1 ? paths[0] : '';
             setup.elements.library_path.value = selectedPath;
             setup.elements.working_path.value = working || '';
-            setup.elements.rss_url.value = feed || '';
+            syncSource = window.AniBaseRssSources.init(setup, configuration);
             setup.elements.legal_notice_accepted.checked = configuration.enabled;
         }
         settings.hidden = paths.length > 0;
@@ -202,6 +203,7 @@
         } finally {
             dialog.removeAttribute('aria-busy');
             controls.forEach(control => { control.disabled = false; });
+            syncSource?.();
             if (!choice.hidden) choice.elements.series.focus();
             else if (!search.hidden && candidates.length === 0) search.elements.query.focus();
             busy = false;
@@ -222,8 +224,7 @@
     });
     setup.addEventListener('submit', event => {
         event.preventDefault();
-        const payload = Object.fromEntries(new FormData(setup));
-        payload.legal_notice_accepted = setup.elements.legal_notice_accepted.checked;
+        const payload = window.AniBaseRssSources.payload(setup);
         run(async () => {
             const action = ['error', 'incomplete'].includes(setupState) ? 'retry' : 'enable';
             await post(action, payload);

@@ -29,6 +29,13 @@ Pengguna **AniBase** memilih folder library, folder kerja terpisah, dan satu fee
 
 **[M15.1 Batch B — hasil validasi RSS](m15-1-batch-b-rss.md).** Belum ada preset yang lolos. Untuk pekan 25–31 Desember 2026, Sonarr mengenali 5 dari 13 episode uji pada judul asli. Eksperimen alias offline mengenali 11. Custom RSS tetap tersedia.
 
+**M15.1 Batch C — pengelolaan sumber RSS, 1 Januari 2027.** Subscribe dan Settings memakai [daftar sumber yang sama](../anibase/desktop/rss_sources.py). Daftar preset masih kosong. Pengguna cukup mengisi **Custom RSS Feed** sekali untuk semua langganan. Profil lama tetap memakai URL yang tersimpan.
+
+- Setelah ada sumber yang lolos validasi Batch B, kedua formulir akan menawarkan **Automatic**, nama tiap penyedia, dan **Custom RSS**. URL preset ditentukan server. Saat pengguna memilih penyedia tertentu atau Custom RSS, AniBase hanya mencoba sumber itu.
+- Saat setup **Automatic**, AniBase mendahulukan preset aktif yang masih terdaftar. Bila alamat gagal divalidasi atau Sonarr menolak konfigurasi indexer dengan HTTP 400, AniBase dapat mencoba preset berikutnya. Kegagalan DNS dan koneksi saat membaca konfigurasi indexer lokal mendapat satu percobaan ulang setelah satu detik. Respons HTTP 429 dari API Sonarr atau hasil penulisan yang tidak pasti menghentikan setup. Jika semua pilihan ditolak, konfigurasi lama yang sudah berhasil dipertahankan selama folder tetap sama.
+- Sonarr menangani polling setelah aktivasi. Settings membaca daftar indexer dan laporan kesehatan Sonarr melalui loopback. Peringatan ditampilkan tanpa meneruskan isi diagnostik mentah. Status siap menunjukkan konfigurasi layanan. Ketersediaan episode, kecocokan judul dan bahasa subtitle tetap bergantung pada rilis.
+- Uji Linux terisolasi dengan Sonarr `4.0.20.3014` dan salinan RSS lokal berhasil beralih dari feed yang ditolak ke feed yang diterima. Percobaan ulang mempertahankan ID indexer. Saat penggantian ditolak, satu indexer lama tetap aktif. Pengujian ini tidak mengunduh media. Jalankan tes regresi dengan `python -m unittest tests.test_rss_sources tests.test_sonarr tests.test_sonarr_subscriptions`.
+
 **Pada studi Batch A**, SubsPlease menjadi kandidat melalui Torrent RSS Feed bawaan Sonarr. Shana Project gagal dalam pengujian ukuran konten. Setup saat ini menerima satu feed HTTPS yang diisi pengguna. Penerimaan preset untuk distribusi masih terbuka.
 
 | Kandidat | Akses dan kemampuan | Keputusan M15 |

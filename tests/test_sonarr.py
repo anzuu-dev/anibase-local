@@ -289,7 +289,8 @@ class DownloadSetupTests(unittest.TestCase):
         options = {"library_path": str(self.library.resolve()), "working_path": str(self.working.resolve()),
                    "rss_url": "https://example.com/feed"}
 
-        def provision(*args):
+        def provision(*args, next_feed=None):
+            self.assertIsNone(next_feed)
             progress = args[-1]
             progress("root_folder_id", 7)
             if sonarr.call_count == 1:

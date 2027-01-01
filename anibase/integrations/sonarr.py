@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from anibase.utils import is_shutdown_requested
+from anibase.utils import is_shutdown_requested, wait_for_shutdown
 
 _MAX_RESPONSE_BYTES = 256 * 1024
 _TIMEOUT = (1, 3)
@@ -65,6 +65,9 @@ def _exchange(session, url, *, method="GET", data=None, deadline=None, expect_js
         with response:
             if response.status_code in (401, 403):
                 raise SonarrDiagnosticError("sonarr_auth_failed")
+            if (response.status_code == 400 and method in ("POST", "PUT")
+                    and re.search(r"/api/v3/indexer(?:/test|/\d+)?$", url)):
+                raise SonarrDiagnosticError("sonarr_rss_rejected")
             if not 200 <= response.status_code < 300:
                 raise SonarrDiagnosticError("sonarr_api_error")
             if not expect_json:
@@ -127,13 +130,28 @@ def _health_counts(checks):
     return health
 
 
-def probe_sonarr(port: int, api_key: str, profile: Path) -> dict:
+def _rss_health(indexers, checks):
+    """Use Sonarr's local diagnostics without polling the external feed again."""
+    enabled = [item for item in _records(indexers) if item.get("enableRss")]
+    if (len(enabled) != 1 or enabled[0].get("implementation") != "TorrentRssIndexer"
+            or not _managed_record(enabled, "AniBase RSS")):
+        return "missing"
+    if any(check.get("type") in ("warning", "error") and
+           "indexer" in str(check.get("source", "")).lower() for check in checks):
+        return "warning"
+    return "configured"
+
+
+def probe_sonarr(port: int, api_key: str, profile: Path, *, check_rss=False) -> dict:
     """Verify Sonarr v4 and its app data directory before reading health checks."""
     origin = _origin(port)
     with _session(api_key) as session:
         version = _verify_identity(_exchange(session, f"{origin}/system/status"), profile)
-        health = _health_counts(_exchange(session, f"{origin}/health"))
-        return {"version": version, "health": health}
+        checks = _exchange(session, f"{origin}/health")
+        result = {"version": version, "health": _health_counts(checks)}
+        if check_rss:
+            result["rss_state"] = _rss_health(_exchange(session, f"{origin}/indexer"), checks)
+        return result
 
 
 @contextmanager
@@ -231,8 +249,14 @@ def _configuration_api(port, api_key, deadline):
     origin = _origin(port)
     with _session(api_key) as session:
         def call(path, *, method="GET", data=None, expect_json=True):
-            return _exchange(session, f"{origin}/{path}", method=method, data=data, deadline=deadline,
-                             expect_json=expect_json)
+            try:
+                return _exchange(session, f"{origin}/{path}", method=method, data=data, deadline=deadline,
+                                 expect_json=expect_json)
+            except SonarrDiagnosticError as error:
+                if (error.code != "sonarr_unreachable" or method != "GET" or not path.startswith("indexer")
+                        or deadline - time.monotonic() <= 2 or wait_for_shutdown(1)):
+                    raise
+                return _exchange(session, f"{origin}/{path}", deadline=deadline)
 
         def upsert(path, payload, current):
             if current is None:
@@ -308,7 +332,7 @@ def update_release_profile(port, api_key, profile, profile_id, deadline):
 
 
 def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_username,
-                     qbit_password, category, deadline, record_progress):
+                     qbit_password, category, deadline, record_progress, *, next_feed=None):
     """Reconcile owned entries. An uncertain write is discovered by the next attempt."""
     with _configuration_api(port, api_key, deadline) as (call, upsert):
         version = _verify_identity(call("system/status"), profile)
@@ -346,22 +370,30 @@ def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_u
         client_id = upsert("downloadclient", client, current)
         record_progress("download_client_id", client_id)
 
-        rss = _provider_payload(call("indexer/schema"), "TorrentRssIndexer", {
-            "baseUrl": rss_url, "allowZeroSize": False,
-        }, name="AniBase RSS", enableRss=True, enableAutomaticSearch=False,
-            enableInteractiveSearch=False, downloadClientId=client_id, priority=25)
-        indexers = _records(call("indexer"))
-        current = _managed_record(indexers, rss["name"])
-        if any(item.get("enableRss") and item is not current for item in indexers):
-            raise SonarrDiagnosticError("sonarr_setup_conflict")
-        try:
-            indexer_id = upsert("indexer", rss, current)
-        except SonarrDiagnosticError as error:
-            if error.code == "sonarr_api_error":
-                raise SonarrDiagnosticError("sonarr_rss_rejected") from None
-            raise
+        indexer_id = _configure_rss(call, upsert, client_id, rss_url, next_feed)
         record_progress("indexer_id", indexer_id)
         return {"version": version, "health": _health_counts(call("health"))}
+
+
+def _configure_rss(call, upsert, client_id, url, next_feed=None):
+    schema = call("indexer/schema")
+    indexers = _records(call("indexer"))
+    current = _managed_record(indexers, "AniBase RSS")
+    if any(item.get("enableRss") and item is not current for item in indexers):
+        raise SonarrDiagnosticError("sonarr_setup_conflict")
+    while True:
+        rss = _provider_payload(schema, "TorrentRssIndexer", {
+            "baseUrl": url, "allowZeroSize": False,
+        }, name="AniBase RSS", enableRss=True, enableAutomaticSearch=False,
+            enableInteractiveSearch=False, downloadClientId=client_id, priority=25)
+        try:
+            return upsert("indexer", rss, current)
+        except SonarrDiagnosticError as error:
+            # Only an explicit rejection permits another source. A timeout may
+            # mean Sonarr accepted the write and only the response was lost.
+            if error.code != "sonarr_rss_rejected" or next_feed is None:
+                raise
+            url = next_feed()
 
 
 def _configuration_matches(current, payload):
