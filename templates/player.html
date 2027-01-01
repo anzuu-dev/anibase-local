@@ -130,11 +130,11 @@
         <div class="video-player-container" id="videoPlayerContainer">
             <div class="video-player">
                 <video id="player" autoplay playsinline controls crossorigin preload="auto">
-                    <source src="{{ url_for('stream_video', anime_name=anime_name, episode=episode) }}">
+                    <source src="{{ url_for('stream_video', anime_name=anime_name, episode=episode, file_id=file_id) }}">
                     <track
                         kind="subtitles" 
                         src="data:text/vtt,WEBVTT%0A%0A"
-                        data-subtitle-src="{{ url_for('get_subtitle', anime_name=anime_name, episode=episode) }}"
+                        data-subtitle-src="{{ url_for('get_subtitle', anime_name=anime_name, episode=episode, file_id=file_id) }}"
                         srclang="und"
                         label="Auto subtitles"
                         default
@@ -260,7 +260,7 @@
                     <a
                         id="prevEpisodeLink"
                         class="nav-btn prev"
-                        href="{% if previous_episode %}{{ url_for('player', anime_name=anime_name, episode=previous_episode) }}{% else %}#{% endif %}"
+                        href="{% if previous_episode %}{{ url_for('player', anime_name=anime_name, episode=previous_episode, file_id=previous_file_id) }}{% else %}#{% endif %}"
                         data-player-nav
                         data-episode-path="{{ previous_episode or '' }}"
                         {% if not previous_episode %}hidden aria-disabled="true"{% endif %}
@@ -271,7 +271,7 @@
                     <a
                         id="nextEpisodeLink"
                         class="nav-btn next v2-flow-btn v2-flow-btn--sm"
-                        href="{% if next_episode %}{{ url_for('player', anime_name=anime_name, episode=next_episode) }}{% else %}#{% endif %}"
+                        href="{% if next_episode %}{{ url_for('player', anime_name=anime_name, episode=next_episode, file_id=next_file_id) }}{% else %}#{% endif %}"
                         data-player-nav
                         data-episode-path="{{ next_episode or '' }}"
                         {% if not next_episode %}hidden aria-disabled="true"{% endif %}
@@ -311,9 +311,10 @@
         {% for ep in episodes %}
         <a
 
-            href="{{ url_for('player', anime_name=anime_name, episode=ep.file) }}"
+            href="{{ url_for('player', anime_name=anime_name, episode=ep.file, file_id=ep.file_id) }}"
             data-player-nav
             data-episode-path="{{ ep.file }}"
+            data-file-id="{{ ep.file_id or '' }}"
             data-episode-num="{{ ep.episode }}"
             data-episode-label="{{ ep.episode_label or ep.episode }}"
             data-episode-display-name="{{ ep.display_name | e }}"
@@ -581,19 +582,20 @@
     data-default-sub="{{ player_default_sub_lang or 'ind' }}"
     data-is-movie="{{ '1' if is_movie else '0' }}"
     data-display-title="{{ watch_display_name if is_movie else anime_name }}"
-    data-player-url-template="{{ url_for('player', anime_name='__ANIME__', episode='__EPISODE__') }}"
-    data-stream-url-template="{{ url_for('stream_video', anime_name='__ANIME__', episode='__EPISODE__') }}"
-    data-subtitle-url-template="{{ url_for('get_subtitle', anime_name='__ANIME__', episode='__EPISODE__') }}"
-    data-subtitles-list-url-template="{{ url_for('get_available_subtitles', anime_name='__ANIME__', episode='__EPISODE__') }}"
-    data-skip-times-url-template="{{ url_for('get_episode_skip_times', anime_name='__ANIME__', episode='__EPISODE__') }}"
-    data-preview-url-template="{{ url_for('seek_preview', anime_name='__ANIME__', episode='__EPISODE__') }}"
-    data-play-url-template="{{ url_for('play_episode', anime_name='__ANIME__', episode='__EPISODE__') }}"
+    data-player-url-template="{{ url_for('player', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-stream-url-template="{{ url_for('stream_video', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-subtitle-url-template="{{ url_for('get_subtitle', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-subtitles-list-url-template="{{ url_for('get_available_subtitles', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-skip-times-url-template="{{ url_for('get_episode_skip_times', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-preview-url-template="{{ url_for('seek_preview', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-play-url-template="{{ url_for('play_episode', anime_name='__ANIME__', episode='__EPISODE__', file_id='__FILE_ID__' if file_id else none) }}"
+    data-indexed-progress-url-template="{{ url_for('library_file_progress', file_id='__FILE_ID__') if file_id else '' }}"
     data-shortcuts='{{ player_shortcuts | tojson | e }}'>
 </div>
 
 <script src="{{ url_for('static', filename='js/subtitles.js', v='2') }}"></script>
 <script src="{{ url_for('static', filename='js/discord-presence.js', v='1') }}"></script>
-<script src="{{ url_for('static', filename='js/player.js', v='player-ui-54') }}"></script>
+<script src="{{ url_for('static', filename='js/player.js', v='player-ui-55') }}"></script>
 <script src="{{ url_for('static', filename='js/episode-thumbnails.js', v='2') }}"></script>
 
 <script src="{{ url_for('static', filename='js/desktop-shell.js', v='5') }}"></script>

@@ -1,0 +1,105 @@
+"""Resolve playback requests to an exact indexed file."""
+
+import os
+
+from flask import abort, request
+
+from anibase import constants, library_folders
+from anibase.db import db_connection
+from anibase.library_identity import file_stat_key
+from anibase.scanner import get_valid_anime_paths
+from anibase.utils import normalize_library_path
+
+
+def file_target(file_id):
+    with db_connection() as conn:
+        row = conn.execute("""
+            SELECT root, relative_path, file_key, signature FROM library_files WHERE id = ? AND available = 1 AND retired = 0
+        """, (file_id,)).fetchone()
+    if not row:
+        abort(404)
+    root, relative, indexed_key, signature = row
+    roots = {os.path.normcase(os.path.realpath(path)) for path in get_valid_anime_paths()}
+    if os.path.normcase(root) not in roots or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):
+        abort(404)
+    parts = relative.split("/")
+    if any(part in ("", ".", "..") or library_folders.ignored(part) for part in parts):
+        abort(404)
+    if "\x00" in relative or (os.name == "nt" and ("\\" in relative or ":" in relative)):
+        abort(404)
+    path = os.path.join(root, *parts)
+    movie = normalize_library_path(constants.MOVIE_PATH)
+    if movie:
+        movie = os.path.normcase(os.path.realpath(movie))
+        try:
+            in_movies = os.path.commonpath((movie, os.path.normcase(path))) == movie
+        except ValueError:
+            in_movies = False
+        if in_movies:
+            abort(404)
+    for offset in range(1, len(parts)):
+        if not library_folders.usable_directory(os.path.join(root, *parts[:offset])):
+            abort(404)
+    try:
+        if not list(library_folders.video_files(os.path.dirname(path), [parts[-1]])):
+            abort(404)
+        if indexed_key and signature:
+            info = os.lstat(path)
+            if file_stat_key(info) != indexed_key or str(info.st_mtime_ns) != signature.partition(":")[0]:
+                abort(404)
+    except OSError:
+        abort(404)
+    return root, relative
+
+
+def indexed_anime_path(file_id, anime_name, episode):
+    root, relative = file_target(file_id)
+    parts = episode.split("/")
+    path = os.path.join(root, *relative.split("/"))
+    anime_path = path
+    for _ in parts:
+        anime_path = os.path.dirname(anime_path)
+    if (any(part in ("", ".", "..") for part in parts)
+            or os.path.basename(anime_path) != anime_name or os.path.join(anime_path, *parts) != path):
+        abort(404)
+    return anime_path
+
+
+def playback_path(find_media_path, anime_name, episode):
+    file_id = request.args.get("file_id")
+    if file_id is None:
+        return find_media_path(anime_name)
+    return indexed_anime_path(file_id, anime_name, episode)
+
+
+def indexed_episode_rows(episode_dir, current_id):
+    rows = {}
+    with db_connection() as conn:
+        for root in get_valid_anime_paths():
+            root = os.path.realpath(root)
+            try:
+                if os.path.commonpath((root, episode_dir)) != root:
+                    continue
+            except ValueError:
+                continue
+            relative = os.path.relpath(episode_dir, root).replace(os.sep, "/")
+            prefix = "" if relative == "." else relative + "/"
+            # Bound the lookup to this directory prefix with the existing root/path index.
+            upper = relative + "0" if prefix else chr(0x10ffff)
+            for path, file_id, series_id, seconds, duration, watched, continuing in conn.execute("""
+                SELECT f.relative_path, f.id, s.series_id, w.current_seconds, w.duration, w.watched, w.continue_watching
+                FROM library_files f LEFT JOIN library_sources s ON s.id = f.source_id
+                LEFT JOIN library_watch_progress w ON w.file_id = f.id
+                WHERE f.root = ? AND f.relative_path >= ? AND f.relative_path < ?
+                  AND f.available = 1 AND f.retired = 0
+            """, (root, prefix, upper)):
+                name = path[len(prefix):]
+                if not name or "/" in name:
+                    continue
+                if name not in rows or file_id == current_id:
+                    rows[name] = (file_id, {
+                        "series_id": series_id,
+                        "watched": bool(watched), "progress": round(100 * seconds / duration) if duration else 0,
+                        "current_seconds": (seconds or 0) if continuing or not watched else 0,
+                    })
+    return rows

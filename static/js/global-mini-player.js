@@ -68,11 +68,12 @@
             headers['X-AniBase-Action-Token'] = window.ANIBASE_ACTION_TOKEN;
         }
 
+        const indexedProgress = /^\/library\/file\/[0-9a-f]{32}\/progress$/.test(state.progressUrl || '');
         try {
-            fetch('/api/watch-status/progress', {
+            fetch(indexedProgress ? state.progressUrl : '/api/watch-status/progress', {
                 method: 'POST',
                 headers: headers,
-                body: JSON.stringify(payload),
+                body: JSON.stringify(indexedProgress ? { seconds: currentTime, duration, ended: video.ended } : payload),
                 keepalive: Boolean(useKeepalive)
             }).catch(() => {});
         } catch (_) {}

@@ -2,18 +2,120 @@ import os
 import shutil
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from unittest import skipUnless
 from unittest.mock import patch
 
 from anibase import constants, db, scanner, watch, watcher
 from anibase.desktop import subscriptions
 from anibase.web import create_app, routes_api, routes_pages
+from anibase.web.subscription_detail import detail_context
 from tests import test_data_sync_b3
 
 
 @skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe are required for the media fixture")
 class ImportedPlaybackTests(test_data_sync_b3._IsolatedScannerBase):
+    def test_subscription_play_uses_the_imported_file_across_root_reordering(self):
+        anime = "Example Show [42001]"
+        relative = Path("Season 01/Example Show - S01E02.mp4")
+        older = relative.with_name("Example Show - S01E01.mp4")
+        folder = Path(self.library_b, anime)
+        video = folder / relative
+        shadow = Path(self.library_a, anime) / relative
+        for path, color in ((video, "blue"), (shadow, "red")):
+            path.parent.mkdir(parents=True)
+            subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi", "-i",
+                            f"color=c={color}:s=64x64:r=10:d=4", "-c:v", "mpeg4", str(path)],
+                           check=True, timeout=15, capture_output=True)
+            path.with_suffix(".ind.srt").write_text(
+                f"1\n00:00:01,000 --> 00:00:02,000\n{color} caption\n", encoding="utf-8")
+        shutil.copyfile(video, folder / older)
+        link = dict(keys=["anilist:41"], path=str(folder), title="Example Show", phase="active",
+                    tvdb_id=42001, series_id=8, season=1, since="2026-01-01T00:00:00Z")
+        profile = Path(self.root, "complete")
+        profile.mkdir()
+        subscriptions._save(profile, [link])
+        saved_links = subscriptions._read(profile)
+
+        @contextmanager
+        def operation():
+            yield profile, {"options": {"library_path": self.library_b}}, (9001, "fixture", profile)
+
+        @contextmanager
+        def sonarr_api(*_):
+            def call(endpoint, **_kwargs):
+                return {
+                    "series": [{"id": 8, "tvdbId": 42001, "seriesType": "anime", "seasonFolder": True,
+                                "path": str(folder), "monitored": True,
+                                "seasons": [{"seasonNumber": 1, "monitored": True}]}],
+                    "episode": [{"id": 2, "seriesId": 8, "seasonNumber": 1, "episodeNumber": 2,
+                                 "hasFile": True, "episodeFileId": 5, "airDateUtc": "2026-02-01T00:00:00Z"}],
+                    "episodefile": [{"id": 5, "seriesId": 8, "seasonNumber": 1, "size": video.stat().st_size,
+                                     "relativePath": relative.as_posix(), "dateAdded": "2026-02-02T00:00:00Z"}],
+                    "queue": {"records": [], "totalRecords": 0},
+                }[endpoint]
+            yield call
+
+        with patch.object(constants, "ANIME_PATHS", [self.library_a, self.library_b]), \
+             patch.object(subscriptions, "get_user_data_dir", return_value=self.root), \
+             patch.object(subscriptions, "subscription_operation", operation), \
+             patch.object(subscriptions, "series_api", sonarr_api), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=True), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"):
+            app = create_app()
+            with app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+                token = detail_context({"title": "Example Show"}, anilist_id=41)
+            client = app.test_client()
+            headers = {"X-Action-Token": "host-token"}
+
+            def read_import():
+                response = client.post("/api/subscriptions/status", headers=headers,
+                                       json={"detail": token, "include_import": True})
+                self.assertEqual(response.status_code, 200, response.data)
+                return response.json["import_status"]
+
+            self.assertEqual(read_import(), {"state": "indexing", "episode": 2})
+            expected_url = None
+            for roots in ([self.library_b, self.library_a], [self.library_a, self.library_b]):
+                constants.ANIME_PATHS = roots
+                self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+                result = read_import()
+                self.assertEqual(result["state"], "available")
+                expected_url = expected_url or result["play_url"]
+                self.assertEqual(result["play_url"], expected_url)
+            self.assertEqual(Path(scanner.find_anime_path(anime)), shadow.parent.parent)
+
+            query = urlsplit(expected_url).query
+            file_id = parse_qs(query)["file_id"][0]
+            full_player = client.get(expected_url)
+            self.assertEqual(full_player.status_code, 200)
+            self.assertIn(b'id="videoPlayerContainer"', full_player.data)
+            self.assertIn(b'href="/library/series/', full_player.data)
+            self.assertIn(older.name.encode(), full_player.data)
+            with client.get(f"/stream/{anime}/{relative.as_posix()}?{query}") as streamed:
+                self.assertEqual(streamed.data, video.read_bytes())
+                self.assertNotEqual(streamed.data, shadow.read_bytes())
+            with client.get(f"/subtitle/{anime}/{relative.as_posix()}?{query}") as subtitle:
+                self.assertIn(b"blue caption", subtitle.data)
+            tracks = client.get(f"/api/media/{anime}/{relative.as_posix()}/subtitles?{query}").json
+            self.assertEqual(tracks["default_track_id"], f"sidecar:{video.with_suffix('.ind.srt').name}")
+            self.assertEqual(client.get(f"/stream/{anime}/{older.as_posix()}?{query}").status_code, 404)
+            response = client.post(f"/library/file/{file_id}/progress", headers=headers,
+                                   json={"seconds": 1.5, "duration": 4})
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertIn(b'data-resume-time="1.5"', client.get(expected_url).data)
+            self.assertIn(b'data-resume-time="0"', client.get(f"/player/{anime}/{relative.as_posix()}").data)
+            self.assertEqual(subscriptions._read(profile), saved_links)
+            replacement = video.with_suffix(".part")
+            shutil.copyfile(shadow, replacement)
+            replacement.replace(video)
+            self.assertEqual(client.get(expected_url).status_code, 404)
+            self.assertEqual(client.get(f"/stream/{anime}/{relative.as_posix()}?{query}").status_code, 404)
+
     def test_import_reaches_spotlight_and_player_and_preserves_resume(self):
         base = Path(self.root)
         anime = "Example Show [42001]"

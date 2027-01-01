@@ -22,6 +22,7 @@ from anibase.web.api.tracking_routes import watch_storage_error_response
 from flask import Response, abort, jsonify, request, send_file, url_for
 
 from anibase.web.api._compat import routes_api as _api
+from anibase.web.indexed_media import playback_path
 from anibase.web.helpers import (
     get_json_body,
     host_only,
@@ -116,7 +117,7 @@ def _generate_video_chunks(file_handle, start, length, sock=None):
 
 def seek_preview(anime_name, episode):
     api = _api()
-    video_path = api.safe_join_media_path(api.find_media_path(anime_name), episode)
+    video_path = api.safe_join_media_path(playback_path(api.find_media_path, anime_name, episode), episode)
     if (
         not video_path
         or not os.path.isfile(video_path)
@@ -157,6 +158,7 @@ def seek_preview(anime_name, episode):
                     "seek_preview",
                     anime_name=anime_name,
                     episode=episode,
+                    file_id=request.args.get("file_id"),
                     asset=frame["text"],
                     v=version,
                 ),
@@ -181,7 +183,7 @@ def seek_preview(anime_name, episode):
 
 def thumbnail(anime_name, episode):
     api = _api()
-    anime_path = api.find_media_path(anime_name)
+    anime_path = playback_path(api.find_media_path, anime_name, episode)
     if not anime_path:
         return "", 404
 
@@ -229,7 +231,7 @@ def hero_frame(anime_name, episode):
 
 def stream_video(anime_name, episode):
     api = _api()
-    return stream_library_file(api.find_media_path(anime_name), episode)
+    return stream_library_file(playback_path(api.find_media_path, anime_name, episode), episode)
 
 
 def stream_library_file(anime_path, episode):
@@ -339,7 +341,8 @@ def stream_library_file(anime_path, episode):
 
 def get_subtitle(anime_name, episode):
     api = _api()
-    anime_path = api.find_media_path(anime_name)
+    file_id = request.args.get("file_id")
+    anime_path = playback_path(api.find_media_path, anime_name, episode)
     if not anime_path:
         abort(404)
 
@@ -360,7 +363,8 @@ def get_subtitle(anime_name, episode):
     elif uses_managed_subtitles(video_path):
         track_id = api.get_available_subtitle_tracks(video_path, prefer_indonesian=True)["default_track_id"]
 
-    vtt_path = api.get_subtitle_vtt_path(anime_name, episode, track_id=track_id)
+    cache_name = f"indexed-{file_id}" if file_id else anime_name
+    vtt_path = api.get_subtitle_vtt_path(cache_name, episode, track_id=track_id)
 
     subtitle_format = request.args.get("format", "vtt")
     if subtitle_format in {"manifest", "asset"}:
@@ -388,6 +392,7 @@ def get_subtitle(anime_name, episode):
                         "get_subtitle",
                         anime_name=anime_name,
                         episode=episode,
+                        file_id=file_id,
                         format="asset",
                         asset=name,
                         version=os.path.basename(folder),
@@ -431,7 +436,7 @@ def get_subtitle(anime_name, episode):
 
 def get_media_subtitles(anime_name, episode):
     api = _api()
-    anime_path = api.find_media_path(anime_name)
+    anime_path = playback_path(api.find_media_path, anime_name, episode)
     if not anime_path:
         return json_error("anime_not_found", "Anime was not found.", 404)
 
@@ -460,7 +465,7 @@ def get_media_subtitles(anime_name, episode):
 
 def get_episode_skip_times(anime_name, episode):
     api = _api()
-    anime_path = api.find_media_path(anime_name)
+    anime_path = playback_path(api.find_media_path, anime_name, episode)
     if not anime_path:
         return json_error("anime_not_found", "Anime was not found.", 404)
 
@@ -468,7 +473,8 @@ def get_episode_skip_times(anime_name, episode):
     if not video_path or not os.path.isfile(video_path):
         return json_error("episode_not_found", "Episode was not found.", 404)
 
-    meta = api.resolve_episode_metadata(anime_name, episode)
+    meta = ({} if request.args.get("file_id") and api.find_media_path(anime_name) != anime_path
+            else api.resolve_episode_metadata(anime_name, episode))
     mal_id = meta.get("mal_id")
 
     if not mal_id:
@@ -509,7 +515,8 @@ def get_episode_skip_times(anime_name, episode):
 @require_action_token
 def play_episode(anime_name, episode):
     api = _api()
-    anime_path = api.find_media_path(anime_name)
+    file_id = request.args.get("file_id")
+    anime_path = playback_path(api.find_media_path, anime_name, episode)
     if not anime_path:
         return json_error("anime_not_found", "Anime was not found.", 404)
 
@@ -550,6 +557,8 @@ def play_episode(anime_name, episode):
             vlc_diagnostics["path"], episode_path, rpc_owner_id,
             on_started=lambda: api.start_external_discord_presence(anime_name, episode, rpc_owner_id),
         )
+        if file_id:
+            return jsonify({"ok": True, "status": "playing"})
         episode_num = api.get_episode_number(os.path.basename(episode))
         api.update_watch_history(
             api.get_watch_history_key(anime_name, episode),

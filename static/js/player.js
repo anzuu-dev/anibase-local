@@ -28,6 +28,7 @@
         window.SKIP_TIMES_URL_TEMPLATE = config.skipTimesUrlTemplate;
         window.PREVIEW_URL_TEMPLATE = config.previewUrlTemplate;
         window.PLAY_URL_TEMPLATE = config.playUrlTemplate;
+        window.INDEXED_PROGRESS_URL_TEMPLATE = config.indexedProgressUrlTemplate;
         try {
             window.PLAYER_SHORTCUTS = JSON.parse(config.shortcuts || '{}');
         } catch (_) {
@@ -1597,7 +1598,7 @@ function formatTime(seconds) {
 }
 
 function updateStatus() {
-    if (window.__anibaseHasPlayedAfterSeek === false) {
+    if (window.__anibaseHasPlayedAfterSeek === false || window.INDEXED_PROGRESS_URL_TEMPLATE) {
         return;
     }
     const currentTime = player.currentTime;
@@ -1632,6 +1633,18 @@ function sendWatchProgress(useKeepalive = false) {
     const duration = player.duration || 0;
 
     if (!window.ANIME_NAME || !window.EPISODE_PATH || !duration || isNaN(duration)) {
+        return;
+    }
+
+    if (window.INDEXED_PROGRESS_URL_TEMPLATE) {
+        const url = getIndexedProgressUrl();
+        if (!url) return;
+        fetch(url, {
+            method: 'POST',
+            headers: actionHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ seconds: currentTime, duration, ended: videoElement.ended }),
+            keepalive: useKeepalive === true
+        }).catch(() => {});
         return;
     }
 
@@ -1673,8 +1686,14 @@ function encodeEpisodePath(path) {
 function buildEpisodeRoute(template, fallbackTemplate, animeName, episodePath) {
     const routeTemplate = template || fallbackTemplate;
     return routeTemplate
+        .replace('__FILE_ID__', () => getEpisodeState(episodePath).card?.dataset.fileId || '')
         .replace('__ANIME__', encodeURIComponent(animeName))
         .replace('__EPISODE__', encodeEpisodePath(episodePath));
+}
+
+function getIndexedProgressUrl() {
+    const fileId = window.INDEXED_PROGRESS_URL_TEMPLATE && getEpisodeState(window.EPISODE_PATH).card?.dataset.fileId;
+    return fileId ? window.INDEXED_PROGRESS_URL_TEMPLATE.replace('__FILE_ID__', fileId) : '';
 }
 
 function getPlayerUrl(episodePath) {
@@ -3097,15 +3116,11 @@ function savePersistentMiniPlayerState(active = true) {
         const dur = Number(videoElement.duration || (player && player.duration) || 0);
         let streamSrc = (sourceElement && sourceElement.src) || (videoElement && videoElement.currentSrc) || (videoElement && videoElement.src) || '';
         if (!streamSrc && window.STREAM_URL_TEMPLATE && window.ANIME_NAME && window.EPISODE_PATH) {
-            streamSrc = window.STREAM_URL_TEMPLATE
-                .replace('__ANIME__', encodeURIComponent(window.ANIME_NAME))
-                .replace('__EPISODE__', encodeEpisodePath(window.EPISODE_PATH));
+            streamSrc = getStreamUrl(window.EPISODE_PATH);
         }
         let subSrc = (subtitleTrack && subtitleTrack.dataset.subtitleSrc) || '';
         if (!subSrc && window.SUBTITLE_URL_TEMPLATE && window.ANIME_NAME && window.EPISODE_PATH) {
-            subSrc = window.SUBTITLE_URL_TEMPLATE
-                .replace('__ANIME__', encodeURIComponent(window.ANIME_NAME))
-                .replace('__EPISODE__', encodeEpisodePath(window.EPISODE_PATH));
+            subSrc = getSubtitleUrl(window.EPISODE_PATH);
         }
         const wasPlaying = isActivelyPlaying || (!videoElement.paused && !videoElement.ended);
         const state = {
@@ -3123,6 +3138,7 @@ function savePersistentMiniPlayerState(active = true) {
             muted: Boolean(videoElement.muted),
             streamUrl: streamSrc,
             subtitleUrl: subSrc,
+            progressUrl: getIndexedProgressUrl(),
             playerUrl: window.location.href,
             updatedAt: Date.now()
         };

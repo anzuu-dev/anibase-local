@@ -4,6 +4,7 @@
 import os
 import re
 import sys
+import hashlib
 import random
 import secrets
 import shutil
@@ -12,6 +13,7 @@ from urllib.parse import urlparse, unquote
 from collections import Counter
 
 from flask import render_template, redirect, url_for, request, abort, send_file, make_response
+from anibase.web.indexed_media import indexed_episode_rows, playback_path
 
 import anibase.constants as constants
 from anibase import library_folders
@@ -604,18 +606,21 @@ _DEFAULT_GET_EPISODE_CACHE = get_episode_cache
 _DEFAULT_GET_EPISODE_WATCH_STATUS = get_episode_watch_status
 
 
-def _episode_page_data(anime_name, folder, season, files, *, movie_catalog=False):
+def _episode_page_data(anime_name, folder, season, files, *, movie_catalog=False, indexed=None):
     if not files:
         return
 
     paths = [os.path.join(folder, filename) for filename in files]
     cache_season = None if movie_catalog else season
+    cache_name = anime_name
+    if indexed is not None:
+        cache_name = "indexed-" + hashlib.sha256(os.fsencode(folder)).hexdigest()[:24]
     cache = None
     if get_episode_cache is _DEFAULT_GET_EPISODE_CACHE:
-        cache = get_episode_cache_batch(anime_name, paths, cache_season)
+        cache = get_episode_cache_batch(cache_name, paths, cache_season)
 
     statuses = None
-    if get_episode_watch_status is _DEFAULT_GET_EPISODE_WATCH_STATUS:
+    if indexed is None and get_episode_watch_status is _DEFAULT_GET_EPISODE_WATCH_STATUS:
         statuses = get_episode_watch_status_batch(anime_name)
 
     for filename, path in zip(files, paths):
@@ -624,13 +629,14 @@ def _episode_page_data(anime_name, folder, season, files, *, movie_catalog=False
         if cache is not None:
             info = cache[path]
         elif movie_catalog:
-            info = get_episode_cache(anime_name, path)
+            info = get_episode_cache(cache_name, path)
         else:
-            info = get_episode_cache(anime_name, path, season)
-        status = (
-            statuses.get(relative_path, {}) if statuses is not None
-            else get_episode_watch_status(anime_name, relative_path)
-        )
+            info = get_episode_cache(cache_name, path, season)
+        if indexed is not None:
+            status = indexed[filename][1]
+        else:
+            status = (statuses.get(relative_path, {}) if statuses is not None
+                      else get_episode_watch_status(anime_name, relative_path))
         yield filename, relative_path, info, status
 
 
@@ -795,9 +801,8 @@ def anime_detail(anime_name):
 
 
 def player(anime_name, episode):
-    anime_path = find_media_path(
-        anime_name
-    )
+    file_id = request.args.get("file_id")
+    anime_path = playback_path(find_media_path, anime_name, episode)
 
     if not anime_path or not os.path.isdir(anime_path):
         clear_media_path_cache()
@@ -834,6 +839,9 @@ def player(anime_name, episode):
         current_video_path
     )
 
+    indexed = indexed_episode_rows(episode_dir, file_id) if file_id else None
+    if indexed is not None and (current_file not in indexed or indexed[current_file][0] != file_id):
+        abort(404)
     if anime_name == "Movies":
         all_movies = get_movies()
         movie_file_map = {m["file"]: m for m in all_movies}
@@ -846,14 +854,15 @@ def player(anime_name, episode):
             ep_dir_files = os.listdir(episode_dir)
         except OSError:
             ep_dir_files = []
-        video_files = sorted(library_folders.video_files(episode_dir, ep_dir_files), key=get_episode_sort_key)
+        video_files = sorted((name for name in library_folders.video_files(episode_dir, ep_dir_files)
+                              if indexed is None or name in indexed), key=get_episode_sort_key)
 
     episodes = []
     settings = load_settings()
     episode_name_settings = settings
 
     page_data = _episode_page_data(
-        anime_name, episode_dir, season_name, video_files, movie_catalog=anime_name == "Movies"
+        anime_name, episode_dir, season_name, video_files, movie_catalog=anime_name == "Movies", indexed=indexed
     )
     for index, (file, relative_url, episode_info, watch_status) in enumerate(page_data, start=1):
         if anime_name == "Movies":
@@ -880,6 +889,7 @@ def player(anime_name, episode):
 
         episodes.append({
             "file": relative_url,
+            "file_id": indexed[file][0] if indexed is not None else None,
             "episode": episode_number,
             "episode_label": episode_label,
             "display_name": custom_display_name or episode_identity["display_name"],
@@ -888,7 +898,8 @@ def player(anime_name, episode):
             "episode_kind": episode_identity["kind"],
             "episode_end": episode_identity["end_number"],
             "list_position": index,
-            "thumbnail": internal_url_for("thumbnail", anime_name=anime_name, episode=relative_url),
+            "thumbnail": internal_url_for("thumbnail", anime_name=anime_name, episode=relative_url,
+                                          file_id=indexed[file][0] if indexed is not None else None),
             "duration": episode_info["duration"],
             "resolution": episode_info["resolution"],
             "watched": watch_status.get("watched", False),
@@ -937,23 +948,14 @@ def player(anime_name, episode):
                 "/"
             )
 
-    if anime_name == "Movies":
-        back_url = url_for(
-            "movie_detail_page",
-            filename=episode
-        )
+    if indexed is not None and find_media_path(anime_name) != anime_path:
+        series_id = indexed[current_file][1]["series_id"]
+        back_url = url_for("library_series", series_id=series_id) if series_id else url_for("library_sources")
+    elif anime_name == "Movies":
+        back_url = url_for("movie_detail_page", filename=episode)
     else:
-        back_url = url_for(
-            "anime_detail",
-            anime_name=anime_name
-        )
-
-    if season_name and anime_name != "Movies":
-        back_url = url_for(
-            "anime_detail",
-            anime_name=anime_name,
-            season=season_name.replace(os.sep, "/")
-        )
+        back_url = url_for("anime_detail", anime_name=anime_name,
+                           season=season_name.replace(os.sep, "/") if season_name else None)
 
     watch_history_key = get_watch_history_key(
         anime_name,
@@ -966,7 +968,7 @@ def player(anime_name, episode):
 
     # Get last watch time for resume feature
     history_keys = (watch_history_key, "Movies") if anime_name == "Movies" else (watch_history_key,)
-    history = load_history_data(history_keys=history_keys)
+    history = load_history_data(history_keys=history_keys) if indexed is None else {}
     resume_time = 0
     h_data = history.get(watch_history_key)
     if not h_data and anime_name == "Movies":
@@ -977,6 +979,8 @@ def player(anime_name, episode):
     if h_data:
         if h_data.get("episode") == episode:
             resume_time = h_data.get("last_seconds", 0)
+    if indexed is not None:
+        resume_time = indexed[current_file][1]["current_seconds"]
 
     initial_seek_time = None
     raw_start_t = request.args.get("t", "").strip()
@@ -1006,6 +1010,7 @@ def player(anime_name, episode):
         "player.html",
         anime_name=anime_name,
         episode=episode,
+        file_id=file_id,
         season_name=season_name,
         back_url=back_url,
         current_episode=current_episode_number,
@@ -1015,6 +1020,8 @@ def player(anime_name, episode):
         total_episodes=len(video_files),
         previous_episode=previous_episode,
         next_episode=next_episode,
+        previous_file_id=indexed[video_files[current_index - 1]][0] if indexed and previous_episode else None,
+        next_file_id=indexed[video_files[current_index + 1]][0] if indexed and next_episode else None,
         resume_time=resume_time,
         initial_seek_time=initial_seek_time,
         watch_history_key=watch_history_key,

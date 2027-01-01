@@ -5,17 +5,16 @@ import sqlite3
 
 from flask import abort, jsonify, redirect, render_template, request, url_for
 
-from anibase import constants, library_folders
+from anibase import constants
 from anibase.db import db_connection
-from anibase.library_identity import file_stat_key
 from anibase.library_review import ReviewConflict, assign_file, link_progress, reset_file, review_progress_entries
 from anibase.library_watch import save_progress
 from anibase.logging import app_log
 from anibase.media import get_episode_sort_key
 from anibase.metadata import get_cached_metadata_only
-from anibase.scanner import get_valid_anime_paths, sync_all_library
-from anibase.utils import normalize_library_path
+from anibase.scanner import sync_all_library
 from anibase.web.api.media_routes import stream_library_file
+from anibase.web.indexed_media import file_target
 from anibase.web.helpers import host_only, is_local_request, require_action_token, require_playback_action_token
 
 
@@ -84,49 +83,8 @@ def _series_file_order(row):
     return 1, *get_episode_sort_key(row[1])
 
 
-def _file_target(file_id):
-    with db_connection() as conn:
-        row = conn.execute("""
-            SELECT root, relative_path, file_key, signature FROM library_files WHERE id = ? AND available = 1
-        """, (file_id,)).fetchone()
-    if not row:
-        abort(404)
-    root, relative, indexed_key, signature = row
-    roots = {os.path.normcase(os.path.realpath(path)) for path in get_valid_anime_paths()}
-    if os.path.normcase(root) not in roots or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):
-        abort(404)
-    parts = relative.split("/")
-    if any(part in ("", ".", "..") or library_folders.ignored(part) for part in parts):
-        abort(404)
-    if "\x00" in relative or (os.name == "nt" and ("\\" in relative or ":" in relative)):
-        abort(404)
-    path = os.path.join(root, *parts)
-    movie = normalize_library_path(constants.MOVIE_PATH)
-    if movie:
-        movie = os.path.normcase(os.path.realpath(movie))
-        try:
-            in_movies = os.path.commonpath((movie, os.path.normcase(path))) == movie
-        except ValueError:
-            in_movies = False
-        if in_movies:
-            abort(404)
-    for offset in range(1, len(parts)):
-        if not library_folders.usable_directory(os.path.join(root, *parts[:offset])):
-            abort(404)
-    try:
-        if not list(library_folders.video_files(os.path.dirname(path), [parts[-1]])):
-            abort(404)
-        if indexed_key and signature:
-            info = os.lstat(path)
-            if file_stat_key(info) != indexed_key or str(info.st_mtime_ns) != signature.partition(":")[0]:
-                abort(404)
-    except OSError:
-        abort(404)
-    return root, relative
-
-
 def library_file(file_id):
-    _, relative = _file_target(file_id)
+    _, relative = file_target(file_id)
     with db_connection() as conn:
         row = conn.execute("SELECT current_seconds, continue_watching, watched FROM library_watch_progress WHERE file_id = ?",
                            (file_id,)).fetchone()
@@ -136,7 +94,7 @@ def library_file(file_id):
 
 
 def library_file_stream(file_id):
-    return stream_library_file(*_file_target(file_id))
+    return stream_library_file(*file_target(file_id))
 
 
 @host_only
@@ -157,7 +115,7 @@ def import_library_history():
 
 @require_playback_action_token
 def library_file_progress(file_id):
-    _file_target(file_id)
+    file_target(file_id)
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400)
@@ -174,7 +132,7 @@ def _review_page(*, file_id="", origin="", error=None, status=200):
     search = request.values.get("q", "").strip()[:160]
     with constants.WATCH_DATA_LOCK, db_connection() as conn:
         if file_id:
-            _file_target(file_id)
+            file_target(file_id)
             file = conn.execute("""
                 SELECT f.relative_path, f.episode_key, s.title, m.file_id IS NOT NULL
                 FROM library_files f LEFT JOIN library_sources l ON l.id = f.source_id
@@ -229,10 +187,10 @@ def save_library_review():
         abort(400)
     if action == "link":
         file_id = ""
-        _file_target(request.form.get("target", ""))
+        file_target(request.form.get("target", ""))
     else:
         origin = ""
-        _file_target(file_id)
+        file_target(file_id)
     try:
         with constants.WATCH_DATA_LOCK, db_connection(timeout=1) as conn:
             conn.execute("BEGIN IMMEDIATE")

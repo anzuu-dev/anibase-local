@@ -219,7 +219,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.queue = [{"seriesId": 8, "episodeId": 22, "sizeleft": 8}]
         with patch.object(subscriptions, "get_user_data_dir", return_value=self.profile.parent), \
              patch.object(subscriptions, "_read", return_value=subscriptions._read(self.profile)), \
-             patch.object(subscriptions, "find_anime_path", return_value=str(folder)):
+             patch.object(subscriptions, "_indexed_import_id", return_value=None) as indexed:
             def read_status():
                 return subscriptions.status(source(), include_import=True)["import_status"]
 
@@ -244,7 +244,10 @@ class SubscriptionFlowTests(unittest.TestCase):
             (folder / relative).write_bytes(b"xx")
             self.assertEqual(read_status()["state"], "importing")
             (folder / relative).write_bytes(b"video")
+            self.assertEqual(read_status(), {"state": "indexing", "episode": 2})
+            indexed.return_value = "a" * 32
             self.assertEqual(read_status(), {"state": "available", "episode": 2,
+                                             "file_id": "a" * 32,
                                              "anime_name": folder.name, "episode_path": relative.as_posix()})
             other = "Season 01/Example Show - S01E03.mkv"
             (folder / other).write_bytes(b"video")
@@ -550,6 +553,39 @@ class SubscriptionRoutesTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("ANIBASE_BROWSER_TESTS") == "1", "Opt-in browser test")
 class SubscriptionBrowserTests(unittest.TestCase):
+    def test_indexing_keeps_the_previous_episode_playable_until_the_new_one_is_ready(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with create_app().test_request_context():
+            html = render_template("_anime_subscription.html", subscription_title="Test Show",
+                                   subscription_detail="fixture", action_token="host-token")
+        launch = {"headless": True}
+        if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
+            launch["executable_path"] = executable
+        elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
+            launch["channel"] = channel
+        with sync_playwright() as pw, pw.chromium.launch(**launch) as browser:
+            page = browser.new_page()
+            page.set_content(html)
+            page.clock.install()
+            page.evaluate("""() => {
+                let calls = 0;
+                window.fetch = async () => {
+                    calls++;
+                    const imported = calls === 2 ? {state: 'indexing', episode: 3, latest_available: {
+                        state: 'available', episode: 2, play_url: '/episode-2'
+                    }} : calls > 2 ? {state: 'available', episode: 3, play_url: '/episode-3'} : undefined;
+                    return {ok: true, json: async () => ({ ok: true, state: 'active', import_status: imported })};
+                };
+            }""")
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/subscriptions.js"))
+            page.locator("[data-subscription-open]").click()
+            expect(page.locator("[data-subscription-message]")).to_contain_text("Episode 3 was imported")
+            play = page.locator("[data-subscription-play]")
+            expect(play).to_have_attribute("href", "/episode-2")
+            page.clock.fast_forward(8000)
+            expect(play).to_have_attribute("href", "/episode-3")
+
     def test_polling_recovers_without_resubscribing_or_dismissing_confirmation(self):
         from playwright.sync_api import expect, sync_playwright
 

@@ -159,7 +159,8 @@ def _detail_operation(operation, body):
                 available = imported if imported["state"] == "available" else imported.get("latest_available")
                 if available:
                     available["play_url"] = url_for("player", anime_name=available.pop("anime_name"),
-                                                    episode=available.pop("episode_path"))
+                                                    episode=available.pop("episode_path"),
+                                                    file_id=available.pop("file_id"))
         return jsonify(ok=True, **result)
     except (BadData, ValueError):
         return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)

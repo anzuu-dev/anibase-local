@@ -65,7 +65,7 @@
         const pending = state === 'adding' || state === 'removing';
         if (!pending && state !== 'active') return;
         const stage = lastData?.import_status?.state;
-        const transfer = ['queued', 'downloading', 'importing', 'blocked'].includes(stage);
+        const transfer = ['queued', 'downloading', 'importing', 'indexing', 'blocked'].includes(stage);
         const delay = retryDelay || (pending && Date.now() - pendingSince < 30000 ? 2000 : transfer ? 8000 : 20000);
         window.clearTimeout(poll);
         const timer = window.setTimeout(async () => {
@@ -170,6 +170,8 @@
                     : `Episode ${imported.episode} is queued.`);
             } else if (imported?.state === 'importing') {
                 announce(`Importing episode ${imported.episode} into your library…`);
+            } else if (imported?.state === 'indexing') {
+                announce(`Episode ${imported.episode} was imported. Adding it to your library index…`);
             } else if (imported?.state === 'library_unavailable') {
                 announce('The library folder is unavailable. Reconnect it and check again.', true);
             } else if (imported?.state === 'unavailable') {

@@ -3,11 +3,13 @@
 import json
 import os
 import re
+import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from anibase.constants import VIDEO_EXTENSIONS
+from anibase.db import db_connection
 from anibase.desktop import companions, rss_bridge
 from anibase.desktop.download_configuration import DownloadConfigurationError, subscription_operation
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
@@ -24,7 +26,8 @@ from anibase.integrations.sonarr import (
     queue_records,
     series_api,
 )
-from anibase.scanner import find_anime_path
+from anibase.library_identity import file_stat_key
+from anibase.scanner import find_anime_path, get_valid_anime_paths
 from anibase.settings import load_settings
 from anibase.utils import app_log, atomic_write_json_file, get_user_data_dir, is_shutdown_requested
 
@@ -357,6 +360,21 @@ def _queue_status(row, episode):
     return result
 
 
+def _indexed_import_id(path, info):
+    target = os.path.normcase(os.fspath(path))
+    roots = {os.path.normcase(os.path.realpath(root)) for root in get_valid_anime_paths()}
+    with db_connection() as conn:
+        for file_id, root, relative, signature in conn.execute("""
+            SELECT id, root, relative_path, signature FROM library_files
+            WHERE file_key = ? AND available = 1 AND retired = 0
+        """, (file_stat_key(info),)):
+            if (os.path.normcase(root) in roots and signature
+                    and signature.partition(":")[0] == str(info.st_mtime_ns)
+                    and os.path.normcase(os.path.join(root, *relative.split("/"))) == target):
+                return file_id
+    return None
+
+
 def _import_status(call, link, series_id, library_path):
     root = Path(library_path)
     folder = Path(link["path"])
@@ -368,7 +386,7 @@ def _import_status(call, link, series_id, library_path):
     with_file = sorted((row for row in episodes.values() if row.get("hasFile") is True
                         and type(row.get("episodeFileId")) is int and row["episodeFileId"] > 0),
                        key=lambda row: row["episodeNumber"], reverse=True)[:24]
-    available = None
+    available = indexing = None
     if with_file:
         identifiers = sorted({row["episodeFileId"] for row in with_file})
         files = {row.get("id"): row for row in _records(call("episodefile", query={
@@ -382,26 +400,31 @@ def _import_status(call, link, series_id, library_path):
                 added = datetime.fromisoformat(file["dateAdded"].replace("Z", "+00:00"))
                 relative = Path(file["relativePath"])
                 path = folder / relative
-                actual_folder = find_anime_path(folder.name)
                 if (added >= since and len(relative.parts) == 2
                         and relative.parts[0] == f'Season {link["season"]:02d}'
                         and relative.stem.endswith(f' - S{link["season"]:02d}E{episode["episodeNumber"]:02d}')
                         and path.suffix.lower() in VIDEO_EXTENSIONS and path.resolve() == path
-                        and path.is_file() and type(file.get("size")) is int and file["size"] > 0
-                        and path.stat().st_size == file["size"]
-                        and actual_folder and Path(actual_folder).resolve() == folder):
-                    available = {"state": "available", "episode": episode["episodeNumber"],
-                                 "anime_name": folder.name, "episode_path": relative.as_posix()}
-                    break
+                        and path.is_file() and type(file.get("size")) is int and file["size"] > 0):
+                    info = path.stat()
+                    if info.st_size != file["size"]:
+                        continue
+                    file_id = _indexed_import_id(path, info)
+                    if file_id:
+                        available = {"state": "available", "episode": episode["episodeNumber"], "file_id": file_id,
+                                     "anime_name": folder.name, "episode_path": relative.as_posix()}
+                        break
+                    if indexing is None:
+                        indexing = {"state": "indexing", "episode": episode["episodeNumber"]}
             except (KeyError, TypeError, AttributeError, ValueError, OSError, RuntimeError):
                 continue
 
+    latest = indexing or available
     try:
         pending = []
         for row in queue_records(call, series_id=series_id):
             episode = episodes.get(row["episodeId"]) if type(row.get("episodeId")) is int else None
             if row.get("seriesId") == series_id and episode and (
-                not available or episode["episodeNumber"] > available["episode"]
+                not latest or episode["episodeNumber"] > latest["episode"]
             ):
                 pending.append(_queue_status(row, episode["episodeNumber"]))
         if pending:
@@ -410,10 +433,12 @@ def _import_status(call, link, series_id, library_path):
                 result["latest_available"] = available
             return result
     except SonarrDiagnosticError:
-        if not available:
+        if not latest:
             raise
-    if available:
-        return available
+    if indexing and available:
+        indexing["latest_available"] = available
+    if latest:
+        return latest
     now = datetime.now(timezone.utc)
     upcoming = min(((date, row["episodeNumber"]) for row in episodes.values()
                     if row.get("monitored") is True and not row.get("hasFile")
@@ -442,7 +467,7 @@ def status(source, *, include_import=False):
                     result["import_status"] = _import_status(call, link, identifier, library_path)
                     if issue := rss_bridge.last_issue(current, config["options"]):
                         result["feed_issue"] = issue
-                except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError):
+                except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError, sqlite3.Error):
                     result["import_status"] = {"state": "unavailable"}
         return result
 
