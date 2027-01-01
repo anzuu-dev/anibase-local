@@ -77,7 +77,9 @@
             case 'blocked': return imported.reason === 'import_blocked' ? 'Import on hold' : 'Download needs attention';
             case 'library_unavailable': return 'Reconnect the library folder';
             case 'unavailable': return 'Download status unavailable';
-            case 'waiting': return 'Waiting for a matching release';
+            case 'waiting': return Number.isInteger(imported.aired_episode)
+                ? `Episode ${imported.aired_episode} aired · Waiting for a matching release`
+                : 'Waiting for a matching release';
             default: return setupState === 'paused' ? 'Paused' : 'Subscribed';
         }
     }

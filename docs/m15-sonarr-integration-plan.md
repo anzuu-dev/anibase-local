@@ -269,6 +269,18 @@ Uji Resume menemukan bahwa proses qBittorrent bisa berjalan sebelum WebUI mulai 
 
 **Regresi.** Sebanyak 152 tes terarah lulus dengan Chromium aktif. Pemeriksaan tampilan dan keyboard lulus pada empat tema di lebar 320, 390, dan 1440 piksel.
 
+### M15.1 Batch 5 — pilihan subtitle dan pemulihan di Linux
+
+Dialog Subscribe dan daftar Settings kini menunjukkan episode yang menurut Sonarr sudah tayang dan masih menunggu rilis. Status ini hanya ditampilkan untuk episode termonitor sejak langganan dimulai yang belum memiliki file, setelah antrean berhasil diperiksa. **Play Episode** untuk episode sebelumnya tetap tersedia. Tanggal tayang tidak membuktikan suatu rilis sempat tersedia di feed.
+
+Untuk mengulang uji dari kode sumber, gunakan Sonarr 4.0.20.3014 dan qBittorrent-nox 5.3.1 dengan profil sementara dan jaringan terisolasi. Sajikan tiga label rilis dari Custom RSS sintetis dan transfer video buatan sendiri melalui web seed lokal. Sertakan satu episode lama dan satu entri duplikat. Mulai ulang pendamping saat pengunduhan masih berjalan. Periksa pilihan rilis, kecocokan byte hasil impor, subtitle Inggris yang tertanam, subtitle Indonesia yang menyusul, pilihan manual, dan progres tontonan. Untuk skenario rilis terlewat, terbitkan lalu keluarkan entri episode berikutnya dari feed selama pendamping berhenti.
+
+**Hasil uji.** Sonarr memilih 720p Sub Indo dari tiga rilis yang memenuhi syarat. Adapter RSS melewati episode lama dan entri duplikat. Transfer berlanjut dari offset 1,25 MiB setelah kedua pendamping dimulai ulang. Sonarr mengimpor satu hardlink yang identik dengan sumber. Chromium memutar subtitle Inggris bawaan, memilih sidecar Indonesia setelah dimuat ulang, dan mengingat pilihan Inggris yang dibuat manual. Pemutaran berlanjut dari detik 70 pada ID file hasil impor.
+
+Setelah episode 3 keluar dari feed uji dan melewati waktu tayang yang dilaporkan Sonarr, Settings menampilkan status menunggu rilis untuk episode 3 sambil mempertahankan **Play Episode 2**. Sinkronisasi ulang tidak mengambil unduhan tambahan. ID seri dan indexer, file impor, serta progres tontonan bertahan setelah restart.
+
+**Regresi.** Sebanyak 373 tes terarah lulus dengan Chromium aktif, termasuk regresi ketika episode yang sudah tayang belum tersedia sementara episode sebelumnya bisa diputar. Status dan tombol Play lolos pemeriksaan keyboard dan tampilan di empat tema pada lebar 320 dan 1440 piksel.
+
 ## 5. Proses lokal yang dikelola AniBase
 
 ### Paket pendamping

@@ -214,6 +214,8 @@
             } else if (imported?.state === 'unavailable') {
                 manage.hidden = false;
                 announce('Could not check your downloads. Try again shortly.', true);
+            } else if (Number.isInteger(imported?.aired_episode)) {
+                announce(`Episode ${imported.aired_episode} aired. Sonarr is waiting for a matching release in your feed.`);
             } else if (Number.isInteger(imported?.next_episode) && Date.parse(imported.airs_at) > Date.now()) {
                 const airing = new Date(imported.airs_at).toLocaleString('en-US', {
                     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',

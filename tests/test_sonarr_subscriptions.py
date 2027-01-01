@@ -253,6 +253,18 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(read_status(), {"state": "available", "episode": 2,
                                              "file_id": "a" * 32,
                                              "anime_name": folder.name, "episode_path": relative.as_posix()})
+            previous = read_status()
+            link = subscriptions._read(self.profile)[0]
+            with patch.dict(link, since="2000-01-01T00:00:00Z"):
+                self.episodes.append({**episode, "id": 13, "episodeNumber": 3, "airDateUtc": "2001-01-01T00:00:00Z",
+                                      "monitored": True, "hasFile": False})
+                self.assertEqual(read_status(), {"state": "waiting", "aired_episode": 3, "latest_available": previous})
+                with patch.object(subscriptions, "queue_records", side_effect=SonarrDiagnosticError("sonarr_unreachable")):
+                    self.assertEqual(read_status(), previous)
+                self.queue.append({"seriesId": 8, "episodeId": 13, "status": "queued"})
+                self.assertEqual(read_status(), {"state": "queued", "episode": 3, "latest_available": previous})
+                self.queue.pop()
+                self.episodes.pop()
             other = "Season 01/Example Show - S01E03.mkv"
             (folder / other).write_bytes(b"video")
             self.imported_files[0]["relativePath"] = other
@@ -689,7 +701,8 @@ class SubscriptionBrowserTests(unittest.TestCase):
                         {title: 'Fixture Show', season: 2, state: 'active', subscription: 'signed-row'},
                     ] : []};
                     else if (action === 'status') result = {state: 'active', import_status: {
-                        state: 'available', episode: 7, play_url: '/player/fixture?file_id=verified',
+                        state: 'waiting', aired_episode: 8,
+                        latest_available: {state: 'available', episode: 7, play_url: '/player/fixture?file_id=verified'},
                     }};
                     else { active = false; result = {state: 'inactive'}; }
                     return {ok: true, json: async () => ({ok: true, ...result})};
@@ -698,6 +711,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
             page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/settings-subscriptions.js"))
             expect(page.locator('[data-subscriptions-list] li')).to_have_count(1)
             page.get_by_role("button", name="Check Status for Fixture Show, Season 2").click()
+            expect(page.locator('[data-subscription-current-status]')).to_contain_text("Episode 8 aired")
             expect(page.get_by_role("link", name="Play Episode 7")).to_have_attribute("href", "/player/fixture?file_id=verified")
             stop = page.get_by_role("button", name="Unsubscribe from Fixture Show, Season 2")
             stop.click()
@@ -766,16 +780,25 @@ class SubscriptionBrowserTests(unittest.TestCase):
                 let calls = 0;
                 window.fetch = async () => {
                     calls++;
-                    const imported = calls === 2 ? {state: 'indexing', episode: 3, latest_available: {
-                        state: 'available', episode: 2, play_url: '/episode-2'
-                    }} : calls > 2 ? {state: 'available', episode: 3, play_url: '/episode-3'} : undefined;
+                    const latest = {state: 'available', episode: 2, play_url: '/episode-2'};
+                    const imports = [
+                        undefined,
+                        {state: 'waiting', aired_episode: 3, latest_available: latest},
+                        {state: 'indexing', episode: 3, latest_available: latest},
+                        {state: 'available', episode: 3, play_url: '/episode-3'},
+                    ];
+                    const imported = imports[Math.min(calls - 1, imports.length - 1)];
                     return {ok: true, json: async () => ({ ok: true, state: 'active', import_status: imported })};
                 };
             }""")
             page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/subscriptions.js"))
             page.locator("[data-subscription-open]").click()
-            expect(page.locator("[data-subscription-message]")).to_contain_text("Episode 3 was imported")
+            message = page.locator("[data-subscription-message]")
+            expect(message).to_contain_text("Episode 3 aired")
             play = page.locator("[data-subscription-play]")
+            expect(play).to_have_attribute("href", "/episode-2")
+            page.clock.fast_forward(5000)
+            expect(message).to_contain_text("Episode 3 was imported")
             expect(play).to_have_attribute("href", "/episode-2")
             page.clock.fast_forward(8000)
             expect(play).to_have_attribute("href", "/episode-3")

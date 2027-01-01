@@ -440,6 +440,7 @@ def _import_status(call, link, series_id, library_path):
                 continue
 
     latest = indexing or available
+    now = datetime.now(timezone.utc)
     try:
         pending = []
         for row in queue_records(call, series_id=series_id):
@@ -456,11 +457,21 @@ def _import_status(call, link, series_id, library_path):
     except SonarrDiagnosticError:
         if not latest:
             raise
+    else:
+        if not indexing:
+            aired = max((row["episodeNumber"] for row in episodes.values()
+                         if row.get("monitored") is True and not row.get("hasFile")
+                         and (not available or row["episodeNumber"] > available["episode"])
+                         and (date := _airtime(row)) and date <= now), default=None)
+            if aired is not None:
+                result = {"state": "waiting", "aired_episode": aired}
+                if available:
+                    result["latest_available"] = available
+                return result
     if indexing and available:
         indexing["latest_available"] = available
     if latest:
         return latest
-    now = datetime.now(timezone.utc)
     upcoming = min(((date, row["episodeNumber"]) for row in episodes.values()
                     if row.get("monitored") is True and not row.get("hasFile")
                     and (date := _airtime(row)) and date > now), default=None)
