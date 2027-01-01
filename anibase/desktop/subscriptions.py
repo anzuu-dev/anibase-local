@@ -142,6 +142,22 @@ def _owned(series, link):
     return _record_id(series)
 
 
+def valid_destination(link, library):
+    """Sonarr may create missing directories, but must not follow a redirected season."""
+    folder = Path(link["path"])
+    if not library.is_absolute() or folder.parent != library or folder == library:
+        return False
+    season = folder / f'Season {link["season"]:02d}'
+    try:
+        return library.is_dir() and season.resolve() == season
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def active_in_library(profile, library):
+    return [link for link in _read(profile) if link["phase"] == "active" and valid_destination(link, library)]
+
+
 def _series_path(root, source, target, season):
     if source["local_name"]:
         name = source["local_name"]
@@ -329,7 +345,7 @@ def resume_pending():
                 for link in eligible:
                     if is_shutdown_requested():
                         return
-                    if Path(link["path"]).parent != Path(paths["library_path"]):
+                    if not valid_destination(link, Path(paths["library_path"])):
                         continue
                     try:
                         series = _existing(call, link["tvdb_id"])
@@ -399,7 +415,9 @@ def _indexed_import_id(path, info):
 def _import_status(call, link, series_id, library_path):
     root = Path(library_path)
     folder = Path(link["path"])
-    if not root.is_dir() or folder.parent != root or folder.resolve() != folder:
+    if folder.parent != root:
+        return {"state": "library_mismatch"}
+    if not valid_destination(link, root):
         return {"state": "library_unavailable"}
 
     since = datetime.fromisoformat(link["since"])
@@ -591,8 +609,10 @@ def subscribe(source, choice):
                     "path": str(path), "series_id": owner.get("series_id") if owner else None}
             links.append(link)
         path = Path(link["path"])
-        if path.parent != root or path.resolve() != path:
-            raise SubscriptionError("The saved series folder is outside the current library folder.")
+        if path.parent != root:
+            raise SubscriptionError("Select this series' original library in Automatic Downloads before subscribing.")
+        if not valid_destination(link, root):
+            raise SubscriptionError("Check the series and season folders before subscribing.")
         if local_path is not None and local_path != path:
             raise SubscriptionError("This subscription uses a different local folder.")
         if link.get("phase") != "adding":

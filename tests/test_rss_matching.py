@@ -3,13 +3,14 @@
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-from anibase.desktop import download_configuration as config, rss_bridge, rss_matching, rss_sources
+from anibase.desktop import download_configuration as config, rss_bridge, rss_matching, rss_sources, subscriptions
 
 
 def feed(*names):
@@ -195,6 +196,58 @@ class BridgeTests(unittest.TestCase):
             fetch.assert_called_once_with(self.source.url)
             config._write_state(self.profile, {"schema": 1, "options": {"rss_url": self.source.url}})
             self.assertEqual(self.request()[0], 404)
+
+    def test_cached_feed_only_exposes_subscriptions_in_the_selected_library(self):
+        first, second = self.profile / "First", self.profile / "Second"
+        shows, links = [], []
+        for sid, root in enumerate((first, second), 1):
+            title = root.name
+            path = root / title
+            path.mkdir(parents=True)
+            shows.append(dict(id=sid, title=title, path=str(path), seriesType="anime", tvdbId=sid,
+                              seasonFolder=True, monitored=True, seasons=[dict(seasonNumber=1, monitored=True)]))
+            links.append(dict(phase="active", keys=[title], series_id=sid, tvdb_id=sid, season=1,
+                              title=title, path=str(path), since="2026-12-01T00:00:00+00:00"))
+        subscriptions._save(self.profile, links)
+
+        def sonarr(endpoint, query=None):
+            if endpoint == "series":
+                return shows
+            if endpoint == "episode":
+                sid = query["seriesId"]
+                return [dict(id=sid, seriesId=sid, seasonNumber=1, episodeNumber=2,
+                             absoluteEpisodeNumber=2, monitored=True, hasFile=False)]
+            self.assertEqual(endpoint, "parse")
+            sid = 1 if "First" in query["title"] else 2
+            return dict(series={"id": sid}, episodes=[dict(id=sid, seriesId=sid, seasonNumber=1)],
+                        parsedEpisodeInfo={"episodeNumbers": [2]})
+
+        def read(options, library):
+            config._write_state(self.profile, {"schema": 1, "options": {**options, "library_path": str(library)}})
+            status, body = self.request()
+            self.assertEqual(status, 200)
+            return [item.text for item in ET.fromstring(body).findall("channel/item/guid")]
+
+        with patch.object(rss_bridge, "_download", return_value=feed("First - 02 (720p)", "Second - 02 (720p)")) as fetch, \
+             patch.object(rss_bridge, "series_api", side_effect=lambda *_: nullcontext(sonarr)):
+            for options in (self.options, {"rss_url": "https://example.com/feed"}):
+                source = rss_bridge.source_for(options)
+                self.url = urlsplit(rss_bridge.ensure(self.profile, 18982, "private-key", source))
+                self.assertEqual(read(options, first), ["release-1"])
+                self.assertEqual(read(options, second), ["release-2"])
+                self.assertEqual(read(options, self.profile / "Missing"), ["anibase-no-matches"])
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_library_switch_during_fetch_discards_the_response(self):
+        def change_library(_url):
+            config._write_state(self.profile, {"schema": 1, "options": {
+                **self.options, "library_path": str(self.profile / "Other"),
+            }})
+            return feed("Example - 02 (720p)")
+
+        with patch.object(rss_bridge, "_download", side_effect=change_library):
+            self.assertEqual(self.request()[0], 404)
+            self.assertEqual(self.request()[0], 200)
 
     def test_rate_limit_blocks_immediate_retry(self):
         response = Mock(status_code=429, headers={"Retry-After": "1800"})

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from anibase.background import join_background_jobs
-from anibase.desktop import companions
+from anibase.desktop import companions, subscriptions
 from anibase.desktop import download_configuration as configuration
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths, plan_download_paths
 from anibase.desktop.rss_sources import Source
@@ -235,6 +235,50 @@ class DownloadSetupTests(unittest.TestCase):
                 configuration._prepare_configuration(self.profile, {"working_path": str(self.working)}, feed)
             self.assertEqual(caught.exception.code, "folder_locked")
             self.assertTrue(existing.is_file())
+
+    def test_library_switch_preserves_subscription_paths_and_rechecks_before_writing(self):
+        self.profile.mkdir()
+        other = self.base / "Other"
+        other.mkdir()
+        settings = {"library_paths": [str(self.library), str(other)]}
+        source = Source("custom", "Custom RSS", "https://example.com/feed")
+        options = {"library_path": str(self.library), "working_path": str(self.working), "rss_url": source.url}
+        saved = {"schema": 1, "revision": 4, "configured": True, "matched_rss": True,
+                 "options": options, "resources": {"quality_profile_id": 8}}
+        configuration._write_state(self.profile, saved)
+        link = {"keys": ["anilist:12"], "title": "Example", "tvdb_id": 123, "season": 1,
+                "series_id": 11, "path": str(self.library / "Example")}
+        change = {**options, "library_path": str(other), "legal_notice_accepted": True}
+        headers = {"X-Action-Token": "host"}
+        with patch.object(configuration, "get_user_data_dir", return_value=str(self.base)), \
+             patch.object(configuration, "load_settings", return_value=settings), \
+             patch("anibase.web.api.subscription_routes.load_settings", return_value=settings), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=self.base), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host"), \
+             patch.object(configuration, "_enqueue") as enqueue, \
+             patch.object(subscriptions, "pending_changes", threading.Event()):
+            client = create_app().test_client()
+            for phase in ("active", "adding", "removing"):
+                subscriptions._save(self.profile, [{**link, "phase": phase}])
+                for action in ("preflight", "enable", "retry"):
+                    with self.subTest(phase=phase, action=action):
+                        response = client.post("/api/subscriptions/" + action, headers=headers, json=change)
+                        self.assertEqual(response.status_code, 400)
+                        self.assertEqual(response.json["error"], "library_in_use")
+                with self.assertRaisesRegex(DownloadPathError, "original library"):
+                    configuration._prepare_configuration(self.profile, change, source)
+                self.assertEqual(configuration._read_state(self.profile), saved)
+                self.assertEqual(configuration.preflight_setup(settings, {})["library_path"], str(self.library))
+            enqueue.assert_not_called()
+            self.assertEqual(list(self.working.iterdir()), [])
+            inactive = {**link, "phase": "inactive"}
+            subscriptions._save(self.profile, [inactive])
+            _, work, updated = configuration._prepare_configuration(self.profile, change, source)
+            self.assertEqual(work, self.working)
+            self.assertEqual(updated["revision"], 5)
+            self.assertEqual(updated["options"]["library_path"], str(other))
+            self.assertEqual(subscriptions._read(self.profile), [inactive])
 
     def test_pause_remembers_notice_without_granting_startup(self):
         self.profile.mkdir()

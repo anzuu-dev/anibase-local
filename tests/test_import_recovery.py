@@ -225,6 +225,17 @@ class ImportRecoveryTests(unittest.TestCase):
             self.run_check()
         self.assertEqual(self.renames, [])
 
+    def test_redirected_season_cannot_receive_a_recovered_download(self):
+        season = Path(self.link["path"]) / "Season 04"
+        try:
+            season.symlink_to(self.work, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory symlinks are unavailable")
+        self.run_check()
+        self.assertEqual(self.renames, [])
+        self.assertEqual(self.commands, [])
+        self.assertEqual(self.old.read_bytes(), b"test")
+
     def test_no_write_repeated_after_lost_response(self):
         original = self.qbit
 

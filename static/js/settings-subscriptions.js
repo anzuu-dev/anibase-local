@@ -75,6 +75,7 @@
             case 'queued': return imported.reason === 'transfer_waiting' ? 'Waiting for download to resume' : 'Queued';
             case 'paused': return 'Download paused';
             case 'blocked': return imported.reason === 'import_blocked' ? 'Import on hold' : 'Download needs attention';
+            case 'library_mismatch': return 'Select the original library folder to resume downloads';
             case 'library_unavailable': return 'Reconnect the library folder';
             case 'unavailable': return 'Download status unavailable';
             case 'waiting': return Number.isInteger(imported.aired_episode)

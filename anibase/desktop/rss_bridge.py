@@ -6,6 +6,7 @@ import threading
 import time
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 from anibase.desktop import companions, rss_sources
 from anibase.integrations.sonarr import series_api
@@ -101,10 +102,11 @@ class _Feed(HTTPServer):
         from anibase.desktop.download_configuration import _read_state
 
         if companions._is_enabled(self.profile):
-            return source_for(_read_state(self.profile).get("options", {}))
-        return None
+            options = _read_state(self.profile).get("options", {})
+            return source_for(options), options.get("library_path")
+        return None, None
 
-    def render(self, source):
+    def render(self, source, library_path):
         from anibase.desktop import custom_rss, rss_matching, subscriptions
 
         is_preset = source in rss_sources.MANUAL_PRESETS
@@ -128,18 +130,19 @@ class _Feed(HTTPServer):
             self.last_check = (source, None)
             self.cache = {source: (now + 300, items)}
             self.retry = 0
-        links = subscriptions._read(self.profile)
-        if not any(link["phase"] == "active" for link in links):
+        library = Path(library_path or "")
+        eligible = subscriptions.active_in_library(self.profile, library)
+        if not eligible:
             return adapter.render(items, [], None)
         from anibase.desktop.import_recovery import remember_matches
 
         matches = {}
         with series_api(self.port, self.key, self.profile / "sonarr") as call:
             if is_preset:
-                data = rss_matching.render(items, links, call, resolution=source.resolution, matches=matches)
+                data = rss_matching.render(items, eligible, call, resolution=source.resolution, matches=matches)
             else:
-                data = custom_rss.render(items, links, call)
-        if subscriptions._read(self.profile) != links:
+                data = custom_rss.render(items, eligible, call)
+        if subscriptions.active_in_library(self.profile, library) != eligible:
             raise ValueError("Subscriptions changed during the feed check.")
         if matches:
             remember_matches(self.profile, source, matches)
@@ -152,13 +155,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            source = self.server.selected()
+            source, library_path = self.server.selected()
             if (not source or self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}"
                     or not hmac.compare_digest(self.path.encode(), _path(self.server.key, source).encode())):
                 self.send_error(404)
                 return
-            data = self.server.render(source)
-            if self.server.selected() != source:
+            data = self.server.render(source, library_path)
+            if self.server.selected() != (source, library_path):
                 self.send_error(404)
                 return
         except Exception:

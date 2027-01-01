@@ -431,6 +431,22 @@ class SubscriptionFlowTests(unittest.TestCase):
                              {"state": "downloading", "episode": 3, "progress_percent": 50})
             self.queue.reverse()
 
+    def test_legacy_library_mismatch_can_be_restored_or_unsubscribed(self):
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        links = subscriptions._read(self.profile)
+        reference = subscriptions.link_reference(links[0])
+        other = self.profile / "Other"
+        other.mkdir()
+        with patch.object(subscriptions.companions, "profile_path", return_value=self.profile):
+            with patch.dict(self.config["options"], library_path=str(other)):
+                status = subscriptions.saved_status(reference)
+                self.assertEqual(status["import_status"], {"state": "library_mismatch"})
+            self.assertEqual(subscriptions.saved_status(reference)["import_status"]["next_episode"], 2)
+            self.assertEqual(subscriptions._read(self.profile), links)
+            with patch.dict(self.config["options"], library_path=str(other)):
+                self.assertEqual(subscriptions.unsubscribe_saved(reference)["state"], "inactive")
+            self.assertFalse(self.show["monitored"])
+
     def test_unsubscribe_preserves_other_links_and_resubscribe_skips_backlog(self):
         first, part, second = source(41), source(42), source(43)
         for link, season in ((first, 1), (part, 1), (second, 2)):

@@ -129,11 +129,14 @@ def api_subscription_enable():
     try:
         options = rss_sources.selection(body)
         options.update(_folder_options(body))
+        queued = request_setup(options)
     except DownloadPathError as error:
         return json_error(error.code, str(error), 400)
+    except DownloadConfigurationError as error:
+        return json_error("invalid_download_settings", str(error), 409)
     except rss_sources.SourceError as error:
         return json_error("invalid_rss_source", str(error), 400)
-    if not request_setup(options):
+    if not queued:
         return json_error("setup_busy", "Automatic Downloads setup is busy. Check its status and try again.", 409)
     return jsonify(ok=True, state="setting_up"), 202
 

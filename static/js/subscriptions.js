@@ -208,6 +208,9 @@
                 announce(`Importing episode ${imported.episode} into your library…`);
             } else if (imported?.state === 'indexing') {
                 announce(`Episode ${imported.episode} was imported. Adding it to your library index…`);
+            } else if (imported?.state === 'library_mismatch') {
+                manage.hidden = false;
+                announce('This series uses a different library. Select its original folder in Automatic Downloads to resume new episodes.', true);
             } else if (imported?.state === 'library_unavailable') {
                 settings.hidden = false;
                 announce('The library folder is unavailable. Reconnect it and check again.', true);

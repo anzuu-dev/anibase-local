@@ -85,6 +85,9 @@ def _verified(call, row, match, matcher, library):
 
 def _recover(profile, saved, source, matches, call, connection):
     rows = queue_records(call)
+    options = saved["options"]
+    library = Path(options["library_path"])
+    folder = Path(options["working_path"]) / "complete"
     matcher = None
     for row in rows:
         digest = (row.get("downloadId") or "").lower()
@@ -93,19 +96,17 @@ def _recover(profile, saved, source, matches, call, connection):
             continue
         if sum((item.get("downloadId") or "").lower() == digest for item in rows) != 1:
             continue
-        options = saved["options"]
-        folder = Path(options["working_path"]) / "complete"
         if Path(row["outputPath"]) != folder / match["original"]:
             continue
         if matcher is None:
-            links = subscriptions._read(profile)
-            matcher = rss_matching.ReleaseMatcher(call, links, source.resolution)
-        if not _verified(call, row, match, matcher, Path(options["library_path"])):
+            eligible = subscriptions.active_in_library(profile, library)
+            matcher = rss_matching.ReleaseMatcher(call, eligible, source.resolution)
+        if not _verified(call, row, match, matcher, library):
             continue
         # Serialize the actual mutation with pause, reconfiguration and unsubscribe.
         with config.subscription_operation() as (current, latest, endpoint):
             if (current != profile or latest != saved or endpoint != connection
-                    or subscriptions._read(profile) != links or is_shutdown_requested()
+                    or subscriptions.active_in_library(profile, library) != eligible or is_shutdown_requested()
                     or _read_matches(profile, source).get(digest) != match):
                 return
             config.validate_saved_storage(profile)
