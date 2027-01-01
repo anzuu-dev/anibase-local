@@ -118,3 +118,32 @@ Preserve legacy name routes only when a name resolves uniquely. Ambiguous names 
 - Batch H verifies playback, search, backup, Watchdog, Sonarr, MAL, LAN, safety and upgrades end to end.
 
 A path or filename alone cannot reliably identify a moved file in every case. Evidence and a user decision are required for ambiguous matches. A backup cannot recover data it did not include, so backup coverage and restoration must be tested before migration is enabled.
+
+## Batch H verification
+
+The Linux checks used AniBase Local `6dd94ba` and AniBase Private `1098716`,
+temporary profiles, generated video, and isolated test networks.
+
+- The full source checks passed in both editions. Local passed 891 tests with
+  5 skipped. Private passed 986 with 4 skipped.
+- Chromium in both editions imported category-based legacy history after a
+  configured drive became available. The backup SQLite database was restored
+  into a fresh database and checked for the original resume position. The
+  saved JSON mirror was checked against its source.
+- A real Watchdog observer kept the file ID through a directory move and a
+  filename change. A subsequent copy and deletion produced a separate file ID.
+  Review Matches assigned that file to a new series and linked its previous
+  progress. Continue Watching opened the selected file and playback advanced
+  past the saved position after a rescan.
+- Focused suites passed 94 checks in Local and 159 in Private. They covered
+  library identity, Auto Import, MAL with test responses, and, in Private,
+  Library Sharing and Ongoing Tracker. LAN route checks ran through the source
+  suite. A separate device on a physical LAN was outside this run.
+- A Local run with managed Sonarr and qBittorrent downloaded and imported
+  generated media using a fixture feed and torrent peer. Spotlight found the
+  episode. Both the legacy player and the Library Sources ID served it.
+  The test did not use a public RSS feed or personal MAL credentials.
+
+Native Windows verification is pending. When a Windows test environment is
+available, run the source checks and repeat the move, rename, disconnect,
+restore and playback scenarios with Windows paths and drives.

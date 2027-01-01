@@ -55,6 +55,16 @@ class ImportedPlaybackTests(test_data_sync_b3._IsolatedScannerBase):
             with client.get(stream_route, headers={"Range": "bytes=0-15"}) as response:
                 self.assertEqual(response.status_code, 206)
                 self.assertEqual(response.data, staging.read_bytes()[:16])
+            with db.db_connection() as conn:
+                indexed = conn.execute("""
+                    SELECT id FROM library_files WHERE relative_path = ? AND available = 1
+                """, ((Path(anime) / relative).as_posix(),)).fetchall()
+            self.assertEqual(len(indexed), 1)
+            file_id = indexed[0][0]
+            self.assertEqual(client.get(f"/library/file/{file_id}").status_code, 200)
+            with client.get(f"/library/file/{file_id}/stream", headers={"Range": "bytes=0-15"}) as response:
+                self.assertEqual(response.status_code, 206)
+                self.assertEqual(response.data, staging.read_bytes()[:16])
             self.assertEqual(watch.load_history_data(), {})
             self.assertEqual(watch.load_watch_status(), {})
             scrobble.assert_not_called()
