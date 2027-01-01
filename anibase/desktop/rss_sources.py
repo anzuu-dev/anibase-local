@@ -10,9 +10,15 @@ class Source:
     url: str
 
 
-# Ordered by preference. M15.1 Batch B has not cleared a public preset yet.
-# Add only reviewed sources with stable IDs and permission for automated use.
+# Only reviewed providers may be selected by Automatic or used for fallback.
 APPROVED: tuple[Source, ...] = ()
+# These feeds require an explicit choice by the host. Never include them in
+# Automatic, even when a previous setup used the same provider.
+MANUAL_PRESETS = (
+    Source("subsplease-all", "SubsPlease · All resolutions (preview)", "https://subsplease.org/rss/"),
+    Source("subsplease-1080p", "SubsPlease · 1080p (preview)", "https://subsplease.org/rss/?r=1080"),
+    Source("subsplease-720p", "SubsPlease · 720p (preview)", "https://subsplease.org/rss/?r=720"),
+)
 CUSTOM = "custom"
 AUTO = "auto"
 
@@ -35,7 +41,7 @@ def selection(body):
         raise SourceError("Only Custom RSS accepts a feed URL.")
     if key == AUTO and not APPROVED:
         raise SourceError("No automatic RSS source is available. Choose Custom RSS.")
-    if key != AUTO and not any(item.key == key for item in APPROVED):
+    if key != AUTO and not any(item.key == key for item in APPROVED + MANUAL_PRESETS):
         raise SourceError("This RSS source is unavailable. Choose another source.")
     return {"rss_source": key}
 
@@ -49,7 +55,7 @@ def candidates(options, previous):
     if key == AUTO:
         preferred = previous.get("rss_active")
         return sorted(APPROVED, key=lambda item: item.key != preferred)
-    return [item for item in APPROVED if item.key == key]
+    return [item for item in APPROVED + MANUAL_PRESETS if item.key == key]
 
 
 def saved_options(source, options, previous):
@@ -74,10 +80,13 @@ def describe(options):
     choices = [{"id": item.key, "label": item.label} for item in APPROVED]
     if choices:
         choices.insert(0, {"id": AUTO, "label": "Automatic"})
+    choices.extend({"id": item.key, "label": item.label, "preview": True} for item in MANUAL_PRESETS)
     choices.append({"id": CUSTOM, "label": "Custom RSS"})
-    selected = options.get("rss_source", CUSTOM if options else choices[0]["id"])
+    default = AUTO if APPROVED else ("" if MANUAL_PRESETS else CUSTOM)
+    selected = options.get("rss_source", CUSTOM if options else default)
     active = options.get("rss_active") if selected == AUTO else selected
-    label = next((item.label for item in APPROVED
+    allowed = APPROVED if selected == AUTO else APPROVED + MANUAL_PRESETS
+    label = next((item.label for item in allowed
                   if item.key == active and item.url == options.get("rss_url")), None)
     if selected == CUSTOM and options.get("rss_url"):
         label = "Custom RSS"

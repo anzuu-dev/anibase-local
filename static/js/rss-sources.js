@@ -24,9 +24,16 @@ window.AniBaseRssSources = {
         const selector = form.elements.rss_source;
         const input = form.elements.rss_url;
         const choices = setup.rss?.choices || [{ id: 'custom', label: 'Custom RSS' }];
+        const help = form.querySelector('[data-rss-help]');
         selector.replaceChildren(...choices.map(item => new Option(item.label, item.id)));
-        selector.value = setup.rss?.selected || 'custom';
-        if (!selector.value) selector.value = 'custom';
+        if (setup.rss?.selected === '') {
+            const prompt = new Option('Choose a release source', '', true, true);
+            prompt.disabled = true;
+            selector.prepend(prompt);
+        } else {
+            selector.value = setup.rss?.selected || 'custom';
+            if (!selector.value) selector.value = 'custom';
+        }
         input.value = setup.options.rss_url || '';
         input.pattern = '[Hh][Tt][Tt][Pp][Ss]://.+';
         input.title = 'Enter the full torrent RSS link starting with https://';
@@ -36,6 +43,12 @@ window.AniBaseRssSources = {
 
         function sync() {
             const custom = selector.value === 'custom';
+            const selected = choices.find(item => item.id === selector.value);
+            selector.title = selector.selectedOptions[0]?.textContent || '';
+            help.textContent = selected?.preview
+                ? 'Sonarr will check this feed regularly. Use it only with permission. Some episodes may not match, and Indonesian subtitles are not guaranteed.'
+                : selector.value === 'auto' ? 'Automatic can try another approved source during setup.'
+                : 'One source covers all your subscriptions.';
             form.querySelectorAll('[data-rss-custom]').forEach(node => { node.hidden = !custom; });
             input.required = custom;
             input.disabled = !custom;

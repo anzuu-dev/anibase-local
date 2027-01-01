@@ -2098,10 +2098,10 @@
                     <div class="settings-row" data-rss-selector hidden>
                         <div class="settings-row-meta">
                             <label class="settings-label" for="downloadRssSource">Release Source</label>
-                            <p class="settings-helper">Automatic can try another listed source during setup.</p>
+                            <p class="settings-helper" id="downloadSourceHelp" data-rss-help>One source covers all your subscriptions.</p>
                         </div>
                         <div class="settings-row-control">
-                            <select id="downloadRssSource" name="rss_source" class="settings-input" required>
+                            <select id="downloadRssSource" name="rss_source" class="settings-input" required aria-describedby="downloadSourceHelp">
                                 <option value="custom">Custom RSS</option>
                             </select>
                         </div>
@@ -2174,6 +2174,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/rss-sources.js', v='3') }}" defer></script>
+<script src="{{ url_for('static', filename='js/rss-sources.js', v='4') }}" defer></script>
 <script src="{{ url_for('static', filename='js/settings.js', v='43') }}" defer></script>
 {% endblock %}

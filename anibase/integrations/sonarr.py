@@ -144,9 +144,14 @@ def _rss_health(indexers, checks):
     if (len(enabled) != 1 or enabled[0].get("implementation") != "TorrentRssIndexer"
             or not _managed_record(enabled, "AniBase RSS")):
         return "missing"
-    if any(check.get("type") in ("warning", "error") and
-           "indexer" in str(check.get("source", "")).lower() for check in checks):
-        return "warning"
+    for check in checks:
+        # Torrent RSS monitors new releases only. Sonarr independently warns
+        # about the absence of a search provider even when RSS is healthy.
+        source = str(check.get("source", "")).lower()
+        if source == "indexersearchcheck" and check.get("type") == "warning":
+            continue
+        if check.get("type") in ("warning", "error") and "indexer" in source:
+            return "warning"
     return "configured"
 
 

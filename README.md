@@ -60,11 +60,14 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
 
 Each Linux and Windows release includes Sonarr and qBittorrent. Both services stay off until you enable Automatic Downloads. You can use the library, player, Auto Import, schedule and MyAnimeList sync independently.
 
-On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Enter a public HTTPS torrent RSS feed you are authorized to use and review the BitTorrent notice. If you have multiple libraries, choose where to save episodes. Select **Enable & Subscribe** to continue.
+On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Choose a **Release Source** you have permission to use for repeated checks, downloads and sharing. If you have multiple libraries, choose where to save episodes. Review the BitTorrent notice and select **Enable & Subscribe** in the dialog.
+
+- **SubsPlease (preview)** lets you select all resolutions, 1080p or 720p without entering a URL. [SubsPlease publishes these feeds](https://subsplease.org/rss-feeds/). Some episodes may not match, and Indonesian subtitles are not guaranteed.
+- **Custom RSS** accepts your own public HTTPS torrent feed. Your saved URL stays selected on upgrade.
 
 AniBase creates a separate **AniBase Downloads** folder next to your library when possible. To use an existing folder instead, expand **Download location** before activation. Keep it separate from your libraries, Movies and Auto Import. If setup fails, correct the highlighted problem and retry. Pausing preserves the working folder, feed and accepted notice. Select **Resume** to start the services again.
 
-The same feed serves all subscriptions. AniBase keeps your existing URL and shows source problems reported by Sonarr in Settings. Custom RSS is currently the only option. [Source testing](docs/m15-1-batch-b-rss.md) has yet to identify a provider suitable for a built-in preset.
+One feed serves all subscriptions. Sonarr checks the selected feed periodically. AniBase never selects a preview feed automatically or switches to one as a fallback. You can change your choice in Settings. [Source testing](docs/m15-1-batch-b-rss.md) describes current matching limitations.
 
 Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
 

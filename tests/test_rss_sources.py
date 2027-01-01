@@ -20,7 +20,7 @@ PRESETS = (FIRST, SECOND)
 
 class SourceSelectionTests(unittest.TestCase):
     def test_custom_only_and_legacy_profile(self):
-        with patch.object(rss, "APPROVED", ()):
+        with patch.object(rss, "APPROVED", ()), patch.object(rss, "MANUAL_PRESETS", ()):
             self.assertEqual(rss.describe({})["choices"], [{"id": "custom", "label": "Custom RSS"}])
             with self.assertRaises(rss.SourceError):
                 rss.selection({"rss_source": "auto"})
@@ -40,6 +40,36 @@ class SourceSelectionTests(unittest.TestCase):
         with patch.object(rss, "APPROVED", (FIRST,)):
             self.assertTrue(rss.describe(options)["unavailable"])
             self.assertEqual(rss.describe(options)["selected"], "custom")
+
+    def test_preview_requires_explicit_choice_and_never_enters_automatic(self):
+        info = rss.describe({})
+        self.assertEqual(info["selected"], "")
+        self.assertIsNone(info["active"])
+        self.assertFalse(info["unavailable"])
+        self.assertEqual([item["id"] for item in info["choices"] if item.get("preview")],
+                         ["subsplease-all", "subsplease-1080p", "subsplease-720p"])
+        self.assertNotIn("https:", str(info))
+        for key in ("", "auto", "subsplease"):
+            with self.assertRaises(rss.SourceError):
+                rss.selection({"rss_source": key})
+        previous = {"rss_url": CUSTOM}
+        self.assertEqual(rss.describe(previous)["selected"], "custom")
+        for source, suffix in zip(rss.MANUAL_PRESETS, ("", "?r=1080", "?r=720")):
+            self.assertEqual(source.url, "https://subsplease.org/rss/" + suffix)
+            options = rss.selection({"rss_source": source.key})
+            self.assertEqual(rss.candidates(options, previous), [source])
+            with self.assertRaises(rss.SourceError):
+                rss.selection({**options, "rss_url": CUSTOM})
+            previous = rss.saved_options(source, options, previous)
+            self.assertEqual(rss.custom_url(previous), CUSTOM)
+            self.assertEqual(rss.describe(previous)["active"], source.label)
+            with patch.object(rss, "APPROVED", PRESETS):
+                forged = {**previous, "rss_source": "auto"}
+                self.assertTrue(rss.describe(forged)["unavailable"])
+                self.assertEqual(rss.candidates({"rss_source": "auto"}, previous), list(PRESETS))
+        with patch.object(rss, "MANUAL_PRESETS", ()):
+            self.assertTrue(rss.describe(previous)["unavailable"])
+            self.assertEqual(rss.describe(previous)["selected"], "custom")
 
     def test_preset_requests_use_only_server_urls_and_require_host_consent(self):
         path = "/api/subscriptions/enable"
@@ -63,6 +93,13 @@ class SourceSelectionTests(unittest.TestCase):
             result = client.post(path, json={**body, "rss_active": "forged"}, headers=headers)
             self.assertEqual(result.status_code, 202)
             worker.assert_called_once_with({"library_path": "/anime", "working_path": "/work", "rss_source": "auto"})
+            worker.reset_mock()
+            preview = {"rss_source": "subsplease-all", "legal_notice_accepted": True}
+            for change in ({"legal_notice_accepted": False}, {"rss_url": CUSTOM}):
+                self.assertEqual(client.post(path, json={**preview, **change}, headers=headers).status_code, 400)
+            worker.assert_not_called()
+            self.assertEqual(client.post(path, json=preview, headers=headers).status_code, 202)
+            worker.assert_called_once_with({"rss_source": "subsplease-all"})
 
     def test_invalid_urls_and_transient_dns_retry(self):
         for value in ("http://example.org", "https://localhost/feed", "https://127.0.0.1",
@@ -137,7 +174,11 @@ class SonarrFeedTests(unittest.TestCase):
         entry = {"name": "AniBase RSS", "implementation": "TorrentRssIndexer", "enableRss": True}
         self.assertEqual(sonarr._rss_health([], []), "missing")
         self.assertEqual(sonarr._rss_health([entry], []), "configured")
+        search = {"type": "warning", "source": "IndexerSearchCheck"}
+        self.assertEqual(sonarr._rss_health([entry], [search]), "configured")
+        self.assertEqual(sonarr._health_counts([search])["warning"], 1)
         checks = [{"type": "warning", "source": "IndexerStatusCheck", "message": "private diagnostic"}]
+        self.assertEqual(sonarr._rss_health([entry], [search, *checks]), "warning")
         with sonarr_server([json_reply(value) for value in (identity, checks, [entry])]) as (port, calls):
             result = sonarr.probe_sonarr(port, "key", profile, check_rss=True)
         self.assertEqual(result["rss_state"], "warning")

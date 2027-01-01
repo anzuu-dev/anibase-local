@@ -13,13 +13,13 @@ platforms: [linux-x86_64, windows-x86_64]
 
 **Status M15 awal.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F untuk paket rilis ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
 
-**M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform.
+**M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna.
 
 ## 1. Distribusi dan cakupan
 
-Pengguna **AniBase** memasukkan satu feed torrent RSS publik melalui HTTPS di **Subscribe** atau **Settings → Automatic Downloads**. AniBase memilih library tunggal dan menyiapkan folder kerja terpisah, proses lokal, akses API, profil kualitas dan konfigurasi RSS. Langganan memantau episode mendatang pada musim yang cocok.
+Pengguna **AniBase** memilih satu preset uji atau memasukkan feed torrent RSS publik melalui HTTPS di **Subscribe** atau **Settings → Automatic Downloads**. AniBase memilih library tunggal dan menyiapkan folder kerja terpisah, proses lokal, akses API, profil kualitas dan konfigurasi RSS. Langganan memantau episode mendatang pada musim yang cocok.
 
-**M15.1 Batch A — 1 Januari 2027.** Setiap paket rilis menyertakan Sonarr v4 dan qBittorrent headless. Layanan hanya berjalan setelah pengguna menyetujui pemberitahuan BitTorrent dan mengaktifkan Automatic Downloads. Pemutar, Auto Import, Schedule dan sinkronisasi MAL tetap dapat digunakan secara mandiri. Setup tersedia langsung di **Subscribe** atau melalui Settings. Pemilihan RSS bawaan masih menunggu validasi sumber.
+**M15.1 Batch A — 1 Januari 2027.** Setiap paket rilis menyertakan Sonarr v4 dan qBittorrent headless. Layanan hanya berjalan setelah pengguna menyetujui pemberitahuan BitTorrent dan mengaktifkan Automatic Downloads. Pemutar, Auto Import, Schedule dan sinkronisasi MAL tetap dapat digunakan secara mandiri. Setup tersedia langsung di **Subscribe** atau melalui Settings. Pemilihan otomatis masih menunggu validasi sumber.
 
 **Cakupan kode.** Detail anime lokal dan eksternal menyediakan langganan pada host. Bila format diketahui, aksi tersedia untuk TV, TV Short, ONA dan OVA. Langganan berlaku per musim TVDB untuk episode mendatang. Profil menerima 720p dan 1080p, dengan urutan subtitle Indonesia, Inggris, lalu resolusi sebagai pembanding skor bahasa yang sama. Upgrade otomatis dimatikan.
 
@@ -31,7 +31,7 @@ Pengguna **AniBase** memasukkan satu feed torrent RSS publik melalui HTTPS di **
 
 **[M15.1 Batch B — hasil validasi RSS](m15-1-batch-b-rss.md).** Belum ada preset yang lolos. Untuk pekan 25–31 Desember 2026, Sonarr mengenali 5 dari 13 episode uji pada judul asli. Eksperimen alias offline mengenali 11. Custom RSS tetap tersedia.
 
-**M15.1 Batch C — pengelolaan sumber RSS, 1 Januari 2027.** Subscribe dan Settings memakai [daftar sumber yang sama](../anibase/desktop/rss_sources.py). Daftar preset masih kosong. Pengguna cukup mengisi **Custom RSS Feed** sekali untuk semua langganan. Profil lama tetap memakai URL yang tersimpan.
+**M15.1 Batch C — pengelolaan sumber RSS, 1 Januari 2027.** Subscribe dan Settings memakai [daftar sumber yang sama](../anibase/desktop/rss_sources.py). Pada Batch C hanya **Custom RSS Feed** yang tersedia. Batch H menambah pilihan manual. Profil lama tetap memakai URL yang tersimpan.
 
 - Setelah ada sumber yang lolos validasi Batch B, kedua formulir akan menawarkan **Automatic**, nama tiap penyedia, dan **Custom RSS**. URL preset ditentukan server. Saat pengguna memilih penyedia tertentu atau Custom RSS, AniBase hanya mencoba sumber itu.
 - Saat setup **Automatic**, AniBase mendahulukan preset aktif yang masih terdaftar. Bila alamat gagal divalidasi atau Sonarr menolak konfigurasi indexer dengan HTTP 400, AniBase dapat mencoba preset berikutnya. Kegagalan DNS dan koneksi saat membaca konfigurasi indexer lokal mendapat satu percobaan ulang setelah satu detik. Respons HTTP 429 dari API Sonarr atau hasil penulisan yang tidak pasti menghentikan setup. Jika semua pilihan ditolak, konfigurasi lama yang sudah berhasil dipertahankan selama folder tetap sama.
@@ -50,7 +50,7 @@ Pengguna **AniBase** memasukkan satu feed torrent RSS publik melalui HTTPS di **
 
 Jalankan regresi dengan `python -m unittest tests.test_sonarr_subscriptions tests.test_sonarr tests.test_rss_sources tests.test_m15_mapping tests.test_m15_rss`.
 
-**Pada studi Batch A**, SubsPlease menjadi kandidat melalui Torrent RSS Feed bawaan Sonarr. Shana Project gagal dalam pengujian ukuran konten. Setup saat ini menerima satu feed HTTPS yang diisi pengguna. Penerimaan preset untuk distribusi masih terbuka.
+**Pada studi Batch A**, SubsPlease menjadi kandidat melalui Torrent RSS Feed bawaan Sonarr. Shana Project gagal dalam pengujian ukuran konten. Batch H memisahkan preset pilihan pengguna dari sumber yang lolos untuk pemilihan otomatis.
 
 | Kandidat | Akses dan kemampuan | Keputusan M15 |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 
 ## 4. Alur pengguna dan kontrak folder
 
-1. **Aktivasi sekali.** Bila ada beberapa library, pilih tujuan episode. Masukkan satu feed torrent RSS publik melalui HTTPS dan konfirmasi pemberitahuan BitTorrent. Profil kelolaan memakai rasio seeding `0` dengan aksi Pause. File unduhan dipertahankan.
+1. **Aktivasi sekali.** Bila ada beberapa library, pilih tujuan episode. Pilih preset yang diizinkan atau masukkan satu feed torrent RSS publik melalui HTTPS. Konfirmasi pemberitahuan BitTorrent. Profil kelolaan memakai rasio seeding `0` dengan aksi Pause. File unduhan dipertahankan.
 2. **Persiapan otomatis.** Settings menampilkan tahap pemeriksaan folder, proses, qBittorrent dan RSS. Jika salah satu tahap gagal, perbaiki input lalu pilih **Retry**.
 3. **Subscribe.** Buka detail anime lokal atau eksternal, termasuk lewat Schedule. Satu klik cukup saat identitas seri dan musim cocok. Jika perlu konfirmasi, dialog menampilkan kandidat berdasarkan judul, tahun, TVDB ID dan musim.
 4. **Pantau.** **Subscribed** berarti Sonarr telah mengonfirmasi monitoring. **Check Status** memeriksa antrean dan impor. **Play Episode** muncul ketika file sesuai dengan episode dan musim serta bisa dibuka dari library.
@@ -112,7 +112,7 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 
 ### M15.1 Batch F — status unduhan dan pengelolaan langganan, 1 Januari 2027
 
-- **Subscribe** menampilkan judul dan panduan mencari tautan RSS. Pengguna masih perlu mengisi satu feed torrent HTTPS publik yang diizinkan dan menyetujui pemberitahuan BitTorrent saat aktivasi pertama. Bila status awal gagal dimuat di Settings, **Check Again** memeriksa ulang sebelum aktivasi tersedia.
+- **Subscribe** menampilkan judul dan panduan mencari tautan RSS. Saat aktivasi pertama, pilih sumber yang diizinkan dan setujui pemberitahuan BitTorrent. Bila status awal gagal dimuat di Settings, **Check Again** memeriksa ulang sebelum aktivasi tersedia.
 - **Subscribed** menampilkan musim yang dipantau dan status episode. Saat episode mengantre, sedang diunduh atau diimpor, dialog meminta status setiap 8 detik selama tab terlihat. Persentase berasal dari ukuran total dan sisa unduhan yang valid di antrean Sonarr. Setelah transfer selesai, AniBase menunggu hasil impor dan pengindeksan sebelum menawarkan pemutaran episode baru. Episode sebelumnya tetap dapat diputar jika tersedia.
 - **Unsubscribe** meminta konfirmasi sebelum menghentikan pemantauan. **Keep Subscription** membatalkan tindakan itu. File yang sudah ada tetap tersimpan dan langganan lain tetap berlaku.
 - Uji Chromium di Linux memakai respons simulasi untuk memeriksa progres, peringatan, pembatalan dan pemutaran di empat tema. Uji ini belum mencakup transfer aktual dari paket rilis atau Windows native.
@@ -125,6 +125,16 @@ Inspeksi daftar isi kedua ZIP lokal v2.0.0 menemukan template Settings dan kedua
 - Sesudah transfer, qBittorrent mencapai `stoppedUP`. Keadaan ini bisa menyusul setelah episode siap diputar. Dua permintaan **Unsubscribe** berturut-turut mematikan pemantauan tanpa menghapus berkas di folder kerja maupun library. Streaming lokal tetap tersedia. FFmpeg berhasil mendekode seluruh trek audio dan video sebelum dan sesudah **Unsubscribe**.
 - Dua kasus antrean diperbaiki dan diuji kembali. Peringatan sementara saat torrent menunggu peer tetap menampilkan progres jika Sonarr masih melacak unduhan dengan status sehat. Bila Sonarr menahan impor dengan peringatan atau kesalahan, AniBase menampilkan `blocked`. Video uji tanpa trek audio memicu kondisi ini. Respons untuk episode tersebut tidak memuat tautan putar atau rincian antrean privat. [Tes regresi](../tests/test_sonarr_subscriptions.py)
 - `scripts/release_check.py --project-only` lulus 3 dari 3 pemeriksaan dengan 835 tes, 4 dilewati. Pemeriksaan `scripts.build_arch_linux --check --all-platforms` dan `scripts.build_windows --check` lulus dari Linux, termasuk masukan pendamping dan ketersediaan Zig. Uji launcher Windows memakai direktori sementara. Batch ini belum menguji Windows native, feed publik atau paket rilis hasil ekstraksi.
+
+### M15.1 Batch H — preset RSS pilihan pengguna, 1 Januari 2027
+
+Di **Subscribe** dan **Settings → Automatic Downloads**, pengguna host memilih satu sumber untuk semua langganan. Pilihan awal pada profil baru kosong. Pengguna dapat memilih salah satu dari tiga [feed magnet SubsPlease](https://subsplease.org/rss-feeds/) tanpa menyalin URL atau melanjutkan dengan **Custom RSS**. URL kustom lama tetap terpilih setelah pembaruan dan tetap tersimpan ketika pengguna pindah ke preset.
+
+- **Batas penggunaan.** Preset berlabel *preview* hanya untuk pengguna yang memiliki izin memeriksa feed secara berkala serta mengunduh dan membagikan rilis. Dokumentasi yang diperiksa belum mengonfirmasi izin dan interval polling untuk distribusi massal. Daftar `APPROVED` tetap kosong. Mode **Automatic** dan perpindahan otomatis tidak mencakup preset uji. Sebelum rilis publik, tinjau kembali ketentuan operator dan hasil pengamatan mingguan. [Pengujian Batch B](m15-1-batch-b-rss.md) mencatat batas kecocokan judul.
+- **Pemilihan.** Server memetakan ID ke alamat tetap dan menolak URL pengganti dari klien. Sonarr membaca satu feed setelah aktivasi. Pilihan gabungan memberi kesempatan membandingkan resolusi, sedangkan pilihan 1080p atau 720p hanya mengikuti satu resolusi. Ketersediaan episode dan bahasa subtitle bergantung pada rilis.
+- **Pengukuran.** Pada 1 Januari 2027 pukul 08.54 UTC, ketiga permintaan HTTPS mengembalikan XML dengan HTTP 200. Pemeriksaan ulang pukul 09.00 UTC menghasilkan SHA-256 yang sama untuk setiap XML. Tiap feed memuat 50 entri dengan GUID unik, tag ukuran dan 50 magnet berbeda dengan format BTIH yang valid. Rentang tanggal publikasi sekitar 2 hari 10 jam untuk gabungan dan 8 hari 17 jam untuk tiap resolusi. Sampel singkat ini belum mengukur ketersediaan peer atau kelengkapan seri.
+- **Uji Linux.** Sonarr 4.0.20.3014 dan qBittorrent 5.3.1 berjalan dengan profil sementara di jaringan loopback. XML disajikan ulang secara lokal dengan GUID dan magnet sintetis. Ketiga konfigurasi diterima dengan pemeriksaan ukuran aktif. Pergantian sumber, Pause dan Resume mempertahankan satu ID indexer. Tidak ada seri atau transfer media selama uji. Peringatan `IndexerSearchCheck` tetap masuk hitungan kesehatan umum, tetapi tidak memicu peringatan RSS. Masalah indexer lain tetap ditampilkan.
+- **Regresi.** Jalankan `python -m unittest tests.test_rss_sources tests.test_sonarr tests.test_sonarr_subscriptions tests.test_settings_paths`. Chromium memeriksa profil baru, URL kustom lama serta preset tersimpan di empat tema pada lebar 320, 390, 768, 1024 dan 1440 piksel.
 
 ## 5. Proses lokal yang dikelola AniBase
 
