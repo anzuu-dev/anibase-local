@@ -1,0 +1,195 @@
+"""Closed replay of the preset adapter. All release identifiers are synthetic."""
+
+import json
+import tempfile
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
+
+from anibase.desktop import download_configuration as config, rss_bridge, rss_matching, rss_sources
+
+
+def feed(*names):
+    channel = ET.Element("channel")
+    for index, name in enumerate(names, 1):
+        item = ET.SubElement(channel, "item")
+        ET.SubElement(item, "title").text = f"[SubsPlease] {name} [ABCD1234].mkv"
+        ET.SubElement(item, "link").text = f"magnet:?xt=urn:btih:{index:040X}"
+        ET.SubElement(item, "guid").text = f"release-{index}"
+        ET.SubElement(item, "pubDate").text = "Thu, 31 Dec 2026 22:36:35 +0000"
+        ET.SubElement(item, "{https://subsplease.org/rss}size").text = "1.25 GiB"
+    return b"<rss>" + ET.tostring(channel) + b"</rss>"
+
+
+class MatchingTests(unittest.TestCase):
+    def setUp(self):
+        self.week = json.loads(Path(__file__).with_name("m15_1_week.json").read_text("utf-8"))
+        # Representative AniList titles and synonyms on confirmed subscriptions.
+        subscriptions = {
+            397197: (2, ["Tantei wa Mou, Shindeiru. Season 2"]),
+            273005: (4, ["Ace of the Diamond act II -Second Season-"]),
+            456463: (2, ["Hotel Inhumans 2nd Season"]),
+            472640: (1, ["Shinja Zero no Megami-sama to Hajimeru Isekai Kouryaku"]),
+            459942: (1, ["Saikyosoubi"]),
+            470961: (1, ["Meitantei Precure!"]),
+            471316: (1, ["Kyoufu Collector"]),
+            331753: (2, ["Black Clover 2nd Season"]),
+            468324: (1, ["#Zombie Sagashitemasu"]),
+            72454: (34, []),
+        }
+        self.shows = []
+        self.links = []
+        self.rows = {}
+        self.parsed = {}
+        for sid, show in enumerate(self.week["catalog"], 1):
+            tvdb = show["id"]
+            season, aliases = subscriptions.get(tvdb, (1, []))
+            path = str(Path.cwd().resolve() / str(tvdb))
+            self.shows.append(dict(id=sid, title=show["title"], tvdbId=tvdb, path=path,
+                                   seriesType="anime", seasonFolder=True, monitored=True,
+                                   seasons=[dict(seasonNumber=season, monitored=True)]))
+            self.links.append(dict(series_id=sid, tvdb_id=tvdb, path=path, season=season, phase="active",
+                                   since="2026-12-24T00:00:00+00:00", aliases=aliases))
+            self.rows[sid] = []
+            for n, (s, ep, absolute) in enumerate(show["episodes"], 1):
+                row = dict(id=n, seriesId=sid, seasonNumber=s, episodeNumber=ep,
+                           absoluteEpisodeNumber=absolute, monitored=True, airDateUtc="2026-12-31T00:00:00Z")
+                self.rows[sid].append(row)
+                self.parsed[f"{show['title']} S{s:02}E{ep:02}"] = dict(series={"id": sid}, episodes=[row])
+
+    def call(self, path, query=None):
+        if path == "series":
+            return self.shows
+        if path == "episode":
+            return self.rows[query["seriesId"]]
+        self.assertEqual(path, "parse")
+        title = query["title"].removeprefix("[SubsPlease] ").rsplit(" (", 1)[0]
+        return self.parsed.get(title, {})
+
+    def render(self, *names):
+        data = rss_matching.render(rss_matching.read_items(feed(*names)), self.links, self.call)
+        return ET.fromstring(data).findall("channel/item")
+
+    def test_week_both_resolutions_with_controls_and_packs(self):
+        titles = {show["id"]: show["title"] for show in self.week["catalog"]}
+        expected = []
+        releases = []
+        for quality in ("720p", "1080p"):
+            for name, number, (tvdb, s, ep) in self.week["targets"]:
+                releases.append(f"{name} - {number:02} ({quality})")
+                expected.append(f"[SubsPlease] {titles[tvdb]} S{s:02}E{ep:02} ({quality}) [ABCD1234].mkv")
+            releases.extend(f"{name} - {number:02} ({quality})" for name, number in self.week["controls"])
+            releases.extend(f"{name} ({quality})" for name in self.week["packs"])
+        self.assertEqual([i.findtext("title") for i in self.render(*releases)], expected)
+        self.assertEqual(len(expected), 26)
+
+    def test_no_guessing(self):
+        def rejected():
+            items = self.render("Tantei wa Mou, Shindeiru. S2 - 13 (1080p)")
+            self.assertEqual([i.findtext("guid") for i in items], ["anibase-no-matches"])
+            self.assertNotIn("magnet:", items[0].findtext("link"))
+
+        link, show = self.links[0], self.shows[0]
+        for target, overrides in (
+            (link, {"phase": "inactive"}), (link, {"path": "wrong"}), (link, {"season": 1}),
+            (link, {"aliases": []}), (show, {"monitored": False}),
+            (show, {"alternateTitles": [dict(title=link["aliases"][0], seasonNumber=1)]}),
+            (self.shows[-1], {"title": link["aliases"][0]}),
+            (self.rows[1][-1], {"hasFile": True}), (self.rows[1][-1], {"monitored": False}),
+            (self.rows[1][-1], {"airDateUtc": "2026-12-23T00:00:00Z"}),
+        ):
+            with self.subTest(overrides=overrides), patch.dict(target, overrides):
+                rejected()
+        with patch.dict(self.parsed, {}, clear=True):
+            rejected()
+
+    def test_duplicate_absolute_numbers_and_split_cours_are_skipped(self):
+        self.rows[1].append(dict(self.rows[1][0], seasonNumber=1))
+        self.links[0]["aliases"].append("Alias Part 2")
+        items = self.render("The Detective Is Already Dead - 13 (720p)", "Alias Part 2 - 25 (720p)")
+        self.assertEqual([i.findtext("guid") for i in items], ["anibase-no-matches"])
+
+    def test_preserve_source_fields_and_deduplicate(self):
+        name = "Black Clover - 183 (1080p)"
+        items = self.render(name, name, "Black Clover - 183 (720p)")
+        self.assertEqual([i.findtext("guid") for i in items], ["release-1", "release-3"])
+        original = rss_matching.read_items(feed(name))[0][0]
+        for key in ("link", "pubDate", "{https://subsplease.org/rss}size"):
+            self.assertEqual(items[0].findtext(key), original.findtext(key))
+
+    def test_resolution_and_magnet_identity(self):
+        data = feed("PSYREN - 10 (720p)", "PSYREN - 10 (1080p)")
+        items = rss_matching.read_items(data)
+        result = rss_matching.render(items, self.links, self.call, resolution="1080")
+        self.assertEqual(ET.fromstring(result).findtext("channel/item/guid"), "release-2")
+        repeated = data.replace(b"2</link>", b"1</link>")
+        result = rss_matching.render(rss_matching.read_items(repeated), self.links, self.call)
+        self.assertEqual(len(ET.fromstring(result).findall("channel/item")), 1)
+
+    def test_reject_invalid_or_unbounded_feed(self):
+        xml = feed("PSYREN - 10 (720p)")
+        for data in (b"<html/>", b"<rss/>", b"<!DOCTYPE rss>" + xml, b"x" * (rss_matching.MAX_BYTES + 1),
+                     xml.replace(b"magnet:", b"file:"), xml.replace(b"btih:", b"btih:x"),
+                     xml.replace(b"btih:", b"btih:&amp;xt=")):
+            with self.assertRaises(ValueError):
+                rss_matching.read_items(data)
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.profile = Path(tmp.name)
+        self.source = rss_sources.MANUAL_PRESETS[0]
+        self.options = rss_sources.saved_options(self.source, {"rss_source": self.source.key}, {})
+        config._write_state(self.profile, {"schema": 1, "options": self.options})
+        (self.profile / "enabled.json").write_text('{"schema":1,"legal_notice_accepted":true}')
+        port = patch.object(rss_bridge, "_PORT", 0)
+        port.start()
+        self.addCleanup(port.stop)
+        self.url = urlsplit(rss_bridge.ensure(self.profile, 18982, "private-key", self.source))
+        self.addCleanup(rss_bridge.stop)
+
+    def request(self, suffix="", host=None):
+        conn = HTTPConnection(self.url.hostname, self.url.port, timeout=4)
+        try:
+            conn.request("GET", self.url.path + suffix, headers={"Host": host or self.url.netloc})
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    def test_only_selected_preset_and_authorized_host_can_trigger_fetch(self):
+        self.assertNotIn("private-key", self.url.path)
+        with patch.object(rss_bridge, "_download", return_value=feed("PSYREN - 10 (1080p)")) as fetch:
+            self.assertEqual(self.request("?url=another")[0], 404)
+            self.assertEqual(self.request(host="example.invalid")[0], 404)
+            fetch.assert_not_called()
+            status, body = self.request()
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"magnet:", body)
+            self.assertEqual(self.request()[1], body)
+            fetch.assert_called_once_with(self.source.url)
+            config._write_state(self.profile, {"schema": 1, "options": {"rss_url": self.source.url}})
+            self.assertEqual(self.request()[0], 404)
+
+    def test_rate_limit_blocks_immediate_retry(self):
+        response = Mock(status_code=429, headers={"Retry-After": "1800"})
+        with patch.object(rss_bridge, "safe_provider_get") as get:
+            get.return_value.__enter__.return_value = response
+            for _ in range(2):
+                self.assertEqual(self.request()[0], 503)
+            get.assert_called_once()
+            self.assertEqual(get.call_args.kwargs["max_redirects"], 0)
+
+    def test_upgrade_existing_preset_once(self):
+        config._write_state(self.profile, {"schema": 1, "options": self.options, "configured": True,
+                                          "release_profile_revision": config.RELEASE_PROFILE_REVISION})
+        with patch.object(config, "_RESUME_ATTEMPTED", False), patch.dict(config._STATE, state="idle"), \
+                patch.object(config, "request_setup") as setup:
+            config.resume_pending_setup(self.profile)
+            config.resume_pending_setup(self.profile)
+            setup.assert_called_once_with(self.options)

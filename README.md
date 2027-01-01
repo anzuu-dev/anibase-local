@@ -62,16 +62,16 @@ Each Linux and Windows release includes Sonarr and qBittorrent. Both services st
 
 On the host, select **Subscribe** on an anime detail page or open **Settings → Automatic Downloads**. Choose a **Release Source** you have permission to use for repeated checks, downloads and sharing. If you have multiple libraries, choose where to save episodes. Review the BitTorrent notice and select **Enable & Subscribe** in the dialog.
 
-- **SubsPlease (preview)** lets you select all resolutions, 1080p or 720p without entering a URL. [SubsPlease publishes these feeds](https://subsplease.org/rss-feeds/). Some episodes may not match, and Indonesian subtitles are not guaranteed.
+- **SubsPlease (preview)** lets you select all resolutions, 1080p or 720p without entering a URL. [SubsPlease publishes these feeds](https://subsplease.org/rss-feeds/). AniBase matches releases locally using confirmed titles, seasons and absolute episode numbers. It skips ambiguous matches and episode packs. Indonesian subtitles are not guaranteed.
 - **Custom RSS** accepts your own public HTTPS torrent feed. Your saved URL stays selected on upgrade.
 
 AniBase creates a separate **AniBase Downloads** folder next to your library when possible. To use an existing folder instead, expand **Download location** before activation. Keep it separate from your libraries, Movies and Auto Import. If setup fails, correct the highlighted problem and retry. Pausing preserves the working folder, feed and accepted notice. Select **Resume** to start the services again.
 
-One feed serves all subscriptions. Sonarr checks the selected feed periodically. AniBase never selects a preview feed automatically or switches to one as a fallback. You can change your choice in Settings. [Source testing](docs/m15-1-batch-b-rss.md) describes current matching limitations.
+One feed serves all subscriptions. Sonarr checks the selected feed periodically. AniBase never selects a preview feed automatically or switches to one as a fallback. You can change your choice in Settings. The [matching tests](docs/m15-sonarr-integration-plan.md#m151-batch-i--pencocokan-rilis-anime-1-januari-2027) cover a one-week sample. Older subscriptions may lack title aliases saved on new subscriptions.
 
 Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
 
-The subscription workflow was verified on Linux with synthetic media. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
+In [Linux playback tests](docs/m15-sonarr-integration-plan.md#m151-batch-j--subscribe-hingga-pemutaran-di-linux-1-januari-2027), Sonarr imported synthetic episodes with alternate titles and absolute numbering. If Sonarr reads the wrong season from a preset download, AniBase can [retry the import](docs/m15-sonarr-integration-plan.md#m151-batch-k--pemulihan-impor-otomatis-1-januari-2027) by renaming a verified, completed single MKV in the working folder through qBittorrent. Ambiguous matches and filename conflicts stay on hold. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
 
 ## Get started
 

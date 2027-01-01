@@ -13,7 +13,7 @@ platforms: [linux-x86_64, windows-x86_64]
 
 **Status M15 awal.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F untuk paket rilis ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
 
-**M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna.
+**M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna. Batch I mencocokkan rilis preset dengan langganan aktif sebelum Sonarr memprosesnya. Batch J menguji transfer, impor dan pemutaran melalui Chromium di Linux. Batch K menangani konflik penomoran saat impor dari preset.
 
 ## 1. Distribusi dan cakupan
 
@@ -65,7 +65,7 @@ Jalankan regresi dengan `python -m unittest tests.test_sonarr_subscriptions test
 1. **Verifikasi akses.** Periksa ketentuan pemakaian otomatis, izin distribusi konten, batas frekuensi, TLS dan domain tujuan. Pastikan alur normal bisa berjalan tanpa login, cookie pribadi, CAPTCHA atau key bersama. Tiga sampel XML publik berhasil diambil pada 21 Desember 2026.
 2. **Periksa bentuk feed.** Uji dengan versi Sonarr yang dipin. Pastikan ada tanggal publikasi, identitas stabil, judul yang dapat diparse, URL unduhan atau magnet yang cocok dan ukuran konten. Sonarr dapat menolak ukuran kosong atau terlalu kecil. Periksa apakah angka yang disajikan adalah ukuran video atau hanya ukuran berkas metadata torrent. Pertahankan pemeriksaan ukuran pada preset awal. [Detektor RSS](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Indexers/TorrentRss/TorrentRssSettingsDetector.cs) · [Pengaturan RSS](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Indexers/TorrentRss/TorrentRssIndexerSettings.cs)
 3. **Ukur kecocokan.** Usulan sampel minimal 10 seri ongoing selama satu pekan rilis, termasuk sekuel dan penomoran absolut. Catat per sumber berapa judul tercakup, item diterima parser, episode cocok, waktu muncul, bahasa yang terverifikasi dan ketergantungan domain. Gunakan metadata publik untuk cakupan. Gunakan media uji yang diizinkan untuk transfer. Salah seri atau episode ganda memblokir peluncuran preset.
-4. **Batasi polling.** Sonarr menjadi satu-satunya pembaca RSS. Satu feed aktif per instalasi untuk semua langganan. Ikuti batas sumber, tangani 429, timeout, XML rusak dan respons HTML. Hindari retry bertubi-tubi. Sumber cadangan hanya boleh aktif jika telah lulus verifikasi dan tercakup dalam pilihan pengguna. Periksa identitas episode, antrean dan file sebelum peralihan.
+4. **Batasi polling.** Sonarr menjadi satu-satunya penjadwal pembaruan RSS. Satu feed aktif per instalasi untuk semua langganan. Ikuti batas sumber, tangani 429, timeout, XML rusak dan respons HTML. Hindari retry bertubi-tubi. Sumber cadangan hanya boleh aktif jika telah lulus verifikasi dan tercakup dalam pilihan pengguna. Periksa identitas episode, antrean dan file sebelum peralihan.
 5. **Pulihkan bila tertinggal.** Torrent RSS Feed Sonarr mendukung rilis baru dan tidak menyediakan pencarian. Setelah sleep atau keluar penuh, periksa rilis yang masih ada dalam jendela feed. Jika ada celah, bandingkan episode termonitor, antrean dan file lokal. Tampilkan **Possibly missed releases** serta opsi **Rescan Library** untuk impor yang sudah ada di disk. Episode yang sudah keluar dari feed membutuhkan sumber dengan kemampuan pencarian atau impor manual. [Implementasi Torrent RSS](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Indexers/TorrentRss/TorrentRssIndexer.cs) · [FAQ Sonarr](https://wiki.servarr.com/sonarr/faq)
 6. **Putuskan kelayakan.** Jika kedua kandidat gagal, tampilkan **Source unavailable** dan pertahankan akses library. Tunda klaim langganan otomatis tanpa konfigurasi sampai ada sumber yang lolos. Feed sehat berarti bisa dibaca, sedangkan ketersediaan suatu judul memerlukan bukti terpisah.
 
@@ -135,6 +135,77 @@ Di **Subscribe** dan **Settings → Automatic Downloads**, pengguna host memilih
 - **Pengukuran.** Pada 1 Januari 2027 pukul 08.54 UTC, ketiga permintaan HTTPS mengembalikan XML dengan HTTP 200. Pemeriksaan ulang pukul 09.00 UTC menghasilkan SHA-256 yang sama untuk setiap XML. Tiap feed memuat 50 entri dengan GUID unik, tag ukuran dan 50 magnet berbeda dengan format BTIH yang valid. Rentang tanggal publikasi sekitar 2 hari 10 jam untuk gabungan dan 8 hari 17 jam untuk tiap resolusi. Sampel singkat ini belum mengukur ketersediaan peer atau kelengkapan seri.
 - **Uji Linux.** Sonarr 4.0.20.3014 dan qBittorrent 5.3.1 berjalan dengan profil sementara di jaringan loopback. XML disajikan ulang secara lokal dengan GUID dan magnet sintetis. Ketiga konfigurasi diterima dengan pemeriksaan ukuran aktif. Pergantian sumber, Pause dan Resume mempertahankan satu ID indexer. Tidak ada seri atau transfer media selama uji. Peringatan `IndexerSearchCheck` tetap masuk hitungan kesehatan umum, tetapi tidak memicu peringatan RSS. Masalah indexer lain tetap ditampilkan.
 - **Regresi.** Jalankan `python -m unittest tests.test_rss_sources tests.test_sonarr tests.test_sonarr_subscriptions tests.test_settings_paths`. Chromium memeriksa profil baru, URL kustom lama serta preset tersimpan di empat tema pada lebar 320, 390, 768, 1024 dan 1440 piksel.
+
+### M15.1 Batch I — pencocokan rilis anime, 1 Januari 2027
+
+Untuk tiga preset SubsPlease, Sonarr meminta RSS ke [adapter lokal AniBase](../anibase/desktop/rss_bridge.py) pada `127.0.0.1:18983`. Adapter berjalan di dalam AniBase selama Automatic Downloads aktif dan berhenti saat Pause atau Quit. Tidak ada jadwal polling tambahan. Custom RSS tetap langsung ke Sonarr, termasuk bila pengguna mengetik URL yang kebetulan sama dengan preset.
+
+1. **Konfirmasi langganan.** AniBase menyimpan alias dari metadata halaman bertanda tangan bersama pilihan seri TVDB dan musim. Perubahan ini mempertahankan ID langganan. Profil aktif Batch H dengan preset diperbarui saat startup. Langganan lama tetap bisa memakai judul dari Sonarr. Jika alias tambahan diperlukan, buat ulang langganan dari halaman dengan metadata yang sesuai. Tanggal mulai pemantauan akan diperbarui.
+2. **Baca satu sumber.** Jalur lokal diturunkan dari kunci profil dan ID preset. Setiap permintaan memeriksa host, aktivasi dan preset tersimpan. Hanya URL HTTPS tetap yang diambil. Batas respons 1 MiB dan 200 entri, tanpa pengalihan. Entri tervalidasi disimpan dalam memori selama lima menit. Kesalahan sumber memberi jeda satu menit, HTTP 429 minimal 15 menit atau lebih lama sesuai `Retry-After`. XML tidak valid menghasilkan galat. Feed valid tanpa kecocokan memberikan satu entri status tanpa magnet pada domain `.invalid` agar deteksi ukuran Sonarr tetap berfungsi sebelum langganan pertama.
+3. **[Cocokkan secara lokal](../anibase/desktop/rss_matching.py).** Judul harus cocok persis setelah normalisasi. Alias bermusim mengikuti musim TVDB terkonfirmasi. Judul umum memakai nomor absolut unik di seluruh seri. Misalnya, `Ace of Diamond Act II S2 - 25` menjadi S04E25 dan `Black Clover - 183` menjadi S02E13. Paket, cour terpisah, konflik identitas, episode lama, episode dengan file dan episode di luar pemantauan dilewati.
+4. **Periksa hasil.** Sonarr harus mengembalikan ID seri dan tepat satu ID episode yang sesuai saat membaca judul kanonis. GUID, magnet, tanggal, ukuran, resolusi dan checksum tetap mengikuti sumber. Dalam satu respons, adapter menyaring pengulangan GUID, info hash dan episode per resolusi. Sonarr tetap memilih kualitas dan menangani riwayat lintas sinkronisasi.
+
+**Hasil Linux dari kode sumber.** Pengujian memakai Sonarr 4.0.20.3014, profil sementara dan jaringan loopback. Katalog, metadata AniList dan XML disajikan dari salinan lokal dengan magnet sintetis. Langganan uji mengasumsikan musim yang sudah dikonfirmasi sebelum minggu pengamatan.
+
+| Sampel 25–31 Desember 2026 | Judul asli | Eksperimen Batch B | Batch I | Kontrol diteruskan | Paket diteruskan |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p | 5/13 | 11/13 | 13/13 | 0/14 | 0/11 |
+| 720p | 5/13 | 11/13 | 13/13 | 0/14 | 0/11 |
+
+Nama Romaji dari AniList melengkapi `Tantei wa Mou, Shindeiru. S2` dan `Zombie Sagashitemasu`. Sinonim AniList juga diperlukan untuk `Saikyosoubi` pada profil uji. Kedua resolusi memuat 13 target yang sama. Hasil ini mengukur kecocokan sampel tersebut saja.
+
+Ketiga preset lolos setup dengan qBittorrent 5.3.1 tanpa langganan. Perpindahan preset dan Pause/Resume mempertahankan satu ID indexer. Uji terpisah dengan Torrent Blackhole dan dua kali RSS Sync menghasilkan satu pengambilan 1080p dari dua resolusi, duplikat, dan revisi v2. Batch I belum menguji transfer atau impor nama file asli. Batch J menguji tiga pola nama dengan video sintetis. Preset tetap *preview* dan memerlukan pilihan pengguna.
+
+Regresi tanpa jaringan menggunakan `python -m unittest tests.test_rss_matching tests.test_rss_sources tests.test_sonarr tests.test_sonarr_subscriptions tests.test_m15_rss tests.test_m15_mapping`. [Tes pencocokan](../tests/test_rss_matching.py) menggunakan katalog dan respons API simulasi. Uji Sonarr asli di atas dijalankan terpisah.
+
+### M15.1 Batch J — Subscribe hingga pemutaran di Linux, 1 Januari 2027
+
+**Hasil.** Dua dari tiga skenario sintetis selesai otomatis. Skenario ketiga berhenti saat verifikasi impor. Ketiganya berhasil melewati pencocokan judul RSS dan transfer. Angka ini menguji tiga pola penamaan, bukan estimasi persentase keberhasilan di katalog publik.
+
+| Nama asli video setelah label grup | Target Sonarr | Impor otomatis | Hasil di AniBase |
+| --- | --- | --- | --- |
+| `Asahi no Eki - 02` | S01E02 | Satu hardlink di `Season 01` | Play Episode 2, video berjalan dan bisa digeser |
+| `Asahi no Eki - 14` | S02E02 | Satu hardlink di `Season 02` | Play Episode 2, video berjalan dan bisa digeser |
+| `Asahi no Eki Act II S2 - 02` | S04E02 | Ditahan karena nama asli dibaca sebagai S01E02 | `blocked`, tidak ada berkas di library |
+
+**Cara uji.** Linux menjalankan kode sumber AniBase, Sonarr 4.0.20.3014, qBittorrent-nox 5.3.1 dan Chromium 159 dengan profil sementara. Dua namespace jaringan hanya terhubung satu sama lain. FFmpeg menghasilkan MKV H.264/AAC 1280 × 720 berdurasi 24 menit. qBittorrent kedua menyediakan data uji melalui BitTorrent. Tidak ada koneksi ke penyedia RSS atau peer publik.
+
+1. Gunakan katalog SkyHook sintetis berjudul `Sunrise Station`. Siapkan satu musim untuk kasus pertama, dua untuk kasus kedua dan empat untuk kasus ketiga, dengan 12 episode per musim terdahulu. Pada musim target, episode 1 sudah tayang dan episode 2–3 dijadwalkan setelah langganan dimulai. Simulasikan pemetaan ID AniList ke seri dan musim, serta metadata judul Romaji pada halaman detail.
+2. Tampilkan komponen Subscribe asli dalam halaman uji. Pastikan aktivasi tanpa persetujuan ditolak. Di Chromium, klik **Subscribe**, pilih preset 720p, setujui pemberitahuan dan klik **Enable & Subscribe**. Konfirmasikan musim bila diminta. Periksa melalui API Sonarr bahwa hanya episode 2 dan 3 yang dipantau.
+3. Ganti pengambilan HTTPS dengan XML lokal berisi magnet sintetis. Muat ulang cache RSS uji, jalankan `RssSync`, berikan alamat peer lokal dan picu `RefreshMonitoredDownloads` untuk mempercepat uji. Catat episode yang diambil, kemajuan transfer dan status impor. Periksa episode yang benar-benar memiliki file di Sonarr dan isi folder library secara terpisah.
+4. Untuk impor yang berhasil, bandingkan seluruh byte dengan sumber dan periksa hardlink. Verifikasi hasil Watchdog di Spotlight, HTTP 206 untuk 1.024 byte pertama dan dekode penuh audio serta video dengan FFmpeg. Pastikan tidak ada riwayat tontonan sebelum menekan **Play Episode 2**. Di Chromium, verifikasi resolusi, pertambahan waktu dan frame yang didekode setelah melompat ke detik 70.
+5. Jalankan **Pause** dan **Resume** setelah impor. Periksa ID konfigurasi, langganan dan episode yang tersedia. Sinkronisasi ulang tidak boleh menambah pengambilan. Jalankan **Unsubscribe** dua kali dan pastikan monitoring berhenti, kedua file tetap ada dan streaming tetap dapat diakses.
+
+**Perbaikan status.** Saat magnet belum mendapatkan metadata, Sonarr bisa melaporkan ukuran dan sisa nol. AniBase kini mempertahankan status antrean sampai tersedia bukti transfer selesai atau Sonarr menandai impor tertunda. Tes `test_magnet_metadata_is_not_a_completed_transfer` pada [regresi langganan](../tests/test_sonarr_subscriptions.py) mereproduksi kesalahan sebelum perbaikan dan memeriksa transisi dari antrean ke pengunduhan lalu impor.
+
+**Pemulihan sekuel di laboratorium.** Pada uji ulang, Sonarr kembali menolak impor S01E02 untuk target S04E02. Skrip uji memverifikasi kecocokan infohash dengan ID unduhan pada riwayat dan antrean, ID seri dan episode serta kategori `anibase`. Torrent sudah berhenti setelah selesai dan hanya berisi satu MKV di folder kerja. Nama, ukuran dan isi file cocok dengan sampel yang dibuat. Skrip meminta qBittorrent mengubah nama file ke judul kanonis dari riwayat Sonarr melalui `torrents/renameFile`. Setelah konfirmasi nama dan pemeriksaan ulang isi file, dua kali pembaruan antrean menghasilkan satu impor S04E02. Pemutaran dan seek berhasil tanpa mengunduh ulang.
+
+**Batas hasil Batch J.** Saat itu skrip uji melakukan perubahan nama dalam profil sementara. Batch K menambahkan pemulihan otomatis untuk kasus satu file yang terverifikasi. Uji Batch J tidak mencakup sumber publik, penemuan peer di internet, Windows native atau paket rilis.
+
+**Regresi.** `scripts/release_check.py --project-only` lulus 3/3 di Linux. Dari 847 tes yang dijalankan, 4 dilewati. Uji transfer native dan pemutaran Chromium di atas dijalankan terpisah.
+
+### M15.1 Batch K — pemulihan impor otomatis, 1 Januari 2027
+
+**Cakupan.** Saat pengguna mengaktifkan preset SubsPlease, AniBase dapat memperbaiki konflik penomoran satu episode MKV di folder kerja. Pemeriksaan berlangsung di latar belakang tanpa perlu membuka halaman anime. Sonarr tetap mengimpor file ke library. Custom RSS, Auto Import dan file di library tidak ikut diubah oleh pemulihan.
+
+1. [Adapter RSS](../anibase/desktop/rss_bridge.py) mencatat hingga 512 kecocokan terbaru untuk preset dalam `rss-matches.json` di profil pendamping. Catatan lokal berisi infohash, nama rilis asli, judul kanonis, ID seri dan ID episode. Tidak ada URL magnet atau kredensial. Jika catatan tidak tersedia, AniBase membiarkan impor tertahan.
+2. [Pemeriksaan antrean](../anibase/desktop/import_recovery.py) dijadwalkan setiap 30 detik selama layanan aktif. Hanya peringatan tunggal Sonarr tentang episode yang tidak ditemukan dalam rilis yang diambil yang memenuhi syarat. AniBase memeriksa satu baris antrean dan satu pengambilan untuk infohash tersebut, ID seri dan episode, klien, indexer, waktu berlangganan dan lokasi file. Pencocokan RSS dan pemeriksaan parser Sonarr dijalankan ulang terhadap langganan aktif. Episode harus masih dipantau dan belum memiliki file.
+3. [Klien qBittorrent](../anibase/integrations/qbittorrent.py) memeriksa kategori `anibase`, status `stoppedUP`, penyelesaian 100%, satu file, ukuran, folder dan nama. Hanya nama aman di direktori `complete` yang diproses. Symlink, hardlink yang sudah ada, beberapa file, nama tujuan yang sudah terpakai dan konflik identitas tetap memerlukan pemeriksaan. Tidak ada pemindahan atau penghapusan langsung oleh AniBase.
+4. AniBase meminta `torrents/renameFile`, membaca ulang daftar file, memeriksa identitas file pada disk dan meminta Sonarr memperbarui antrean. Jika konfirmasi terputus, pemeriksaan berikutnya melihat keadaan sebenarnya. File yang sudah berubah nama tidak diganti lagi. Tombol **Play Episode** baru tersedia sesudah Sonarr mencatat hasil impor yang valid dan file ditemukan di library.
+
+**Uji Linux.** Gunakan langkah Batch J dengan dua peer lokal, video sintetis dan profil sementara. Setelah status pertama `blocked`, hentikan pemicu pembaruan antrean dari skrip uji. Pantau perubahan melalui API dan pemutar Chromium. Dalam pengujian S04E02, nama asli `Asahi no Eki Act II S2 - 02` sempat ditafsirkan sebagai S01E02. Pemulihan otomatis menghasilkan tepat satu file `Season 04/Sunrise Station - S04E02.mkv`. Byte sumber dan hasil impor identik, hardlink terverifikasi, Spotlight menemukan seri, dan video tetap berjalan sesudah seek ke detik 70. Sinkronisasi ulang tidak menambah unduhan.
+
+| Skenario uji Linux | Hasil |
+| --- | --- |
+| Alias S01E02 dan nomor absolut 14 → S02E02 | Keduanya tetap diimpor langsung dan bisa diputar |
+| S04E02 dengan konflik musim | Dipulihkan otomatis, satu impor dan satu pengambilan |
+| Pause saat tertahan lalu Resume | Profil dan langganan tetap sama, impor S04E02 berhasil setelah layanan aktif kembali |
+| Respons WebUI sengaja diputus sesudah perubahan nama | Satu permintaan ganti nama, pemindaian antrean Sonarr berikutnya menyelesaikan impor dan video bisa diputar |
+| Nama tujuan sudah dipakai | Kedua file tetap utuh, library kosong dan status tetap `blocked` |
+
+**Batas uji.** Pemeriksaan konflik bergantung pada format peringatan Sonarr 4.0.20.3014. Pemulihan dilewati jika antrean tidak termuat seluruhnya dalam 100 baris atau identitas tidak unik. Pengujian ini memakai qBittorrent-nox 5.3.1 dan sumber simulasi. Windows native, paket rilis dan feed publik belum diuji.
+
+**Regresi.** Pemeriksaan `scripts/release_check.py --project-only` lulus 3/3 dengan 857 tes dan 4 dilewati. [Tes pemulihan impor](../tests/test_import_recovery.py) mencakup kegagalan identitas, pemberhentian langganan, respons yang hilang, ukuran berkas, konflik tujuan, symlink, hardlink dan beberapa berkas. Jalankan `python -m unittest tests.test_import_recovery tests.test_rss_matching tests.test_sonarr_subscriptions tests.test_sonarr`.
 
 ## 5. Proses lokal yang dikelola AniBase
 

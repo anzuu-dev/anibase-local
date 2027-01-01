@@ -256,6 +256,16 @@ class SubscriptionFlowTests(unittest.TestCase):
         blocked = {"sizeleft": 0, "trackedDownloadState": "importBlocked", "statusMessages": ["private"]}
         self.assertEqual(subscriptions._queue_status(blocked, 1), {"episode": 1, "state": "blocked"})
 
+    def test_magnet_metadata_is_not_a_completed_transfer(self):
+        row = {"size": 0, "sizeleft": 0, "status": "queued",
+               "trackedDownloadState": "downloading", "trackedDownloadStatus": "ok"}
+        self.assertEqual(subscriptions._queue_status(row, 2), {"state": "queued", "episode": 2})
+        row.update(size=100, sizeleft=80, status="downloading")
+        self.assertEqual(subscriptions._queue_status(row, 2),
+                         {"state": "downloading", "episode": 2, "progress_percent": 20})
+        row.update(sizeleft=0, status="completed", trackedDownloadState="importPending")
+        self.assertEqual(subscriptions._queue_status(row, 2), {"state": "importing", "episode": 2})
+
     def test_queue_distinguishes_waiting_for_peers_from_an_import_warning(self):
         row = {"size": 100, "sizeleft": 98, "status": "warning",
                "trackedDownloadState": "downloading", "trackedDownloadStatus": "ok"}
@@ -280,6 +290,14 @@ class SubscriptionFlowTests(unittest.TestCase):
         with patch.object(subscriptions, "get_user_data_dir", return_value=str(self.profile)):
             self.assertTrue(subscriptions.uses_managed_subtitles(path))
             self.assertFalse(subscriptions.uses_managed_subtitles(folder / "Season 02" / path.name))
+
+    def test_aliases_saved_only_from_confirmed_provider_context(self):
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        detail = source(titles=["Example Show", "星の探偵", "Star Detective"])
+        subscriptions.subscribe(detail, choice)
+        self.assertEqual(subscriptions._read(self.profile)[0]["aliases"], detail["titles"])
+        subscriptions.subscribe(source(titles=["Other"]), None)
+        self.assertEqual(subscriptions._read(self.profile)[0]["aliases"], detail["titles"])
 
     def test_lost_post_response_is_recovered_with_no_duplicate(self):
         self.refresh_pending = self.lose_response = True

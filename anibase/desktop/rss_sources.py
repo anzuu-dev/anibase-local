@@ -1,4 +1,4 @@
-"""RSS choices for the single indexer owned by AniBase. Only Sonarr reads feeds."""
+"""RSS choices for the single indexer owned by AniBase. Sonarr schedules all refreshes."""
 
 from dataclasses import dataclass
 
@@ -8,6 +8,7 @@ class Source:
     key: str
     label: str
     url: str
+    resolution: str | None = None
 
 
 # Only reviewed providers may be selected by Automatic or used for fallback.
@@ -16,8 +17,8 @@ APPROVED: tuple[Source, ...] = ()
 # Automatic, even when a previous setup used the same provider.
 MANUAL_PRESETS = (
     Source("subsplease-all", "SubsPlease · All resolutions (preview)", "https://subsplease.org/rss/"),
-    Source("subsplease-1080p", "SubsPlease · 1080p (preview)", "https://subsplease.org/rss/?r=1080"),
-    Source("subsplease-720p", "SubsPlease · 720p (preview)", "https://subsplease.org/rss/?r=720"),
+    Source("subsplease-1080p", "SubsPlease · 1080p (preview)", "https://subsplease.org/rss/?r=1080", "1080"),
+    Source("subsplease-720p", "SubsPlease · 720p (preview)", "https://subsplease.org/rss/?r=720", "720"),
 )
 CUSTOM = "custom"
 AUTO = "auto"

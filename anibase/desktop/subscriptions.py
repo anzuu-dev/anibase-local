@@ -279,11 +279,13 @@ def _queue_status(row, episode):
             or tracked in ("importBlocked", "importFailed")
             or (tracked == "importPending" and health in ("warning", "error"))):
         return {"state": "blocked", "episode": episode}
-    if type(left) in (int, float) and left == 0:
+    # A magnet awaiting metadata reports both sizes as zero.
+    known_size = type(total) in (int, float) and 0 < total < 2**63
+    if type(left) in (int, float) and left == 0 and (known_size or tracked == "importPending"):
         return {"state": "importing", "episode": episode}
     state = status if status in ("paused", "downloading") else "queued"
     result = {"state": state, "episode": episode}
-    if type(total) in (int, float) and type(left) in (int, float) and 0 < left <= total < 2**63:
+    if known_size and type(left) in (int, float) and 0 < left <= total:
         result["progress_percent"] = min(99, int(100 * (total - left) / total))
     return result
 
@@ -446,6 +448,8 @@ def subscribe(source, choice):
             if link.get("phase") == "active" and series and series.get("monitored") and _season_flags(series).get(season):
                 _owned(series, link)
                 return _show(link)
+            if choice and (source.get("anilist_id") or source.get("mal_id")):
+                link["aliases"] = [title for title in source["titles"] if title != source.get("local_name")]
             link.update(phase="adding", since=datetime.now(timezone.utc).isoformat(), revision=config["revision"])
             _save(profile, links)
 

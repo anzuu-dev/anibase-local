@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from anibase import constants
 from anibase.background import start_background_job
-from anibase.desktop import companions, rss_sources
+from anibase.desktop import companions, rss_bridge, rss_sources
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths, plan_download_paths
 from anibase.integrations.qbittorrent import (
     CATEGORY,
@@ -162,6 +162,7 @@ def validate_saved_storage(profile):
             inspect_download_paths(load_settings(), options.get("library_path"), options.get("working_path"))
         except DownloadPathError as error:
             raise companions.CompanionSetupError(str(error)) from error
+        return options
 
 
 def _set_progress(state, message="", *, storage_error=False):
@@ -221,12 +222,14 @@ def resume_pending_setup(profile):
         saved = _read_state(profile)
     except DownloadConfigurationError:
         return
-    if saved and (not saved.get("configured") or saved.get("release_profile_revision") != RELEASE_PROFILE_REVISION):
+    needs_bridge = rss_bridge.preset(saved.get("options", {})) and not saved.get("matched_rss")
+    if saved and (needs_bridge or not saved.get("configured")
+                  or saved.get("release_profile_revision") != RELEASE_PROFILE_REVISION):
         with _LOCK:
             if _RESUME_ATTEMPTED:
                 return
             _RESUME_ATTEMPTED = True
-        queued = (_enqueue(_upgrade_release_profile, (profile,), "setting_up") if saved.get("configured")
+        queued = (_enqueue(_upgrade_release_profile, (profile,), "setting_up") if saved.get("configured") and not needs_bridge
                   else request_setup(saved["options"]))
         if not queued:
             with _LOCK:
@@ -372,9 +375,11 @@ def _configure(options):
             _write_state(profile, state)
             return alternate.url
 
+        matched = rss_bridge.preset(state["options"])
+        url = rss_bridge.ensure(profile, sonarr_port, key, matched) if matched else source.url
         try:
             configure_sonarr(
-                sonarr_port, key, sonarr_profile, folders, source.url, qbit_port, USERNAME,
+                sonarr_port, key, sonarr_profile, folders, url, qbit_port, USERNAME,
                 password, CATEGORY, deadline, record_progress,
                 next_feed=fallback if options.get("rss_source") == rss_sources.AUTO else None,
             )
@@ -386,11 +391,17 @@ def _configure(options):
                 if not was_enabled or rss_sources.describe(old_options)["unavailable"]:
                     companions.deactivate()
                 _write_state(profile, previous)
+                if not rss_bridge.preset(old_options):
+                    rss_bridge.stop()
                 _set_progress("idle", "The RSS source was rejected. Your previous configuration was kept.")
                 return
             raise
         if is_shutdown_requested() or not companions.companions_running():
             raise DownloadConfigurationError("Setup was interrupted. Start the managed services and retry.")
+        if matched:
+            state["matched_rss"] = True
+        else:
+            rss_bridge.stop()
         state["configured"] = True
         state["release_profile_revision"] = RELEASE_PROFILE_REVISION
         _write_state(profile, state)

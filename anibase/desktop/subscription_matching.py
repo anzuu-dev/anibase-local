@@ -38,6 +38,10 @@ def _season_words(title):
     return words
 
 
+def season_qualified(title):
+    return bool(re.search(r"\bs\d+\b", _season_words(title)))
+
+
 def title_key(title):
     """Keep non-Latin letters and normalize season markers without guessing a TVDB season."""
     return re.sub(r"\bof the\b", "of", _season_words(title)).replace(" ", "")

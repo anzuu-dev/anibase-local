@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from anibase.desktop.companion_manifest import BUNDLE_DIR, EXECUTABLES, load_manifest
@@ -352,10 +353,16 @@ def _prepare_qbittorrent(profile):
 
 
 def _monitor():
+    from anibase.background import start_background_job
+    from anibase.desktop import import_recovery
+
+    next_check = 0
     delay = 5
     while not _STOP.wait(delay):
         try:
-            start()
+            if start() and not _STOP.is_set() and time.monotonic() >= next_check:
+                start_background_job("import-recovery", "queue", 1, import_recovery.check_pending)
+                next_check = time.monotonic() + import_recovery.CHECK_INTERVAL
             delay = 5
         except Exception as error:
             app_log(f"Download service retry failed: {error}", "WARNING")
@@ -364,6 +371,7 @@ def _monitor():
 
 def start():
     """Start only owned processes; refuse ports already held by other programs."""
+    from anibase.desktop import rss_bridge
     from anibase.desktop.download_configuration import (
         resume_pending_setup,
         validate_saved_storage,
@@ -386,7 +394,9 @@ def start():
         started = []
         try:
             if not companions_running():
-                validate_saved_storage(profile)
+                options = validate_saved_storage(profile)
+                if source := rss_bridge.preset(options or {}):
+                    rss_bridge.ensure(profile, _PORTS["sonarr"], key, source)
             for name in ("qbittorrent", "sonarr"):
                 old = _PROCESSES.get(name)
                 if old is not None and old.poll() is None:
@@ -412,6 +422,7 @@ def start():
                 finally:
                     log.close()
         except Exception:
+            rss_bridge.stop()
             for name in reversed(started):
                 process = _PROCESSES.pop(name)
                 process.terminate()
@@ -422,8 +433,11 @@ def start():
 
 
 def stop():
+    from anibase.desktop import rss_bridge
+
     _STOP.set()
     with _LOCK:
+        rss_bridge.stop()
         for name in ("sonarr", "qbittorrent"):
             process = _PROCESSES.pop(name, None)
             if process is None or process.poll() is not None:

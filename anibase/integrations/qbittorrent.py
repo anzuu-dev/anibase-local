@@ -1,10 +1,14 @@
-"""Authenticated setup for the isolated qBittorrent WebUI."""
+"""Authenticated setup and import recovery for the isolated qBittorrent WebUI."""
 
 import base64
 import hashlib
 import json
+import os
+import re
 import secrets
+import stat
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import requests
@@ -61,11 +65,34 @@ def _object(body):
     return value
 
 
-def configure_qbittorrent(port: int, password: str, work: Path, deadline: float):
-    """Apply preferences and confirm one managed category through the WebUI."""
+@contextmanager
+def _authenticated_api(port, password, deadline):
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Invalid managed qBittorrent port")
     origin = f"http://127.0.0.1:{port}"
+    with requests.Session() as session:
+        session.trust_env = False
+        session.headers.update({"Origin": origin, "Referer": origin + "/"})
+        logged_in = _request(session, origin, "POST", "auth/login", deadline, fields={
+            "username": USERNAME, "password": password,
+        })
+        if logged_in.strip() not in (b"", b"Ok.") or not session.cookies:
+            raise QBittorrentSetupError("qBittorrent rejected the managed login.")
+        if not _request(session, origin, "GET", "app/version", deadline).strip().startswith(b"v5."):
+            raise QBittorrentSetupError("AniBase requires qBittorrent 5.")
+
+        def call(path, *, fields=None):
+            method = "POST" if fields is not None else "GET"
+            return _request(session, origin, method, path, deadline, fields=fields)
+
+        current = _object(call("app/preferences"))
+        if current.get("web_ui_address") != "127.0.0.1" or current.get("bypass_local_auth") is not False:
+            raise QBittorrentSetupError("The managed qBittorrent WebUI must use loopback authentication.")
+        yield call, current
+
+
+def configure_qbittorrent(port: int, password: str, work: Path, deadline: float):
+    """Apply preferences and confirm one managed category through the WebUI."""
     completed, incomplete = (str(work / name) for name in ("complete", "incomplete"))
     preferences = {
         "save_path": completed,
@@ -78,23 +105,10 @@ def configure_qbittorrent(port: int, password: str, work: Path, deadline: float)
         "upnp": False,
         "web_ui_upnp": False,
     }
-    with requests.Session() as session:
-        session.trust_env = False
-        session.headers.update({"Origin": origin, "Referer": origin + "/"})
-        logged_in = _request(session, origin, "POST", "auth/login", deadline, fields={
-            "username": USERNAME, "password": password,
-        })
-        if logged_in.strip() not in (b"", b"Ok.") or not session.cookies:
-            raise QBittorrentSetupError("qBittorrent rejected the managed login.")
-        if not _request(session, origin, "GET", "app/version", deadline).strip().startswith(b"v5."):
-            raise QBittorrentSetupError("AniBase requires qBittorrent 5.")
-
+    with _authenticated_api(port, password, deadline) as (call, current):
         def read(path):
-            return _object(_request(session, origin, "GET", path, deadline))
+            return _object(call(path))
 
-        current = read("app/preferences")
-        if current.get("web_ui_address") != "127.0.0.1" or current.get("bypass_local_auth") is not False:
-            raise QBittorrentSetupError("The managed qBittorrent WebUI must use loopback authentication.")
         categories = read("torrents/categories")
         if CATEGORY in categories:
             category = categories[CATEGORY]
@@ -103,11 +117,11 @@ def configure_qbittorrent(port: int, password: str, work: Path, deadline: float)
             if Path(category["savePath"]) != Path(completed):
                 raise QBittorrentSetupError("The managed download folder differs from the existing qBittorrent category.")
         if not _matches_preferences(current, preferences):
-            _request(session, origin, "POST", "app/setPreferences", deadline, fields={"json": json.dumps(preferences)})
+            call("app/setPreferences", fields={"json": json.dumps(preferences)})
             if not _matches_preferences(read("app/preferences"), preferences):
                 raise QBittorrentSetupError("qBittorrent did not confirm the new download preferences.")
         if CATEGORY not in categories:
-            _request(session, origin, "POST", "torrents/createCategory", deadline, fields={
+            call("torrents/createCategory", fields={
                 "category": CATEGORY, "savePath": completed,
             })
             category = read("torrents/categories").get(CATEGORY)
@@ -124,3 +138,52 @@ def _matches_preferences(actual, expected):
         elif previous != value:
             return False
     return True
+
+
+def rename_completed_file(port, password, folder, info_hash, size, original, canonical):
+    """Rename only a stopped, single-file transfer using qBittorrent's own API."""
+    if not re.fullmatch(r"[0-9a-f]{40}", info_hash) or type(size) is not int or size <= 0:
+        return False
+    for name in (original, canonical):
+        if (not name.endswith(".mkv") or len(name.encode()) > 255
+                or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)):
+            return False
+    if original.casefold() == canonical.casefold():
+        return False
+    source, target = folder / original, folder / canonical
+    if not folder.is_absolute() or folder.resolve(strict=True) != folder or not folder.is_dir():
+        return False
+
+    deadline = time.monotonic() + 8
+    with _authenticated_api(port, password, deadline) as (call, prefs):
+        def single(path):
+            rows = json.loads(call(path))
+            return rows[0] if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict) else {}
+
+        torrent = single(f"torrents/info?hashes={info_hash}")
+        if (Path(prefs["save_path"]) != folder or torrent.get("hash") != info_hash
+                or torrent.get("category") != CATEGORY or torrent.get("state") != "stoppedUP"
+                or torrent.get("progress") != 1 or torrent.get("amount_left") != 0
+                or torrent.get("completed") != size or torrent.get("total_size") != size
+                or Path(torrent["save_path"]) != folder or Path(torrent["content_path"]) != source):
+            return False
+        inventory = f"torrents/files?hash={info_hash}"
+        entry = single(inventory)
+        if (entry.get("name") != original or entry.get("size") != size
+                or entry.get("progress") != 1 or entry.get("index") != 0):
+            return False
+        before = source.lstat()
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size != size
+                or source.resolve(strict=True) != source
+                or any(child.name.casefold() == canonical.casefold() for child in folder.iterdir())):
+            return False
+        call("torrents/renameFile", fields={"hash": info_hash, "oldPath": original, "newPath": canonical})
+        # The API acknowledges asynchronously. Never repeat the write on an
+        # uncertain response. Sonarr's normal queue refresh can finish later.
+        for _ in range(6):
+            updated = single(inventory)
+            if updated.get("name") == canonical and updated.get("size") == size:
+                return (not os.path.lexists(source) and target.resolve(strict=True) == target
+                        and os.path.samestat(before, target.lstat()) and target.stat().st_size == size)
+            time.sleep(0.1)
+    return False
