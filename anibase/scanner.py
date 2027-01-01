@@ -11,7 +11,7 @@ import threading
 from datetime import datetime
 
 import anibase.constants as _constants
-from anibase import library_folders
+from anibase import library_folders, library_identity
 from anibase.logging import app_log, debug_log
 from anibase.utils import (
     normalize_library_path,
@@ -275,7 +275,7 @@ def _valid_title(name):
             and not os.path.isabs(name) and not re.match(r"^[a-zA-Z]:", name))
 
 
-def _scan_root(base, entries, errors):
+def _scan_root(base, entries, errors, *, inventory=None):
     root = os.path.realpath(base)
     movie = _movie_key()
     if os.path.normcase(root) == movie:
@@ -288,7 +288,8 @@ def _scan_root(base, entries, errors):
         if is_shutdown_requested():
             break
         if _valid_title(name):
-            found.update(library_folders.discover_branch(os.path.join(root, name), movie, errors))
+            found.update(library_folders.discover_branch(os.path.join(root, name), movie, errors,
+                                                        inventory=inventory))
     # The database is keyed by title. Prefer direct folders, then the shortest
     # path, then lexical order. Configured root order takes precedence over all.
     records = {}
@@ -1362,8 +1363,20 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
         scan_errors = []
 
         selected_folders = {}
+        identity_inventory = []
         for root_info in scan_roots:
-            records = _scan_root(root_info["path"], root_info["entries"], scan_errors)
+            inventory = {}
+            root = os.path.realpath(root_info["path"])
+            records = _scan_root(root, root_info["entries"], scan_errors, inventory=inventory)
+            if os.path.normcase(root) != _movie_key():
+                try:
+                    direct_videos = list(library_folders.video_files(root, root_info["entries"]))
+                except OSError as error:
+                    scan_errors.append({"path": root, "reason": str(error)})
+                else:
+                    if direct_videos:
+                        inventory[root] = [os.path.join(root, name) for name in direct_videos]
+            identity_inventory.append((root, inventory))
             for key, (name, full_path, count) in records.items():
                 if key in selected_folders:
                     continue
@@ -1482,6 +1495,8 @@ def sync_all_library(trigger_label="Full library sync", enrich_metadata=True, pr
                         conn.execute("DELETE FROM pending_catalog_deletions WHERE name = ?", (name,))
 
         with db_connection() as conn:
+            if not (failed_roots or scan_errors or aborted_for_shutdown):
+                library_identity.update_inventory(conn, identity_inventory)
             if can_delete_stale:
                 existing_rows = conn.execute("SELECT name FROM anime_library").fetchall()
                 stale_names = [

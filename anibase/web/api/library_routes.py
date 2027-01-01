@@ -19,6 +19,7 @@ from flask import abort, jsonify, request, send_file
 
 from anibase.constants import RESOURCE_DIR
 from anibase.library_folders import episode_groups, safe_to_delete
+from anibase.library_identity import is_mixed_source
 from anibase.logging import app_log
 from anibase.utils import is_shutdown_requested, open_directory_fd, open_media_file
 from anibase.background import start_background_job
@@ -712,6 +713,8 @@ def api_delete_anime():
 
     try:
         with api.db_connection() as conn:
+            if is_mixed_source(conn, target_path):
+                return json_error("ambiguous_anime_folder", "This folder may contain other titles. Check its contents before deleting.", 409)
             conn.execute("INSERT OR IGNORE INTO pending_catalog_deletions VALUES (?)", (anime_name,))
     except sqlite3.Error as error:
         api.app_log(f"Unable to record deletion for {anime_name}: {error}", "WARN")

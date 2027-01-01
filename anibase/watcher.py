@@ -822,7 +822,10 @@ class LibraryHandler(FileSystemEventHandler):
                     # rescan outside the observer thread, even for deletions.
                     queue_anime_sync(_TREE_CHANGE)
                     return
-                if len(parts) < 2 or not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
+                if not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
+                    return
+                if len(parts) == 1:
+                    queue_anime_sync(_TREE_CHANGE)
                     return
                 queue_anime_sync(parts[library_folders.owner_index(parts[:-1])])
                 return

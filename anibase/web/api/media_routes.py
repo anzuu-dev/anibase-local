@@ -229,7 +229,11 @@ def hero_frame(anime_name, episode):
 
 def stream_video(anime_name, episode):
     api = _api()
-    anime_path = api.find_media_path(anime_name)
+    return stream_library_file(api.find_media_path(anime_name), episode)
+
+
+def stream_library_file(anime_path, episode):
+    api = _api()
     video_path = api.safe_join_media_path(anime_path, episode)
 
     if (

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import anibase.constants as _constants
 from anibase.logging import app_log, debug_log
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 
 @contextmanager
@@ -134,6 +134,53 @@ def init_db(db_path=None):
                 status TEXT
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_series (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                anilist_id INTEGER,
+                mal_id INTEGER
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_sources (
+                id TEXT PRIMARY KEY,
+                series_id TEXT NOT NULL REFERENCES library_series(id),
+                root TEXT NOT NULL,
+                relative_path TEXT NOT NULL,
+                group_key TEXT NOT NULL DEFAULT '',
+                UNIQUE(root, relative_path, group_key)
+            )
+        """)
+        if version == 4:
+            # Version 4 recorded directory sources only.
+            conn.execute("ALTER TABLE library_sources RENAME TO old_library_sources")
+            conn.execute("""
+                CREATE TABLE library_sources (
+                    id TEXT PRIMARY KEY, series_id TEXT NOT NULL REFERENCES library_series(id),
+                    root TEXT NOT NULL, relative_path TEXT NOT NULL,
+                    group_key TEXT NOT NULL DEFAULT '', UNIQUE(root, relative_path, group_key)
+                )
+            """)
+            conn.execute("""
+                INSERT INTO library_sources (id, series_id, root, relative_path)
+                SELECT id, series_id, root, relative_path FROM old_library_sources
+            """)
+            conn.execute("DROP TABLE old_library_sources")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_library_sources_series ON library_sources(series_id)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS library_files (
+                id TEXT PRIMARY KEY,
+                source_id TEXT REFERENCES library_sources(id),
+                root TEXT NOT NULL,
+                relative_path TEXT NOT NULL,
+                episode_key TEXT,
+                label TEXT NOT NULL,
+                available INTEGER NOT NULL,
+                UNIQUE(root, relative_path)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_library_files_source ON library_files(source_id, available)")
 
         # Sinkronisasi skema database: Tambahkan kolom jika menggunakan database versi lama
         cursor = conn.execute("PRAGMA table_info(anime_library)")

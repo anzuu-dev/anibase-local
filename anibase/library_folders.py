@@ -97,7 +97,7 @@ def episode_groups(path):
     return sorted(groups, key=season_sort_key), any(video_files(path, entries))
 
 
-def discover_branch(branch, movie_path, errors, *, deadline=None):
+def discover_branch(branch, movie_path, errors, *, deadline=None, inventory=None):
     """Scan once. Prefer distinct child titles over loose files in their container."""
     branch = os.path.normpath(branch)
 
@@ -119,11 +119,14 @@ def discover_branch(branch, movie_path, errors, *, deadline=None):
                 if not ignored(child) and os.path.normcase(os.path.join(folder, child)) != movie_path
                 and not _linked(os.path.join(folder, child))
             )
-            count = sum(1 for _ in video_files(folder, files))
+            videos = list(video_files(folder, files))
+            count = len(videos)
             if not count:
                 continue
             parts = os.path.relpath(folder, os.path.dirname(branch)).split(os.sep)
             owner = os.path.join(os.path.dirname(branch), *parts[:owner_index(parts) + 1])
+            if inventory is not None:
+                inventory.setdefault(owner, []).extend(os.path.join(folder, name) for name in videos)
             counts[owner] = counts.get(owner, 0) + count
             while owner != branch:
                 owner = os.path.dirname(owner)
@@ -137,6 +140,8 @@ def discover_branch(branch, movie_path, errors, *, deadline=None):
 
 def safe_to_delete(path):
     """Reject unrecognized subtrees, including new ones created after the last scan."""
+    from anibase.library_candidates import group_candidates
+
     try:
         if not usable_directory(path) or os.path.ismount(path):
             return False
@@ -152,6 +157,13 @@ def safe_to_delete(path):
                     if any(not entry.is_file(follow_symlinks=False) for entry in entries):
                         return False
         groups, direct = episode_groups(path)
+        videos = list(video_files(path, os.listdir(path))) if direct else []
+        for group in groups:
+            folder = os.path.join(path, group)
+            videos.extend(video_files(folder, os.listdir(folder)))
+        titles, _ = group_candidates(videos)
+        if len(titles) > 1:
+            return False
         return bool(groups or direct)
     except OSError:
         return False

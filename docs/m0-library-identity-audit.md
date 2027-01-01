@@ -1,0 +1,67 @@
+# Library identity audit — Batch A
+
+This audit records the legacy model and the design for its transition. Batches B–D added
+an indexed Library Sources view alongside the existing catalog.
+
+## Using Library Sources
+
+Refresh the library from Home, then open **Library Sources** from the Home controls.
+Folder names can repeat. To associate two locations with the same verified AniList
+entry, use a folder suffix such as `[anilist-123]` on each source. The result shows
+each source and all copies of a numbered episode. Use the correct AniList entry
+for the specific season or edition. A title match from cached metadata is shown
+as a suggestion and does not combine series.
+
+When filenames in a folder specify distinct titles and episode numbers, the
+index groups the files by title. Uncertain files in a mixed folder are listed
+under **Unmatched Files**. The entry can play the indexed file with browser
+controls. Codec support depends on the browser. The existing anime detail
+and player still handle watch tracking, subtitles, MAL and Sonarr. The new
+source view does not write watch history or attach Sonarr subscriptions.
+
+The index updates on full library scans. Batch E covers migrating saved history,
+including cases where a name used to point at several possible files. Batch F
+covers incremental indexing and relinking moved files. Batch G covers reviewing
+and correcting uncertain matches.
+
+## Current behavior and evidence
+
+- `anibase/db.py` defines `anime_library.name` as the primary key. `watch_history.history_key` is the anime name for series, while `episode_watch_status` uses `(anime_name, episode)`. Reviews and queued MAL scrobbles also include the name in their keys.
+- `anibase/scanner.py` indexes by normalized folder name and chooses one path for a duplicate. Configured root order wins, then shallowest and lexical path. A name lookup returns only one directory.
+- `anibase/library_folders.py` associates video files with a containing title folder. A folder containing unrelated loose files cannot currently be split into multiple series.
+- `anibase/watch.py` stores resume state by series and per-episode state by series and relative path. SQLite and JSON compatibility stores both matter during migration.
+- `anibase/metadata.py` and `anibase/integrations/mal.py` resolve metadata, playback, reviews and pending scrobbles using names and season paths. Settings contain AniList mappings keyed by local names.
+- `anibase/web/routes_pages.py`, API routes and JavaScript use names and relative episode paths in URLs and requests. Existing bookmarks, player routes, LAN streaming and external players need compatibility handling.
+- `anibase/watcher.py` routes changes and Auto Import by name. `anibase/desktop/subscriptions.py` also uses local names, paths and external IDs to connect Sonarr imports. Preserve subscription IDs, paths and host-only action controls.
+- `anibase/web/api/backup_routes.py` validates and restores exported data. Changing the model requires versioned backup and restore coverage, including existing exports.
+
+These are verified entry points, not a complete inventory of every dynamic reference. Before changing each subsystem, trace its callers and inspect compatibility adapters and persisted formats.
+
+## Proposed model
+
+Introduce stable local series IDs, source records and individual media-file records. Store root-relative paths and retain the owning root, rather than treating a title as a filesystem path. A series may have multiple sources. A file may be linked to a series with season, episode and parsing confidence. Keep the original file path and name. Retain manual decisions and provenance.
+
+External IDs provide evidence for matching. AniList identity alone must not automatically merge releases when season mappings, editions or conflicting user choices make the relationship uncertain. Duplicate episodes remain separate files with explicit selection. A file in a mixed directory must never grant ownership of the directory for deletion.
+
+Preserve legacy name routes only when a name resolves uniquely. Ambiguous names need a disambiguation response and ID-based links. Enforce root containment, safe traversal, and Windows case and separator behavior for every file operation.
+
+## Migration and compatibility requirements
+
+1. Inventory SQLite schema, JSON stores, mappings, cached metadata, review data, MAL queue, subscription records and backup formats with representative old profiles.
+2. Create a consistent pre-migration backup, including SQLite using its backup mechanism, and verify restore. Do not assume the database is the only store. Version migration and make retries idempotent.
+3. Match existing entries to source paths only when evidence is unambiguous. Preserve unresolved records without assigning them to an arbitrary title. Avoid deleting old data during scanning or partial drive outages.
+4. Transfer history and status by verified file location. Handle multiple histories competing for one target without overwriting data. Keep originals until migration validation succeeds.
+5. Resolve metadata mappings, reviews, queued MAL activity and Sonarr subscriptions individually. Keep existing external identifiers and protect against duplicate scrobbles and duplicate subscriptions.
+6. Test restore, upgrade interruption, rollback, disconnected drives, duplicate names, moved files, overlapping library roots and concurrent scans. Exercise Linux and Windows semantics with real Windows validation when available.
+
+## Implementation gates
+
+- Batch B establishes schema and compatibility without enabling automatic merging.
+- Batch C adds parsing and mixed-folder grouping with uncertain files retained for review.
+- Batch D adds evidence-based matching and duplicate handling.
+- Batch E implements backed-up, repeatable migration and restoration tests.
+- Batch F handles changed paths and incremental scanning, with conservative identity evidence.
+- Batch G provides review and correction, including unmerge and reassignment.
+- Batch H verifies playback, search, backup, Watchdog, Sonarr, MAL, LAN, safety and upgrades end to end.
+
+A path or filename alone cannot reliably identify a moved file in every case. Evidence and a user decision are required for ambiguous matches. A backup cannot recover data it did not include, so backup coverage and restoration must be tested before migration is enabled.

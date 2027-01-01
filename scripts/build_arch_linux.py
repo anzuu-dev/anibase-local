@@ -48,6 +48,7 @@ SOURCE_RELEASE_FILES = (
 SOURCE_RELEASE_DIRS = ("templates", "static")
 SOURCE_RELEASE_PACKAGES = ("anibase",)
 REQUIRED_ASSETS = (
+    'templates/library_sources.html', 'static/css/library-sources.css',
     'templates/base.html', 'templates/index.html', 'templates/anime.html', 'templates/player.html',
     'templates/movies.html', 'templates/schedule.html', 'templates/settings.html',
     'templates/studio.html', 'templates/seiyuu.html', 'templates/mal_profile.html',

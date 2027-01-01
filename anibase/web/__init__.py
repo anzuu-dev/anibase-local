@@ -149,6 +149,8 @@ def setup_web_app(app):
     app.jinja_env.filters["anilist_desc_paragraphs"] = sanitize_anilist_description_paragraphs
     register_page_routes(app)
     register_api_routes(app)
+    from anibase.web.library_sources import register_library_source_routes
+    register_library_source_routes(app)
     return app
 
 

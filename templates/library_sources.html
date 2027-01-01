@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ title or "Library Sources" }} · AniBase{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/library-sources.css', v=1) }}">
+{% endblock %}
+{% block content %}
+<section class="library-sources" aria-labelledby="librarySourcesTitle">
+    {% if title %}<a href="{{ url_for('library_sources') }}">Library Sources</a>{% endif %}
+    <h1 id="librarySourcesTitle">{{ title or "Library Sources" }}</h1>
+    {% if file_id %}
+        <video controls playsinline preload="metadata" src="{{ url_for('library_file_stream', file_id=file_id) }}"></video>
+    {% elif episodes is defined %}
+        {% if anilist_id %}<p><a href="{{ url_for('external_anime_detail', anilist_id=anilist_id) }}">View anime details</a></p>{% endif %}
+        {% if suggested_id %}<p><a href="{{ url_for('external_anime_detail', anilist_id=suggested_id) }}">View possible metadata match</a></p>{% endif %}
+        <ul class="library-sources-list">
+            {% for label, files in episodes %}
+            <li>
+                <strong>{{ label }}</strong>
+                <ul class="library-sources-versions">
+                    {% for id, name, root, folder in files %}
+                    <li><a href="{{ url_for('library_file', file_id=id) }}" title="{{ name }}">{{ name }}</a>
+                        <small title="{{ root }}/{{ folder }}">{{ root }}/{{ folder }}</small></li>
+                    {% endfor %}
+                </ul>
+            </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <ul class="library-sources-list">
+            {% for id, name, count, locations, folder in series %}
+            <li><a href="{{ url_for('library_series', series_id=id) }}">{{ name }}</a>
+                <small>{{ count }} {{ "file" if count == 1 else "files" }} ·
+                    {{ (locations ~ " locations") if locations > 1 else (folder if folder != "." else "Library root") }}</small></li>
+            {% else %}
+            <li>Refresh the library from Home to index your files.</li>
+            {% endfor %}
+        </ul>
+        {% if unresolved %}
+        <h2>Unmatched Files</h2>
+        <ul class="library-sources-list">
+            {% for id, path in unresolved %}
+            <li><a href="{{ url_for('library_file', file_id=id) }}">{{ path }}</a></li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    {% endif %}
+</section>
+{% endblock %}

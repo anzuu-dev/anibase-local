@@ -15,6 +15,7 @@ from anibase import constants
 from anibase.utils import safe_cache_name
 
 from anibase.db import (
+    SCHEMA_VERSION,
     db_connection,
     init_db,
     sanitize_fts5_query,
@@ -60,7 +61,7 @@ class TestFTS5Search(unittest.TestCase):
         init_db(legacy_path)
         init_db(legacy_path)
         with db_connection(legacy_path) as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (SCHEMA_VERSION,))
             self.assertEqual(conn.execute("SELECT episodes FROM anime_library").fetchone(), (4,))
 
     def test_v1_pending_scrobbles_are_migrated_without_assigning_an_owner(self):
@@ -99,7 +100,7 @@ class TestFTS5Search(unittest.TestCase):
             for future in futures:
                 future.result(timeout=10)
         with db_connection(legacy_path) as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (SCHEMA_VERSION,))
 
     def test_fts_write_failure_rolls_back_catalog_and_index(self):
         with db_connection(self.db_path) as conn:

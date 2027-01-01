@@ -1,0 +1,48 @@
+.library-sources {
+    width: 100%;
+    padding: 112px clamp(24px, 4.5vw, 64px) 64px;
+    color: var(--v2-ink);
+}
+
+.library-sources h1 {
+    margin-block: 16px 28px;
+    overflow-wrap: anywhere;
+}
+
+.library-sources-list,
+.library-sources-versions {
+    margin-block: 0 24px;
+    padding: 0;
+    list-style: none;
+}
+
+.library-sources-list > li {
+    margin-block: 12px;
+}
+
+.library-sources-versions {
+    padding-inline-start: 16px;
+}
+
+.library-sources-versions > li {
+    margin-block: 8px;
+}
+
+.library-sources a {
+    color: var(--v2-ink);
+    text-decoration: underline;
+    overflow-wrap: anywhere;
+}
+
+.library-sources small {
+    display: block;
+    color: var(--v2-muted);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.library-sources video {
+    display: block;
+    width: min(100%, 1120px);
+    max-height: 70vh;
+}
