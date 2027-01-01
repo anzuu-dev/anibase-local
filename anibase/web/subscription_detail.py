@@ -25,16 +25,24 @@ def detail_context(info, *, anilist_id=None, mal_id=None, local_name=None, local
         keys.append("local:" + json.dumps([local_name, local_season], ensure_ascii=False))
     if not keys:
         return None
-    names = [info.get(field) for field in ("title_english", "title", "title_romaji", "name")]
-    names += [local_name]
+    names = [info.get(field) for field in ("title_english", "title", "title_romaji", "title_native", "name")]
+    names.append(local_name)
+    synonyms = info.get("synonyms")
+    if isinstance(synonyms, list):
+        names.extend(synonyms[:6])
     titles = list(dict.fromkeys(value.strip()[:180] for value in names if isinstance(value, str) and value.strip()))
     if not titles:
         return None
     match = re.fullmatch(r"Season ([0-9]{1,4})", local_season or "", flags=re.IGNORECASE)
-    return _signer.dumps({"keys": keys, "titles": titles, "year": normalize_provider_id(info.get("year")),
-                          "anilist_id": anilist_id, "mal_id": mal_id, "local_name": local_name,
-                          "local_season": local_season, "local_season_number": int(match[1]) if match else None},
-                         salt="subscription-detail")
+    data = {"keys": keys, "titles": titles, "year": normalize_provider_id(info.get("year")),
+            "anilist_id": anilist_id, "mal_id": mal_id, "local_name": local_name,
+            "local_season": local_season, "local_season_number": int(match[1]) if match else None}
+    # Preserve the route's 4096-character signed context limit even for long native titles.
+    token = _signer.dumps(data, salt="subscription-detail")
+    while len(token) > 4096 and len(titles) > 1:
+        titles.pop()
+        token = _signer.dumps(data, salt="subscription-detail")
+    return token if len(token) <= 4096 else None
 
 
 def read_detail(token):

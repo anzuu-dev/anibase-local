@@ -14,6 +14,7 @@ from anibase.desktop.subscription_matching import (
     find_candidates,
     lookup_series,
     seasons,
+    title_key,
 )
 from anibase.integrations.sonarr import (
     SonarrDiagnosticError,
@@ -21,7 +22,6 @@ from anibase.integrations.sonarr import (
     _records,
     series_api,
 )
-from anibase.metadata import normalize_season_match_title
 from anibase.scanner import find_anime_path
 from anibase.settings import load_settings
 from anibase.utils import atomic_write_json_file, get_user_data_dir
@@ -41,6 +41,7 @@ def _read(profile):
             links = document.get("links")
             if isinstance(links, list) and all(
                 isinstance(row, dict) and row.get("phase") in _PHASES and isinstance(row.get("keys"), list)
+                and all(isinstance(key, str) for key in row["keys"])
                 and isinstance(row.get("path"), str) and isinstance(row.get("title"), str)
                 and type(row.get("tvdb_id")) is int and type(row.get("season")) is int for row in links
             ):
@@ -60,9 +61,7 @@ def _save(profile, links):
 def _link_for(links, source):
     # A local season folder wins over a provider alias shared with another folder.
     local_key = next((key for key in source["keys"] if key.startswith("local:")), None)
-    local_link = next((row for row in links if local_key and local_key in row["keys"]), None)
-    if local_link:
-        return local_link
+    local_links = [row for row in links if local_key and local_key in row["keys"]]
     matches = [
         row for row in links if source["local_season_number"] in (None, row["season"])
         and (set(source["keys"]).intersection(row["keys"]) or (
@@ -73,11 +72,20 @@ def _link_for(links, source):
     if source["local_name"]:
         matches = [row for row in matches
                    if os.path.normcase(Path(row["path"]).name) == os.path.normcase(source["local_name"])]
+    matches = local_links or matches
     active = [row for row in matches if row["phase"] != "inactive"]
     matches = active or matches
     if len(matches) > 1:
         raise SubscriptionError("More than one subscription matches this detail page.")
-    return matches[0] if matches else None
+    if not matches:
+        return None
+    link = matches[0]
+    for prefix in ("anilist:", "mal:"):
+        saved = {key for key in link["keys"] if key.startswith(prefix)}
+        current = {key for key in source["keys"] if key.startswith(prefix)}
+        if saved and current and saved != current:
+            raise SubscriptionError("The saved subscription conflicts with this anime's metadata. Check the match.")
+    return link
 
 
 def _show(link, state=None, **extra):
@@ -143,10 +151,10 @@ def _series_path(root, source, target, season):
     if not title:
         raise SubscriptionError("Sonarr did not provide a usable folder name.")
     path = root / f'{title} [{target["tvdbId"]}]'
-    names = {normalize_season_match_title(t) for t in [*source["titles"], target["title"],
-                                                       f'{target["title"]} {target.get("year", "")}']}
+    names = {title_key(t) for t in [*source["titles"], target["title"],
+                                    f'{target["title"]} {target.get("year", "")}']} - {""}
     if path.exists() or path.is_symlink() or any(
-        normalize_season_match_title(item.name) in names for item in root.iterdir() if item.is_dir()
+        title_key(item.name) in names for item in root.iterdir() if item.is_dir()
     ):
         raise SubscriptionError("A matching library folder already exists. Subscribe from its local detail page.")
     return path
@@ -177,8 +185,18 @@ def _set_series(call, series, monitored, selected):
 
 def _episodes(call, identifier, season):
     rows = _records(call("episode", query={"seriesId": identifier, "seasonNumber": season}))
-    if any(row.get("seriesId") != identifier or row.get("seasonNumber") != season for row in rows):
-        raise SubscriptionError("Sonarr returned episodes from a different series or season.")
+    seen_ids = set()
+    seen_numbers = set()
+    for row in rows:
+        if (type(row.get("seriesId")) is not int or row["seriesId"] != identifier
+                or type(row.get("seasonNumber")) is not int or row["seasonNumber"] != season):
+            raise SubscriptionError("Sonarr returned episodes from a different series or season.")
+        episode_id = _record_id(row)
+        number = row.get("episodeNumber")
+        if type(number) is not int or number <= 0 or number in seen_numbers or episode_id in seen_ids:
+            raise SubscriptionError("Sonarr returned conflicting episode numbers. Check the subscription to retry.")
+        seen_numbers.add(number)
+        seen_ids.add(episode_id)
     return rows
 
 
@@ -196,7 +214,8 @@ def _future(episode, cutoff):
 def _set_episodes(call, identifier, season, cutoff):
     rows = _episodes(call, identifier, season)
     for _ in range(3):
-        desired = {_record_id(row): cutoff is not None and _future(row, cutoff) for row in rows}
+        desired = {row["id"]: cutoff is not None and not row.get("hasFile") and _future(row, cutoff)
+                   for row in rows}
         for value in (False, True):
             ids = [row["id"] for row in rows if desired[row["id"]] is value and row.get("monitored") is not value]
             for start in range(0, len(ids), 200):
@@ -254,8 +273,7 @@ def _import_status(call, link, series_id, library_path):
         return {"state": "library_unavailable"}
 
     since = datetime.fromisoformat(link["since"])
-    episodes = {row["id"]: row for row in _episodes(call, series_id, link["season"])
-                if type(row.get("id")) is int and type(row.get("episodeNumber")) is int and _future(row, since)}
+    episodes = {row["id"]: row for row in _episodes(call, series_id, link["season"]) if _future(row, since)}
     with_file = sorted((row for row in episodes.values() if row.get("hasFile") is True
                         and type(row.get("episodeFileId")) is int and row["episodeFileId"] > 0),
                        key=lambda row: row["episodeNumber"], reverse=True)[:24]
@@ -276,6 +294,7 @@ def _import_status(call, link, series_id, library_path):
                 actual_folder = find_anime_path(folder.name)
                 if (added >= since and len(relative.parts) == 2
                         and relative.parts[0] == f'Season {link["season"]:02d}'
+                        and relative.stem.endswith(f' - S{link["season"]:02d}E{episode["episodeNumber"]:02d}')
                         and path.suffix.lower() in VIDEO_EXTENSIONS and path.resolve() == path
                         and path.is_file() and type(file.get("size")) is int and file["size"] > 0
                         and path.stat().st_size == file["size"]
@@ -323,7 +342,7 @@ def status(source, *, include_import=False):
             if isinstance(library_path, str) and library_path and link.get("since"):
                 try:
                     result["import_status"] = _import_status(call, link, identifier, library_path)
-                except (SonarrDiagnosticError, OSError, ValueError, RuntimeError):
+                except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError):
                     result["import_status"] = {"state": "unavailable"}
         return result
 

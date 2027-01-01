@@ -87,6 +87,41 @@ class WeeklyRssAuditTests(unittest.TestCase):
         for name, number in self.week["controls"]:
             self.assertIsNone(resolve(name, number, catalog), name)
 
+    def test_both_resolutions_map_to_the_same_episode_and_packs_score_below_zero(self):
+        import re
+        from anibase.integrations.sonarr import _RELEASE_FORMATS
+        from tests.test_m15_mapping import canonical_title, resolve
+
+        catalog = self.week["catalog"]
+        shows = {show["id"]: show for show in catalog}
+        for resolution in (720, 1080):
+            for pack in self.week["packs"]:
+                title = f"[Group] {pack} ({resolution}p) [Sub Indo]"
+                score = sum(points for _, kind, rule, points in _RELEASE_FORMATS
+                            if (resolution == rule if kind == "ResolutionSpecification" else re.search(rule, title)))
+                self.assertLess(score, 0, pack)
+            for name, number, target in self.week["targets"]:
+                hit = resolve(name, number, catalog)
+                if hit:
+                    self.assertEqual(hit, tuple(target))
+                    release = f"[SubsPlease] {name} - {number} ({resolution}p) [AABBCCDD].mkv"
+                    title = canonical_title(shows[hit[0]], *hit[1:], release)
+                    self.assertIn(f"S{hit[1]:02d}E{hit[2]:02d} ({resolution}p)", title)
+
+    def test_new_alias_requires_unambiguous_scope(self):
+        from tests.test_m15_mapping import resolve
+
+        show = {"id": 1, "aliases": [["謎の星 第2部", 2], ["Star Part II", 2]],
+                "episodes": [[1, 2, 2], [2, 2, 14]]}
+        self.assertIsNone(resolve("Star Part II", 2, [show]))
+        self.assertIsNone(resolve("謎の星 第2部", 2, [show]))
+        self.assertIsNone(resolve("Star S02", 2, [show]))
+        show["aliases"].append(["Star Second Season", 2])
+        self.assertEqual(resolve("Star S02", 2, [show]), (1, 2, 2))
+        self.assertEqual(resolve("Star II", 2, [show]), (1, 2, 2))
+        show["aliases"].append(["Star S02", 1])
+        self.assertIsNone(resolve("Star S02", 2, [show]))
+
     def test_weekly_replay_excludes_packs_and_unresolved_items(self):
         singles = [(name, number) for name, number, _ in self.week["targets"]]
         singles.extend((name, number) for name, number in self.week["controls"])

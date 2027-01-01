@@ -15,11 +15,17 @@ _MAX_RESPONSE_BYTES = 256 * 1024
 _TIMEOUT = (1, 3)
 _PASSWORD_MASK = "********"
 _HEALTH_LEVELS = ("ok", "notice", "warning", "error")
-RELEASE_PROFILE_REVISION = 1
+RELEASE_PROFILE_REVISION = 2
 _HD_GROUP_ID = 1000
 _PROFILE_NAME = "AniBase 1080p / 720p"
 _SUBTITLE_LABEL = r"(?:sub(?:title)?s?|hardsub|softsub)"
 _RELEASE_SEPARATOR = r"[ ._\-]*"
+_PACK_PATTERN = (
+    r"(?i)(?:\b(?:batch|season[ ._-]*pack|complete[ ._-]*season)\b"
+    r"|(?<!\d)\d{2,3}\s*[-~–]\s*\d{2,3}(?=\s*[\[(]?(?:720|1080)p\b)"
+    r"|[\[(]\s*(?:ep?\.?\s*)?\d{1,4}\s*[-~–]\s*\d{1,4}\s*[\])]"
+    r"|\bS\d{1,4}E\d{1,4}(?:E\d{1,4}|[ ._]*-[ ._]*(?:S\d{1,4})?E?\d{1,4})\b)"
+)
 
 
 def _subtitle_release_pattern(language):
@@ -32,6 +38,8 @@ _RELEASE_FORMATS = (
     ("AniBase English Subtitles", "ReleaseTitleSpecification",
      _subtitle_release_pattern(r"(?:english|eng|en)"), 10),
     ("AniBase 1080p", "ResolutionSpecification", 1080, 1),
+    # Even the highest combined subtitle and resolution scores must stay below zero.
+    ("AniBase Episode Packs", "ReleaseTitleSpecification", _PACK_PATTERN, -1000),
 )
 _ERROR_MESSAGES = {
     "sonarr_unreachable": "The managed Sonarr service is not responding.",

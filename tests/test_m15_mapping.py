@@ -4,23 +4,18 @@ import re
 import unittest
 from pathlib import Path
 
-
-def alias_key(title):
-    title = title.casefold()
-    title = re.sub(r"\b(?:2nd season|second season|season 2)\b", "s2", title)
-    title = re.sub(r"\bof the\b", "of", title)
-    return "".join(c for c in title if c.isalnum())
+from anibase.desktop.subscription_matching import split_cour, title_key
 
 
 def resolve(title, number, catalog):
     """Match a single anime release against the entire supplied TVDB catalog."""
-    key = alias_key(title)
-    if not key or type(number) is not int or number <= 0:
+    key = title_key(title)
+    if not key or split_cour(title) or type(number) is not int or number <= 0:
         return None
     hits = set()
     for show in catalog:
         for alias, season in show["aliases"]:
-            if alias_key(alias) == key:
+            if title_key(alias) == key:
                 hits.add((show["id"], season))
     ids = {tvdb for tvdb, _ in hits}
     if len(ids) != 1:
@@ -48,7 +43,7 @@ def resolve(title, number, catalog):
 
 
 def canonical_title(show, season, episode, release):
-    suffix = re.search(r" \(1080p\) \[[0-9A-F]{8}\]\.mkv$", release)
+    suffix = re.search(r" \((?:720|1080)p\) \[[0-9A-F]{8}\]\.mkv$", release)
     if not suffix:
         raise ValueError("Unexpected release suffix")
     return f"[SubsPlease] {show['title']} S{season:02}E{episode:02}{suffix.group()}"

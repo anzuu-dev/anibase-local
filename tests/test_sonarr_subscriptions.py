@@ -26,6 +26,53 @@ def candidate(**overrides):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_signed_native_and_alternate_titles_match_with_year_and_unique_identity(self):
+        with create_app().test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+            token = subscription_detail.detail_context({
+                "title_english": "Example Show", "year": 2027, "title_native": "星の探偵",
+                "synonyms": ["Star Detective", "Star Detective", None],
+            }, anilist_id=41)
+        detail = subscription_detail.read_detail(token)
+        self.assertEqual(detail["titles"], ["Example Show", "星の探偵", "Star Detective"])
+        with patch.object(subscription_matching, "tvdb_candidates", return_value=({(42001, 1)}, False)):
+            for name, expected in (("星の探偵", (42001, 1)), ("Star Detective", (42001, 1)),
+                                   ("月の探偵", None), ("!!!", None)):
+                row = candidate(title="Another Name", alternateTitles=[{"title": name, "seasonNumber": -1}])
+                _, found = subscription_matching.find_candidates(lambda *a, **kw: [row], detail)
+                self.assertEqual(found, expected)
+
+    def test_scoped_sequel_requires_unambiguous_season_alias(self):
+        show = candidate(alternateTitles=[{"title": "Example Show Second Season", "seasonNumber": 2}])
+        detail = source(titles=["Example Show S02"])
+        with patch.object(subscription_matching, "tvdb_candidates", return_value=({(42001, 2)}, False)):
+            def match():
+                return subscription_matching.find_candidates(lambda *a, **kw: [show], detail)[1]
+            self.assertEqual(match(), (42001, 2))
+            detail["titles"].append("Example Show Cour II")
+            self.assertIsNone(match())
+            detail["titles"].pop()
+            show["alternateTitles"].append({"title": "Example Show 2nd Season", "seasonNumber": 1})
+            self.assertIsNone(match())
+        with patch.object(subscription_matching, "tvdb_candidates", return_value=({(42001, 1)}, False)):
+            detail["titles"].append("Example Show")
+            _, resolved = subscription_matching.find_candidates(lambda *a, **kw: [candidate()], detail)
+            self.assertIsNone(resolved)
+
+    def test_lookup_tries_another_title_without_auto_selecting_a_text_hit(self):
+        calls = []
+
+        def search(_path, query):
+            calls.append(query["term"])
+            return [candidate()] if query["term"] == "Example Show" else []
+
+        detail = source(None, titles=["Missing", "Example Show", "Extra"])
+        rows, resolved = subscription_matching.find_candidates(search, detail)
+        self.assertEqual(calls, ["Missing", "Example Show"])
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(resolved)
+        subscription_matching.find_candidates(search, detail, "42001")
+        self.assertEqual(calls[-1], "tvdb:42001")
+
     def test_kometa_never_infers_season_from_missing_or_conflicting_ids(self):
         with patch.object(anime_ids, "_records", return_value=[
             {"anilist_id": 41, "mal_id": "51,52", "tvdb_id": 42001, "tvdb_season": 2},
@@ -141,6 +188,26 @@ class SubscriptionFlowTests(unittest.TestCase):
     def monitored(self):
         return [row["id"] for row in self.episodes if row["monitored"]]
 
+    def test_duplicate_identity_blocks_monitoring_and_existing_files_are_skipped(self):
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        for duplicate in ({"id": 99}, {"episodeNumber": 3}):
+            self.episodes.append({**self.episodes[3], **duplicate})
+            with self.assertRaisesRegex(subscriptions.SubscriptionError, "conflicting episode"):
+                subscriptions.subscribe(source(), choice)
+            self.assertFalse(self.monitored())
+            self.episodes.pop()
+        self.episodes[3]["hasFile"] = True
+        self.assertEqual(subscriptions.subscribe(source(), choice)["state"], "active")
+        self.assertEqual(self.monitored(), [])
+        self.assertEqual(self.posts, 1)
+
+    def test_conflicting_provider_id_cannot_reuse_saved_subscription(self):
+        subscriptions.subscribe(source(keys=["anilist:41", "mal:51"], mal_id=51),
+                                {"revision": 3, "tvdb_id": 42001, "season": 1})
+        with self.assertRaisesRegex(subscriptions.SubscriptionError, "conflicts"):
+            subscriptions.unsubscribe(source(keys=["anilist:41", "mal:52"], mal_id=52))
+        self.assertEqual(self.monitored(), [12])
+
     def test_import_status_requires_a_complete_file_for_the_subscribed_episode(self):
         self.assertEqual(subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})["state"],
                          "active")
@@ -168,6 +235,10 @@ class SubscriptionFlowTests(unittest.TestCase):
             (folder / relative).write_bytes(b"video")
             self.assertEqual(read_status(), {"state": "available", "episode": 2,
                                              "anime_name": folder.name, "episode_path": relative.as_posix()})
+            other = "Season 01/Example Show - S01E03.mkv"
+            (folder / other).write_bytes(b"video")
+            self.imported_files[0]["relativePath"] = other
+            self.assertEqual(read_status()["state"], "importing")
             self.imported_files[0]["relativePath"] = "../Example Show - S01E02.mkv"
             self.assertEqual(read_status()["state"], "importing")
 

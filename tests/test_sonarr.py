@@ -88,6 +88,12 @@ class SonarrDiagnosticsTests(unittest.TestCase):
         self.assertGreater(score("Show S01E01 720p SubIndo", 720), score("Show S01E01 1080p EngSub", 1080))
         self.assertGreater(score("Show S01E01 720p English Subs", 720), score("Show S01E01 1080p", 1080))
         self.assertEqual(score("Show S01E01 720p English Audio", 720), 0)
+        for marker in ("[Batch]", "Season Pack", "Complete Season", "(01-12)", "[01~24]",
+                       "S01E01-E12", "S01E01E02", "S01E01-02", "01-12"):
+            with self.subTest(marker=marker):
+                self.assertLess(score(f"Show {marker} (1080p) Sub Indo Eng Sub", 1080), 0)
+        for single in ("Show S01E01 - 1080p", "Show - 1225 (1080p)", "Show - 12v2 (1080p)"):
+            self.assertEqual(score(single, 1080), 1)
 
     def test_checks_identity_and_health_over_loopback(self):
         checks = [{"type": "warning", "message": "private diagnostic"}, {"type": "error"}]
@@ -334,6 +340,7 @@ class DownloadSetupTests(unittest.TestCase):
         profile = self.base / "complete"
         profile.mkdir()
         saved = {"schema": 1, "options": {"rss_url": "https://example.com/feed"}, "configured": True,
+                 "release_profile_revision": 1,
                  "revision": 3, "resources": {"quality_profile_id": 7, "download_client_id": 9}}
         configuration._write_state(profile, saved)
         with patch.object(configuration, "_STATE", {"state": "idle", "message": ""}), \

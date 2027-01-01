@@ -158,7 +158,8 @@ class InternalAPIContractTests(unittest.TestCase):
             "update_available": True, "download_asset_url": "https://github.com/example/release.zip",
             "download_asset_sha256": "a" * 64, "download_asset_name": "update.zip", "latest_version": "2.99.0",
         }))
-        return self.start_patch(patch.object(updater.threading, "Thread"))
+        # Patching threading.Thread globally also intercepts concurrent metadata workers.
+        return self.start_patch(patch.object(updater, "threading", spec=updater.threading)).Thread
 
     def test_updater_worker_start_failure_has_retryable_terminal_state(self):
         thread = self.mock_install()
