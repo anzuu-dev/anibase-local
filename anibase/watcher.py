@@ -6,6 +6,7 @@ import re
 import time
 import errno
 import shutil
+import sqlite3
 import threading
 from datetime import datetime
 from difflib import SequenceMatcher
@@ -408,7 +409,18 @@ def move_auto_import_file(source_path, target_folder, clean_title, match_score=N
         }
         update_auto_import_settings_state(recent=[recent_item])
         remove_auto_import_unmatched(source_path)
-    sync_anime_to_db(anime_name, trigger_label=f"Auto import sync for {anime_name}")
+    branch = _library_branch_for_path(destination)
+    if branch:
+        clear_media_path_cache()
+        branches = (branch,)
+        try:
+            result = _sync_changed_library_branches(branches, f"Auto import sync for {anime_name}")
+        except (OSError, sqlite3.Error) as error:
+            app_log(f"Auto import moved the video but library indexing needs a retry: {error}", "WARN")
+            queue_anime_sync(branches)
+        else:
+            if result.get("reason") in {"sync_in_progress", "scan_failed"}:
+                queue_anime_sync(branches)
     app_log(f"Auto import moved: {os.path.basename(destination)} -> {target_folder}")
     return destination
 
@@ -720,6 +732,13 @@ _DEBOUNCE_THREAD = None
 _DEBOUNCE_MAX_TITLES = 256
 
 
+def _sync_changed_library_branches(branches, trigger_label):
+    result = sync_library_branches(branches, trigger_label=trigger_label)
+    if result.get("reason") == "full_scan_required":
+        return sync_all_library(trigger_label, enrich_metadata=False)
+    return result
+
+
 def _run_debounce_scheduler():
     global _DEBOUNCE_THREAD
     current = threading.current_thread()
@@ -748,9 +767,7 @@ def _run_debounce_scheduler():
                     name = tuple(sorted(branches))
             try:
                 if isinstance(name, tuple):
-                    result = sync_library_branches(name)
-                    if result.get("reason") == "full_scan_required":
-                        result = sync_all_library("Watchdog folder sync", enrich_metadata=False)
+                    result = _sync_changed_library_branches(name, "Watchdog folder sync")
                     if result.get("reason") == "sync_in_progress":
                         queue_anime_sync(name)
                 else:
@@ -792,46 +809,47 @@ def _clear_debounced_syncs():
         _DEBOUNCE_READY.notify_all()
 
 
-class LibraryHandler(FileSystemEventHandler):
-    def _event_branch(self, event_path, *, directory=False):
-        if not event_path or is_shutdown_requested():
-            return None
-        event_real = os.path.realpath(os.path.abspath(event_path))
-        event_norm = os.path.normcase(event_real)
+def _library_branch_for_path(event_path, *, directory=False):
+    if not event_path or is_shutdown_requested():
+        return None
+    event_real = os.path.realpath(os.path.abspath(event_path))
+    event_norm = os.path.normcase(event_real)
 
-        movie_path = normalize_library_path(_constants.MOVIE_PATH)
-        if movie_path:
-            try:
-                movie_norm = os.path.normcase(os.path.realpath(os.path.abspath(movie_path)))
-                if os.path.commonpath([movie_norm, event_norm]) == movie_norm:
-                    return
-            except ValueError:
-                pass
+    movie_path = normalize_library_path(_constants.MOVIE_PATH)
+    if movie_path:
+        try:
+            movie_norm = os.path.normcase(os.path.realpath(os.path.abspath(movie_path)))
+            if os.path.commonpath([movie_norm, event_norm]) == movie_norm:
+                return
+        except ValueError:
+            pass
 
-        for base in get_valid_anime_paths():
-            try:
-                base_real = os.path.realpath(os.path.abspath(base))
-                base_norm = os.path.normcase(base_real)
-                if os.path.commonpath([base_norm, event_norm]) != base_norm:
-                    continue
-
-                relative = os.path.relpath(event_real, base_real)
-                if relative in {".", ""}:
-                    return
-                parts = relative.split(os.sep)
-                if any(library_folders.ignored(part) for part in parts):
-                    return
-                is_folder = directory or os.path.isdir(event_real)
-                if not is_folder and not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
-                    return
-                return base_real, parts[0] if is_folder or len(parts) > 1 else ""
-            except ValueError:
+    for base in get_valid_anime_paths():
+        try:
+            base_real = os.path.realpath(os.path.abspath(base))
+            base_norm = os.path.normcase(base_real)
+            if os.path.commonpath([base_norm, event_norm]) != base_norm:
                 continue
 
-        return None
+            relative = os.path.relpath(event_real, base_real)
+            if relative in {".", ""}:
+                return
+            parts = relative.split(os.sep)
+            if any(library_folders.ignored(part) for part in parts):
+                return
+            is_folder = directory or os.path.isdir(event_real)
+            if not is_folder and not parts[-1].lower().endswith(_constants.VIDEO_EXTENSIONS):
+                return
+            return base_real, parts[0] if is_folder or len(parts) > 1 else ""
+        except ValueError:
+            continue
 
+    return None
+
+
+class LibraryHandler(FileSystemEventHandler):
     def process_event(self, event_path, *, directory=False, modified=False):
-        branch = self._event_branch(event_path, directory=directory)
+        branch = _library_branch_for_path(event_path, directory=directory)
         if branch:
             if not modified:
                 clear_media_path_cache()
@@ -845,7 +863,7 @@ class LibraryHandler(FileSystemEventHandler):
 
     def on_moved(self, event):
         branches = {branch for path in (event.src_path, event.dest_path)
-                    if (branch := self._event_branch(path, directory=event.is_directory))}
+                    if (branch := _library_branch_for_path(path, directory=event.is_directory))}
         if branches:
             clear_media_path_cache()
             queue_anime_sync(tuple(sorted(branches)))

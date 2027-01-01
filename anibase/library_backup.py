@@ -70,7 +70,11 @@ def export_library_state(conn):
         """, (series_id,)).fetchone()
         series[series_id] = {"title": title, "anilist_id": anilist_id, "mal_id": mal_id,
                              "anchor": _file_record(*anchor) if anchor else None}
-    return {"version": 1, "files": files, "series": series}
+    pending = [row[0] for row in conn.execute("SELECT origin FROM library_pending_watch_origins ORDER BY origin")]
+    state = {"version": 1, "files": files, "series": series}
+    if pending:
+        state.update(version=2, pending_origins=pending)
+    return state
 
 
 def _valid_id(value, pattern):
@@ -120,9 +124,25 @@ def _episode(value):
     return _episode_fields("" if season == "absolute" else season, number)
 
 
+def _validate_origins(origins, seen):
+    if not isinstance(origins, list):
+        raise ValueError("Invalid watch origins")
+    for origin in origins:
+        if not isinstance(origin, str) or len(origin) > 16_384 or not origin.startswith("legacy:"):
+            raise ValueError("Invalid watch origin")
+        parts = json.loads(origin[7:])
+        if (not isinstance(parts, list) or len(parts) != 2
+                or not all(_relative_path(part) for part in parts)):
+            raise ValueError("Invalid watch origin")
+        canonical = legacy_origin(*parts)
+        if canonical in seen:
+            raise ValueError("Duplicate watch origin")
+        seen.add(canonical)
+
+
 def validate_library_state(payload):
     if (not isinstance(payload, dict) or type(payload.get("version")) is not int
-            or payload["version"] != 1 or not isinstance(payload.get("files"), list)
+            or payload["version"] not in (1, 2) or not isinstance(payload.get("files"), list)
             or not isinstance(payload.get("series"), dict)):
         raise ValueError("Invalid Library Sources backup")
     series = payload["series"]
@@ -140,6 +160,10 @@ def validate_library_state(payload):
             _validate_file(item["anchor"])
     ids = set()
     origin_ids = set()
+    if "pending_origins" in payload:
+        if payload["version"] < 2:
+            raise ValueError("Invalid Library Sources backup version for pending watch origins")
+        _validate_origins(payload["pending_origins"], origin_ids)
     for record in payload["files"]:
         _validate_file(record)
         if record["id"] in ids or not ("progress" in record or "match" in record):
@@ -153,19 +177,9 @@ def validate_library_state(payload):
                 raise ValueError("Unknown match series")
             _episode(match.get("episode"))
         origins = record.get("origins", [])
-        if not isinstance(origins, list) or (origins and "progress" not in record):
+        if origins and "progress" not in record:
             raise ValueError("Invalid watch origins")
-        for origin in origins:
-            if not isinstance(origin, str) or len(origin) > 16_384 or not origin.startswith("legacy:"):
-                raise ValueError("Invalid watch origin")
-            parts = json.loads(origin[7:])
-            if (not isinstance(parts, list) or len(parts) != 2
-                    or not all(_relative_path(part) for part in parts)):
-                raise ValueError("Invalid watch origin")
-            canonical = legacy_origin(*parts)
-            if canonical in origin_ids:
-                raise ValueError("Duplicate watch origin")
-            origin_ids.add(canonical)
+        _validate_origins(origins, origin_ids)
 
 
 def _file_matches(conn, record):
@@ -222,7 +236,9 @@ def restore_library_state(conn, payload):
     # Resolve the whole set before writing so two backup files cannot silently
     # attach incompatible records to the same destination file.
     candidates = defaultdict(list)
+    pending = list(payload.get("pending_origins", []))
     for record in payload["files"]:
+        pending.extend(record.get("origins", []))
         target = _resolve_file(conn, record)
         if target:
             candidates[target[0]].append((record, target))
@@ -250,4 +266,14 @@ def restore_library_state(conn, payload):
         if "match" in record:
             restored = _restore_match(conn, target, record["match"], payload["series"])
             counts["matches" if restored else "kept"] += 1
+    # A restored legacy row must stay out of the path-based importer until its
+    # backed-up file is verified or the user explicitly links it in Review Matches.
+    conn.execute("""
+        DELETE FROM library_pending_watch_origins WHERE origin IN (SELECT origin FROM library_watch_matches)
+    """)
+    origins = (legacy_origin(*json.loads(item[7:])) for item in pending)
+    counts["pending"] = conn.executemany("""
+        INSERT OR IGNORE INTO library_pending_watch_origins (origin)
+        SELECT ? WHERE NOT EXISTS (SELECT 1 FROM library_watch_matches WHERE origin = ?)
+    """, ((origin, origin) for origin in origins)).rowcount
     return counts

@@ -7,7 +7,7 @@ import shutil
 from unittest.mock import patch
 
 from anibase import constants, db, library_watch, scanner, watch
-from anibase.library_review import assign_file
+from anibase.library_review import assign_file, review_progress_entries
 from anibase.web import create_app
 from tests.test_data_sync_b3 import _IsolatedScannerBase
 
@@ -116,6 +116,62 @@ class LibraryBackupTests(_IsolatedScannerBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Invalid Library Sources", response.json["error"])
         self.assertEqual(watch.load_history_data(), {})
+
+    def test_restore_defers_legacy_origin_when_the_old_path_is_reused(self):
+        self.make_anime(self.library_a, "Show", "01.mkv")
+        original = Path(self.library_a, "Show", "01.mkv")
+        watch.db_save_watch_history_entry("Show", {"episode": "01.mkv", "last_seconds": 43, "duration": 80})
+        import_history = {"enrich_metadata": False, "import_watch_history": True}
+        self.assertEqual(scanner.sync_all_library(**import_history)["imported"], 1)
+        moved = original.with_name("02.mkv")
+        original.rename(moved)
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        export_url = ("/settings/backup/export?include_watch_history=1"
+                      "&include_settings=0&include_mappings=0&include_reviews=0")
+        payload = json.loads(self.client.get(export_url, headers=self.headers).data)
+        origin = library_watch.legacy_origin("Show", "01.mkv")
+        self.assertEqual(payload["library_identity"]["files"][0]["path"], "Show/02.mkv")
+
+        self.make_anime(self.library_b, "Show", "01.mkv")
+        replacement = Path(self.library_b, "Show", "01.mkv")
+        replacement.write_bytes(b"unrelated replacement")
+        constants.ANIME_PATHS = [self.library_b]
+        constants.DB_PATH = str(Path(self.cache_dir) / "destination.db")
+        db.init_db()
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        restore = self._upload("import", payload, "restore_watch_history")
+        self.assertEqual(restore.status_code, 200)
+        self.assertIn("could not be matched", restore.json["warnings"][0])
+        self.assertEqual(watch.load_history_data()["Show"]["last_seconds"], 43)
+
+        result = scanner.sync_all_library(**import_history)
+        self.assertEqual(result["imported"], 0)
+        self.assertGreater(result["unresolved"], 0)
+        with db.db_connection() as conn:
+            self.assertIn(origin, review_progress_entries(conn))
+        deferred = json.loads(self.client.get(export_url, headers=self.headers).data)
+        self.assertEqual(deferred["library_identity"]["pending_origins"], [origin])
+        self.assertTrue(self._upload("inspect", deferred).json["summary"]["has_watch_history"])
+
+        constants.DB_PATH = str(Path(self.cache_dir) / "retry.db")
+        db.init_db()
+        self.assertEqual(self._upload("import", deferred, "restore_watch_history").status_code, 200)
+        self.assertEqual(scanner.sync_all_library(**import_history)["imported"], 0)
+
+        shutil.copy2(moved, replacement.with_name("02.mkv"))
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        retry = self._upload("import", payload, "restore_watch_history")
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json["warnings"], [])
+        self.assertEqual(scanner.sync_all_library(**import_history)["imported"], 0)
+        with db.db_connection() as conn:
+            self.assertEqual(conn.execute("""
+                SELECT f.relative_path, w.current_seconds FROM library_watch_progress w
+                JOIN library_files f ON f.id = w.file_id
+            """).fetchall(), [("Show/02.mkv", 43)])
+            self.assertEqual(conn.execute("SELECT origin FROM library_watch_matches").fetchall(), [(origin,)])
+        restored = json.loads(self.client.get(export_url, headers=self.headers).data)
+        self.assertNotIn("pending_origins", restored["library_identity"])
 
     def test_export_reports_unavailable_library_sources_section(self):
         with patch("anibase.web.api.backup_routes.export_library_state", side_effect=RuntimeError("db locked")):

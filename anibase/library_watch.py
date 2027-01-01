@@ -113,6 +113,7 @@ def _migration_plan(conn):
             candidates[(parts[index], parts[index + 1:])].add(file_id)
     imported = {row[0] for row in conn.execute("SELECT file_id FROM library_watch_progress")}
     reviewed = {row[0] for row in conn.execute("SELECT origin FROM library_watch_matches")}
+    pending = {row[0] for row in conn.execute("SELECT origin FROM library_pending_watch_origins")}
     matched = defaultdict(list)
     origins = {}
     unresolved = defaultdict(list)
@@ -125,6 +126,9 @@ def _migration_plan(conn):
         if origin in reviewed:
             continue
         entry = (_timestamp(updated), history, _number(seconds), _number(duration), watched in (True, 1))
+        if origin in pending:
+            unresolved[(name, episode)].append(entry)
+            continue
         titles = _path_parts(name)
         found = candidates.get((titles[0], _path_parts(episode)), set()) if len(titles) == 1 else set()
         if len(found) != 1 or not found.issubset(available):

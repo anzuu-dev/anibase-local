@@ -103,3 +103,4 @@ def link_progress(conn, origin, target):
         """, progress).fetchone()
     conn.execute("INSERT INTO library_watch_progress VALUES (?, ?, ?, ?, ?, ?)", (target, *progress))
     conn.execute("INSERT INTO library_watch_matches VALUES (?, ?)", (origin, target))
+    conn.execute("DELETE FROM library_pending_watch_origins WHERE origin = ?", (origin,))

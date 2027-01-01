@@ -1758,20 +1758,9 @@ class EpisodeNumberingTests(unittest.TestCase):
     def test_home_library_refresh_discovers_new_anime_without_waiting_for_metadata(self):
         self.make_anime("Newly Added Anime", ["Episode 01.mkv"])
 
-        original_thread = main.threading.Thread
-
-        class DeferredThread:
-            def __init__(self, *args, **kwargs):
-                self.kwargs = kwargs
-
-            def start(self):
-                return None
-
-        main.threading.Thread = DeferredThread
-        try:
+        with patch("anibase.web.api.library_routes.start_background_job") as start_job:
             response = self.local_request("POST", "/api/library/refresh")
-        finally:
-            main.threading.Thread = original_thread
+        start_job.assert_called_once()
 
         payload = response.get_json()
         self.assertEqual(response.status_code, 200)

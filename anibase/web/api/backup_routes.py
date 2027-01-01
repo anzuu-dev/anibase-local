@@ -392,7 +392,7 @@ def export_settings_backup():
             api.app_log(f"Export Library Sources error: {error}", "ERROR")
             export_warnings.append("Failed to export Library Sources progress and manual matches.")
         else:
-            if library_state["files"]:
+            if library_state["files"] or library_state.get("pending_origins"):
                 payload["library_identity"] = library_state
                 included_sections.append("library_identity")
 
@@ -512,7 +512,8 @@ def inspect_settings_backup():
         if isinstance(watch_status, dict)
         else 0
     )
-    library_identity_count = len(payload.get("library_identity", {}).get("files", []))
+    library_state = payload.get("library_identity", {})
+    library_identity_count = len(library_state.get("files", [])) + len(library_state.get("pending_origins", []))
 
     user_reviews = payload.get("user_reviews", [])
     review_count = len(user_reviews) if isinstance(user_reviews, list) else 0
@@ -601,6 +602,8 @@ def import_settings_backup():
                         stats.append(
                             f"Library Sources ({library_result['progress']} progress, {library_result['matches']} matches)"
                         )
+                    if library_result["pending"]:
+                        stats.append(f"Library Sources ({library_result['pending']} watch history links awaiting review)")
                     if library_result["unmatched"]:
                         warnings.append(
                             f"{library_result['unmatched']} Library Sources files could not be matched. "

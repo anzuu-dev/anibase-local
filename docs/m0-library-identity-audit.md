@@ -54,6 +54,10 @@ library. A file must match by its path relative to the library root, size and
 sampled content. The root and file ID may differ. Existing progress and manual
 matches are kept. Unavailable, changed or ambiguous files are reported in the
 restore summary. Keep the backup and retry after those files are indexed again.
+While a file is unmatched, Library Sources holds its legacy history link for
+review so a different video at the old path cannot inherit that progress.
+Later exports retain the held links. To restore the original indexed progress,
+retry the original backup after the matching file is available.
 
 ## Moving and renaming files
 
@@ -73,6 +77,10 @@ Watchdog batches changes and scans the affected top-level branches. A move queue
 both the original and destination branches. An initial scan, a change in configured
 roots, and overlapping library roots can require a full scan. Unavailable roots
 prevent relinking from incomplete evidence.
+
+Auto Import requests a scan of the destination branch after moving a video,
+including when the Watchdog observer is stopped. If another scan is running,
+the destination is queued for a retry.
 
 If reading a video fails during a scan, AniBase keeps the previous index for that
 scan. Refresh the library again after the files become readable.

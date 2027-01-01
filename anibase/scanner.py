@@ -1382,12 +1382,11 @@ def _inventory_scan_failure(error):
             "scan_errors": [{"path": error.filename, "reason": error.strerror}]}
 
 
-def sync_library_branches(branches):
+def sync_library_branches(branches, trigger_label="Watchdog branch sync"):
     """Rescan the touched top-level branches using the last complete scan."""
     global _BRANCH_SNAPSHOT
-    label = "Watchdog branch sync"
-    if not acquire_library_sync(label):
-        return make_library_sync_skipped_result(label)
+    if not acquire_library_sync(trigger_label):
+        return make_library_sync_skipped_result(trigger_label)
     try:
         with _FOLDER_LOCK:
             generation = _FOLDER_GENERATION

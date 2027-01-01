@@ -35,6 +35,38 @@ class LibraryRelocationTests(_IsolatedScannerBase):
                 SELECT current_seconds, watched FROM library_watch_progress WHERE file_id = ?
             """, (identifier,)).fetchone()
 
+    def test_auto_import_indexes_the_actual_destination_without_an_observer(self):
+        self._add("Show/01.mkv")
+        destination = Path(self.library_b, "Category", "Show")
+        destination.mkdir(parents=True)
+        staged = Path(self.root, "Show - 02.mkv")
+        staged.write_bytes(b"downloaded episode")
+        with patch.object(constants, "ANIME_PATHS", [self.library_a, self.library_b]), \
+             patch.object(scanner, "get_cached_anilist_info", return_value={}):
+            self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+            actual = watcher.move_auto_import_file(str(staged), str(destination), "Show")
+            self.assertEqual(Path(actual), destination / staged.name)
+            self.assertFalse(staged.exists())
+            self.assertIn("Category/Show/Show - 02.mkv", self._rows())
+            self.assertEqual(Path(scanner.find_anime_path("Show")), self.root_path / "Show")
+
+    def test_auto_import_retries_indexing_after_an_active_scan(self):
+        destination = self.root_path / "Show"
+        staged = Path(self.root, "Show - 01.mkv")
+        staged.write_bytes(b"downloaded episode")
+        self.addCleanup(watcher.stop_library_observer)
+        with patch.object(constants, "LIBRARY_SYNC_DEBOUNCE_SECONDS", 0.01), \
+             patch.object(scanner, "get_cached_anilist_info", return_value={}):
+            with constants.LIBRARY_SYNC_LOCK:
+                actual = watcher.move_auto_import_file(str(staged), str(destination), "Show")
+                self.assertTrue(Path(actual).is_file())
+                self.assertEqual(self._rows(), {})
+            deadline = time.monotonic() + 5
+            while not self._rows() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertIn("Show/Show - 01.mkv", self._rows())
+            self.assertEqual(self.fts_names(), {"Show"})
+
     def test_rename_and_move_preserve_file_id_and_scan_only_touched_branches(self):
         video = self._add("Action/86/01.mkv")
         self._add("Comedy/Other/01.mp4")
