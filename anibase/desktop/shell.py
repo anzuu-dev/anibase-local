@@ -462,8 +462,8 @@ def _ensure_linux_desktop_entry_locked():
                 kbuildsycoca = shutil.which("kbuildsycoca6") or shutil.which("kbuildsycoca5")
                 if kbuildsycoca:
                     subprocess.run([kbuildsycoca], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:
-                pass
+            except (OSError, subprocess.SubprocessError) as exc:
+                app_log(f"Linux desktop cache refresh skipped: {exc}", "DEBUG")
     except Exception as err:
         app_log(f"Failed to ensure Linux desktop entry: {err}", "WARN")
 
@@ -851,8 +851,8 @@ def _invoke_on_ui_thread(window_native, callback):
     if not window_native:
         try:
             callback()
-        except Exception:
-            pass
+        except Exception as exc:
+            app_log(f"Desktop UI callback failed: {exc}", "WARN")
         return
 
     # WinForms (.NET WebView2) thread synchronization
@@ -864,13 +864,13 @@ def _invoke_on_ui_thread(window_native, callback):
                 if callable(begin_invoke):
                     begin_invoke(action_cls(callback))
                     return
-        except Exception:
-            pass
+        except Exception as exc:
+            app_log(f"WinForms BeginInvoke failed, falling back directly: {exc}", "DEBUG")
 
     try:
         callback()
-    except Exception:
-        pass
+    except Exception as exc:
+        app_log(f"Desktop UI callback failed: {exc}", "WARN")
 
 
 def configure_webview2_settings(window=None):
@@ -1139,8 +1139,8 @@ def set_desktop_fullscreen(enable: bool) -> bool:
             desktop_window.toggle_fullscreen()
         elif not enable and native_is_fs:
             desktop_window.toggle_fullscreen()
-    except Exception:
-        pass
+    except Exception as exc:
+        app_log(f"Desktop fullscreen toggle failed: {exc}", "WARN")
 
     return enable
 

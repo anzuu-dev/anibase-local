@@ -1106,8 +1106,8 @@ def get_user_anime_review(anime_name):
                     "comments": row[2] or "",
                     "updated_at": row[3]
                 }
-    except Exception:
-        pass
+    except (sqlite3.Error, OSError) as exc:
+        app_log(f"Failed reading user review for {anime_name}: {exc}", "DEBUG")
     return None
 
 
@@ -1525,8 +1525,8 @@ def _send_mal_scrobble(session, token, settings, anime_name, episode, ep_num, ma
                 row = conn.execute("SELECT status FROM anime_library WHERE name = ?", (anime_name,)).fetchone()
                 if row and row[0]:
                     anime_status = str(row[0]).strip().upper()
-        except Exception:
-            pass
+        except (sqlite3.Error, OSError) as exc:
+            app_log(f"Failed reading anime status for MAL scrobble ({anime_name}): {exc}", "DEBUG")
 
     is_airing = bool(
         anime_status in {"RELEASING", "CURRENTLY_AIRING", "AIRING", "NOT_YET_RELEASED"}

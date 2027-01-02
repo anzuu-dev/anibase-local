@@ -4,6 +4,7 @@
 import os
 import re
 import json
+import sqlite3
 import time
 import shutil
 import hashlib
@@ -494,8 +495,8 @@ def _get_other_anime_variants_lower(exclude_variants_lower):
                 for row in conn.execute("SELECT name FROM anime_library"):
                     if row and row[0]:
                         other_names.add(row[0])
-    except Exception:
-        pass
+    except (sqlite3.Error, OSError) as exc:
+        debug_log(f"Failed reading anime library names for variant exclusion: {exc}")
 
     other_variants = set()
     for name in other_names:

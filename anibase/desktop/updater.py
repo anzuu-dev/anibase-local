@@ -1221,14 +1221,14 @@ def _trigger_graceful_exit_for_update() -> None:
         try:
             tray_mod.request_tray_shutdown()
             time.sleep(1.5)
-        except Exception:
-            pass
+        except Exception as err:
+            app_log(f"Updater request_tray_shutdown failed: {err}", "DEBUG")
     elif os.name != "nt":
         try:
             os.kill(os.getpid(), signal.SIGTERM)
             time.sleep(1.5)
-        except Exception:
-            pass
+        except Exception as err:
+            app_log(f"Updater SIGTERM shutdown failed: {err}", "DEBUG")
     else:
         try:
             from anibase.watcher import join_background_workers

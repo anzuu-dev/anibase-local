@@ -464,8 +464,8 @@ def resolve_episode_metadata(anime_name, episode, *, cache_only=False):
                 ).fetchone()
                 if row:
                     info = {"episodes": row[0], "status": row[1]}
-        except (sqlite3.Error, OSError):
-            pass
+        except (sqlite3.Error, OSError) as exc:
+            debug_log(f"Failed reading cached metadata fallback for {anime_name}: {exc}")
 
     episodes_count = 0
     if info.get("episodes"):
@@ -1295,8 +1295,8 @@ def get_cached_anilist_info(anime_name):
         if can_attempt_anilist():
             try:
                 _constants.ANILIST_CALL_STATE.last_error = True
-            except Exception:
-                pass
+            except (AttributeError, TypeError) as exc:
+                debug_log(f"Failed updating ANILIST_CALL_STATE.last_error: {exc}")
             info = (
                 get_anilist_info(anime_name, anilist_id=mapped_anilist_id)
                 if mapped_anilist_id
@@ -1666,8 +1666,8 @@ def get_cached_external_anime_info(anilist_id=None, mal_id=None, force=False, ti
         try:
             with open(cache_file, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            debug_log(f"Failed reading external anime cache {cache_file}: {exc}")
 
     return data
 

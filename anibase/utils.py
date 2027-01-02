@@ -506,8 +506,8 @@ def ensure_linux_path_mounted(path):
                     timeout=2,
                 )
                 break
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        debug_log(f"Auto-mount probe skipped: {exc}")
 
 
 def normalize_library_path(path):
@@ -814,14 +814,14 @@ def get_local_lan_ip():
             ip = s.getsockname()[0]
             if ip and not ip.startswith("127."):
                 return ip
-    except Exception:
+    except OSError:
         pass
     try:
         hostname = socket.gethostname()
         ip = socket.gethostbyname(hostname)
         if ip and not ip.startswith("127."):
             return ip
-    except Exception:
+    except OSError:
         pass
     return "127.0.0.1"
 
@@ -1380,8 +1380,8 @@ def ico_to_png_bytes(ico_path) -> bytes | None:
             buf = io.BytesIO()
             frame.save(buf, format="PNG")
             return buf.getvalue()
-    except Exception:
-        pass
+    except Exception as exc:
+        debug_log(f"PIL ICO decode failed, falling back to raw parser: {exc}")
 
     try:
         with open(ico_path, "rb") as handle:
