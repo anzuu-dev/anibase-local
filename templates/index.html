@@ -10,7 +10,25 @@
 <link rel="preload" as="image" href="{{ url_for('banner', anime_name=featured_slides[0].anime.name) }}" fetchpriority="high">
 {% endif %}
 {% endblock %}
+{% macro hero_action_content(resume) %}
+    {% if resume %}
+    <svg class="v2-flow-arr v2-flow-arr--left home-play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+    {% else %}
+    <svg class="v2-flow-arr v2-flow-arr--left" viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+    {% endif %}
+    <span class="v2-flow-text">{{ 'Resume' if resume else 'View Details' }}</span>
+    <span class="v2-flow-circle" aria-hidden="true"></span>
+    {% if resume %}
+    <svg class="v2-flow-arr v2-flow-arr--right home-play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+    {% else %}
+    <svg class="v2-flow-arr v2-flow-arr--right" viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+    {% endif %}
+{% endmacro %}
 {% block content %}
+{% if featured_slides %}
+<template id="homeHeroResumeContent">{{ hero_action_content(true) }}</template>
+<template id="homeHeroDetailsContent">{{ hero_action_content(false) }}</template>
+{% endif %}
 <div class="parallax">
     <div class="home-film-grain" aria-hidden="true"></div>
     <section class="parallax__header home-spotlight featured-anime" aria-label="Featured collection">
@@ -63,22 +81,14 @@
                                     {% endif %}
                                     <p class="home-spotlight-meta">{% if slide.anime.score %}<span class="home-spotlight-rating">&starf; {{ "%.1f"|format((slide.anime.score or 0) / 10) }}</span><span class="home-meta-sep" aria-hidden="true">&middot;</span>{% endif %}{{ slide.anime.episodes }} Episodes{% if slide.info and slide.info.year %}<span class="home-meta-sep" aria-hidden="true">&middot;</span>{{ slide.info.year }}{% endif %}{% if slide.info and slide.info.genres %}<span class="home-meta-sep" aria-hidden="true">&middot;</span>{{ slide.info.genres[:3]|join(' / ') }}{% endif %}</p>
                                     {% set resume_item = (continue_watching or [])|selectattr('name', 'equalto', slide.anime.name)|first %}
+                                    {% set detail_url = url_for('anime_detail', anime_name=slide.anime.name) %}
                                     <div class="home-hero-actions">
-                                        {% if resume_item %}
-                                        <a class="home-primary-action v2-flow-btn" href="{{ url_for('player', anime_name=resume_item.name, episode=resume_item.episode, file_id=resume_item.file_id|default(none)) }}">
-                                            <svg class="v2-flow-arr v2-flow-arr--left home-play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
-                                            <span class="v2-flow-text">Resume</span>
-                                            <span class="v2-flow-circle" aria-hidden="true"></span>
-                                            <svg class="v2-flow-arr v2-flow-arr--right home-play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+                                        <a class="home-primary-action v2-flow-btn"
+                                           href="{{ url_for('player', anime_name=resume_item.name, episode=resume_item.episode, file_id=resume_item.file_id|default(none)) if resume_item else detail_url }}"
+                                           data-featured-anime="{{ slide.anime.name }}" data-detail-href="{{ detail_url }}"
+                                           data-hero-action="{{ 'resume' if resume_item else 'details' }}">
+                                            {{ hero_action_content(resume_item) }}
                                         </a>
-                                        {% else %}
-                                        <a class="home-primary-action v2-flow-btn" href="{{ url_for('anime_detail', anime_name=slide.anime.name) }}">
-                                            <svg class="v2-flow-arr v2-flow-arr--left" viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-                                            <span class="v2-flow-text">View Details</span>
-                                            <span class="v2-flow-circle" aria-hidden="true"></span>
-                                            <svg class="v2-flow-arr v2-flow-arr--right" viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
-                                        </a>
-                                        {% endif %}
                                         <a href="#homeCollectionSection" class="home-secondary-action">Explore Anime <svg class="home-action-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="19 12 12 19 5 12"></polyline></svg></a>
                                     </div>
                                 </div>
@@ -131,7 +141,7 @@
     </div>
     <div class="home-resume-strip" id="continueGrid">
         {% for item in continue_watching %}
-        <div class="home-resume-card" data-history-key="{{ item.history_key }}">
+        <div class="home-resume-card" data-history-key="{{ item.history_key }}" data-resume-anime="{{ item.name }}">
             <a href="{{ url_for('player', anime_name=item.name, episode=item.episode, file_id=item.file_id|default(none)) }}" class="home-resume-link">
                 <div class="home-resume-thumb">
                     <img src="{{ item.image_url }}" alt="{{ item.display_name }}" loading="lazy" decoding="async" width="280" height="158">
@@ -478,5 +488,5 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/home-motion.js', v='10') }}"></script>
 <script src="{{ url_for('static', filename='js/home-scatter.js', v='33') }}"></script>
-<script src="{{ url_for('static', filename='js/home.js', v='7') }}"></script>
+<script src="{{ url_for('static', filename='js/home.js', v='8') }}"></script>
 {% endblock %}

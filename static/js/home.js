@@ -322,6 +322,51 @@ document.addEventListener('DOMContentLoaded', function() {
     document.addEventListener('home:dock-hide', closeDockMenus);
 
     const continueGrid = document.getElementById('continueGrid');
+    const heroActions = document.querySelectorAll('[data-featured-anime][data-hero-action]');
+    const heroResumeContent = document.getElementById('homeHeroResumeContent');
+    const heroDetailsContent = document.getElementById('homeHeroDetailsContent');
+    const removedResumeCards = new WeakSet();
+    let heroRefreshVersion = 0;
+
+    function updateHeroActions(grid) {
+        const resumeLinks = new Map();
+        grid.querySelectorAll('.home-resume-card[data-resume-anime]').forEach(card => {
+            if (removedResumeCards.has(card)) return;
+            const name = card.dataset.resumeAnime;
+            const href = card.querySelector('.home-resume-link')?.getAttribute('href');
+            if (href && !resumeLinks.has(name)) resumeLinks.set(name, href);
+        });
+
+        heroActions.forEach(link => {
+            const resumeHref = resumeLinks.get(link.dataset.featuredAnime);
+            const action = resumeHref ? 'resume' : 'details';
+            link.setAttribute('href', resumeHref || link.dataset.detailHref);
+            if (link.dataset.heroAction !== action) {
+                const content = resumeHref ? heroResumeContent : heroDetailsContent;
+                link.replaceChildren(content.content.cloneNode(true));
+                link.dataset.heroAction = action;
+            }
+        });
+    }
+
+    async function readLatestResumeGrid() {
+        // The next resume can come from an episode or title outside the current strip.
+        try {
+            const response = await fetch(window.location.href, {
+                cache: 'no-store',
+                signal: AbortSignal.timeout(5000)
+            });
+            if (response.ok) {
+                const page = document.createElement('template');
+                page.innerHTML = await response.text();
+                return page.content.querySelector('#continueGrid');
+            }
+        } catch (error) {
+            console.warn('Could not refresh featured playback links.', error);
+        }
+        return null;
+    }
+
     function updateContinueCount() {
         const items = continueGrid ? Array.from(continueGrid.querySelectorAll('.home-resume-card')) : [];
         if (continueSection) {
@@ -430,10 +475,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
 
                 const card = this.closest('.home-resume-card');
-                if (card) {
-                    card.remove();
-                }
+                if (card) removedResumeCards.add(card);
+                const version = ++heroRefreshVersion;
+                const latestGrid = heroActions.length ? await readLatestResumeGrid() : null;
+                card?.remove();
                 updateContinueCount();
+                if (version === heroRefreshVersion && heroActions.length) {
+                    updateHeroActions(latestGrid || continueGrid);
+                }
             } catch (error) {
                 console.error('Failed to remove watch history entry', error);
                 showHomeStatus(error.message || 'Failed to remove watch history entry.', true);
