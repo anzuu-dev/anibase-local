@@ -125,6 +125,8 @@ no saved progress. A manually linked entry is skipped by later imports.
 
 ## Current behavior and evidence
 
+This section describes the legacy checkout used for the Batch A audit. For behavior in the reviewed checkout, use [Kondisi pada kode saat ini](#kondisi-pada-kode-saat-ini).
+
 - `anibase/db.py` defines `anime_library.name` as the primary key. `watch_history.history_key` is the anime name for series, while `episode_watch_status` uses `(anime_name, episode)`. Reviews and queued MAL scrobbles also include the name in their keys.
 - `anibase/scanner.py` indexes by normalized folder name and chooses one path for a duplicate. Configured root order wins, then shallowest and lexical path. A name lookup returns only one directory.
 - `anibase/library_folders.py` associates video files with a containing title folder. A folder containing unrelated loose files cannot currently be split into multiple series.

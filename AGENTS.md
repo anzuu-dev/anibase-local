@@ -123,9 +123,11 @@ For any UI redesign, polish, or review, read `.agents/skills/design-taste-fronte
 2. **Clean separation:** when redesigning a v1 surface, delete obsolete CSS instead of layering overrides; keep all IDs, `name`s, `data-*`, endpoints, and test-asserted text intact.
 3. **Verify:** 4-theme parity (Blue, Green, Orange, Crimson Rose), `node --check` on touched JS, CSS brace balance, bumped cache-busters, and relevant targeted tests. Move a surface to Locked only after the user confirms it visually.
 4. **Git hygiene:** stage explicit task files only; never stage unrelated changes or pre-existing deletions unless asked.
+5. **Work in batches:** execute milestone plans in batches with a defined scope and acceptance checks. Record the scope, verification results, and open items in the relevant plan before closing each batch. Record follow-up changes as numbered revisions tied to the original batch. A small change can fit in one batch or revision. See the [batch and revision templates](docs/README.md#batch-dan-revisi).
 
 ## 8. Documentation
 
-- Update affected documents when behavior, routes, build commands, or release requirements change. Describe the behavior verified in source and identify pending work and historical results. Record package or platform validation when it has been performed.
+- Every batch or revision that changes code includes a review of the relevant Markdown files in `docs/`. Update affected descriptions, routes, configuration, commands, examples, and release requirements in the same batch or revision. If an internal change leaves the documented behavior and contracts intact, record that finding in the batch or revision summary.
+- Before closing a batch or revision, check the updated docs against the code and verification results. Update the current-behavior section and milestone status where appropriate. Preserve earlier plans and results as history. Record which package or platform checks were performed and which remain open.
 - Use the [documentation template](docs/README.md) for Markdown files in `docs/`. Keep the visible metadata table aligned with YAML fields `type`, `status`, `date`, `reviewed_on` and `reviewed_against`.
 - Use the documented types `audit`, `guide` and `plan`, and statuses `reference`, `planned`, `in-progress` and `completed`. Put implementation and verification details in the body. Retain the original document date and update the review date and commit when rechecking against code.

@@ -29,7 +29,7 @@ platforms: [linux-x86_64, windows-x86_64]
 
 **M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna. Batch I mencocokkan rilis preset dengan langganan aktif sebelum Sonarr memprosesnya. Batch J menguji transfer, impor dan pemutaran melalui Chromium di Linux. Batch K menangani konflik penomoran saat impor dari preset.
 
-**M15.2.** [M15.2 — unduh episode yang dipilih](#m152) sudah diimplementasikan dan diuji di Linux dengan sumber sintetis. Paket Linux v2.0.5 yang dibangun ulang dari `b769979` mencakup pemilihan episode dan perbaikan Retry untuk halaman lanjutan RSS. Verifikasi native Windows masih terbuka. Pengaturan sumber pencarian produksi dicatat di [M17](m17-archive-search-plan.md).
+**M15.2.** [M15.2 — unduh episode yang dipilih](#m152) mulai diterapkan pada `b769979`. Perbaikan Retry untuk halaman lanjutan RSS masuk pada `0940d27`, lalu tes regresi ditambahkan pada `5141a7b`. Saat audit ulang, JavaScript langganan dan template detail lokal serta eksternal di ZIP Linux v2.0.5 cocok dengan aset dari `0940d27` dan `5141a7b`. Pemeriksaan ini mencakup tiga aset tersebut. Verifikasi native Windows masih terbuka, dan pengaturan sumber pencarian produksi dicatat di [M17](m17-archive-search-plan.md).
 
 ## 1. Distribusi dan cakupan
 

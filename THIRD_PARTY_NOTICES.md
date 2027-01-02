@@ -105,7 +105,9 @@ Their upstream license and third-party notice are in
 
 Files: `static/vendor/subtitles-octopus/` (unmodified WebAssembly renderer,
 worker, and browser integration from the upstream npm distribution).
-`default.woff2` is the fallback font from the same upstream release's `assets/`.
+`default.woff2` is the bundled upstream fallback font from that release's
+`assets/`. AniBase configures `InterVariable.woff2` as the fallback for
+its player. See [Inter](#inter) for its license notice.
 The legacy asm.js build is not included; unsupported browsers use WebVTT.
 
 The JavaScript integration is MIT licensed. The WebAssembly bundle includes

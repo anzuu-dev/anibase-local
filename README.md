@@ -15,7 +15,7 @@ plays with ASS subtitles, and optionally syncs progress to MyAnimeList.
   <img src="https://img.shields.io/badge/Python-3.12-30363d?style=for-the-badge" alt="Python 3.12">
 </p>
 
-**[Preview](#preview) · [Features](#features) · [Get started](#get-started) · [Develop](#run-from-source) · [Build](#build-a-release)**
+**[Preview](#preview) · [Features](#features) · [Get started](#get-started) · [Develop](#run-from-source) · [Build](#build-a-release) · [Docs](docs/README.md)**
 
 <sub>Local media · Windows & Linux (Arch Linux recommended) · ASS/SSA subtitles</sub>
 
@@ -70,6 +70,8 @@ AniBase creates a separate **AniBase Downloads** folder next to your library whe
 One feed serves all subscriptions. Sonarr checks the selected feed periodically. AniBase never selects a preview feed automatically or switches to one as a fallback. You can change your choice in Settings. The [matching tests](docs/m15-sonarr-integration-plan.md#m151-batch-i--pencocokan-rilis-anime-1-januari-2027) cover a one-week sample. Older subscriptions may lack title aliases saved on new subscriptions.
 
 Sonarr prefers releases labeled with Indonesian subtitles, then English. Resolution breaks ties at the same subtitle score. The player checks the actual subtitle tracks in the imported file and its sidecars.
+
+For a season you already started collecting, **Missing Episodes** shows gaps in your library. Downloading selected episodes requires an explicitly configured local Torznab search adapter. The selected RSS feed continues to monitor future episodes. See [episode selection and search requirements](docs/m15-sonarr-integration-plan.md#m152) and the [M17 plan](docs/m17-archive-search-plan.md) for planned archive configuration and release filters.
 
 In [Linux playback tests](docs/m15-sonarr-integration-plan.md#m151-batch-j--subscribe-hingga-pemutaran-di-linux-1-januari-2027), Sonarr imported synthetic episodes with alternate titles and absolute numbering. If Sonarr reads the wrong season from a preset download, AniBase can [retry the import](docs/m15-sonarr-integration-plan.md#m151-batch-k--pemulihan-impor-otomatis-1-januari-2027) by renaming a verified, completed single MKV in the working folder through qBittorrent. Ambiguous matches and filename conflicts stay on hold. Package validation for Linux and Windows remains pending in [Batch F](docs/m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
 

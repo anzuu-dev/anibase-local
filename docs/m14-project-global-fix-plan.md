@@ -73,7 +73,7 @@ Actionable, phased execution plan addressing all 13 verified findings (`G-01`–
 
 ### Native Windows 10/11 GA Smoke Checklist (`G-13`)
 
-Before tagging final `v2.0.0` GA on a native Windows 10/11 machine (or VM):
+Checklist historis yang disusun untuk `v2.0.0` GA pada Windows 10/11 native atau VM. Untuk paket dengan layanan pendamping, gunakan juga [kriteria M15](m15-sonarr-integration-plan.md#8-urutan-implementasi-setelah-persetujuan).
 - [ ] First-run Setup wizard & folder picker (`pywebview` / native dialog)
 - [ ] Library scan with Windows paths & junction/symlinked anime folders
 - [ ] Plyr + ASS subtitle playback with pooled `_fonts/` and LRU quota

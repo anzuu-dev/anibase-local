@@ -244,7 +244,7 @@ All UI copy follows AniBase v2 English-only standards (`AGENTS.md` §4): plain, 
 
 ---
 
-## 7. Post-Browser Audit & Revision Plan (Rev 1 — `planned`)
+## 7. Post-Browser Audit and Revision History
 
 Audited from live browser screenshot (1920px desktop, 4-theme verification) and code inspection.
 
@@ -260,7 +260,9 @@ Audited from live browser screenshot (1920px desktop, 4-theme verification) and 
 | **F6** | **Low (Copy & Typography)** | `Asia/Ujung_Pandang` displays a raw underscore; `★ 7.01` in `MEAN SCORE` is plain white instead of subtle accent star. | Raw `user.time_zone` rendered without underscore normalization; `.mal-stat-value` has no accent span on `★`. | Render `{{ user.time_zone|replace('_', ' ') }}` in masthead; wrap the `★` in `Mean Score` with `<span class="mal-stat-star">★</span>` tinted `var(--v2-accent-bright)`. |
 | **F7** | **Low (List Mode Consistency)** | Mode `List` lacks right-aligned fixed-width columns (`Format`, `Progress`, `Score`, `Library`, `Action`) and smooth alignment matching `Studio` List view. | List view currently reuses Grid's inline metadata row without column tracks. | Upgrade `[data-view-mode="list"]` to align metadata into crisp right-aligned fixed `tabular-nums` tracks flush with the toolbar right edge. |
 
-### 7.2 Revision 1 Batches (Awaiting Approval)
+### 7.2 Original Scope of Revisions R1–R3
+
+This table records the scope defined after the browser audit. The milestone summary above records the completed verification for those revisions.
 
 | Batch | Scope | Files Touched | Touches Backend? | Risk |
 | --- | --- | --- | --- | --- |
