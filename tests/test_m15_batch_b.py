@@ -182,7 +182,8 @@ class RuntimeTests(unittest.TestCase):
 
 
 class UpdateTests(unittest.TestCase):
-    def test_asset_selection_ignores_old_variants(self):
+    @patch("anibase.utils.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
+    def test_asset_selection_ignores_old_variants(self, _mock_dns):
         for platform in ("linux", "windows"):
             assets = [
                 {"name": f"AniBase-v2-{variant}{platform}-x86_64.zip",

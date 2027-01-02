@@ -66,8 +66,9 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(loaded.get("last_run_version"), "1.5.5")
         self.assertEqual(loaded.get("test_key"), "val")
 
+    @patch("anibase.utils.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
     @patch("urllib.request.urlopen")
-    def test_old_variant_cache_is_refreshed_even_when_recent(self, mock_urlopen):
+    def test_old_variant_cache_is_refreshed_even_when_recent(self, mock_urlopen, _mock_dns):
         import time
 
         url = "https://github.com/anzuu-dev/anibase-local/releases/download/v9/"
@@ -313,7 +314,8 @@ class TestOneClickAutoUpdater(unittest.TestCase):
         self.patcher_dir.stop()
         self.tmp_dir.cleanup()
 
-    def test_select_release_asset_windows_and_linux(self):
+    @patch("anibase.utils.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))])
+    def test_select_release_asset_windows_and_linux(self, _mock_dns):
         assets = [
             {
                 "name": "AniBase-v1.6.0-win64-source.zip",
