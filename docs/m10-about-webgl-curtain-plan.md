@@ -1,15 +1,30 @@
 ---
+type: plan
 status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # About Surface — WebGL2 3D Scroll Parallax & Curtain-Reveal Closing Plan
 
-Date: 13 December 2026
-Status: `completed` — disetujui secara visual oleh user dan dikunci ke Locked v2 Surfaces di `AGENTS.md`. Arsitektur final mengadopsi Borderless v2 Curtain-Reveal (`clip-path` + `position: fixed`), dinding poster 3 kolom nyata di Hero, atmospheric directional glow + mouse spotlight + rich theme accents (M11), serta `scroll-snap-type: y proximity` + magnetic idle-settle; eksperimen WebGL2 cosmos (`about-canvas.js`) dihapus sesuai preferensi visual user.
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+About yang aktif memakai HTML/CSS dan JavaScript untuk dinding poster, parallax dan penutup. Judul rencana merujuk pada eksperimen WebGL2. Implementasi WebGL yang dirujuk untuk pembanding adalah kanvas Studio, sedangkan About memakai [project-overview.html](../templates/project-overview.html), [about.css](../static/css/about.css) dan [about.js](../static/js/about.js).
+
+Efek penutup mengikuti posisi scroll. CSS menerapkan scroll snap pada kondisi yang sesuai dan membatasi motion untuk preferensi reduced motion. Penyesuaian aksen dan spotlight dijelaskan di [M11](m11-about-accent-glow-plan.md).
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — disetujui secara visual oleh user dan dikunci ke Locked v2 Surfaces di `AGENTS.md`. Arsitektur final mengadopsi Borderless v2 Curtain-Reveal (`clip-path` + `position: fixed`), dinding poster 3 kolom nyata di Hero, atmospheric directional glow + mouse spotlight + rich theme accents (M11), serta `scroll-snap-type: y proximity` + magnetic idle-settle; eksperimen WebGL2 cosmos (`about-canvas.js`) dihapus sesuai preferensi visual user.
 Target Surface:
 - **Template:** `templates/project-overview.html` (`/about`)
 - **Stylesheet:** `static/css/about.css` (`?v=7`)
-- **Scripts:** `static/js/about-canvas.js` (baru — mesin WebGL2 3D murni tanpa dependency), `static/js/about.js` (`?v=2` — scroll progress HUD, chapter scrub, split-char entrance, curtain parallax, magnetic pills)
+- **Skrip aktif:** [about.js](../static/js/about.js). Rancangan berikut juga mencatat eksperimen awal `about-canvas.js` yang sudah dilepas.
 - **Build Manifest & Tests:** `scripts/build_arch_linux.py` (`REQUIRED_ASSETS`), `tests/test_about.py`
 - **Backend:** Tidak ada perubahan backend wajib — tetap memakai `_build_about_context()` dari M8 Batch A (`app_version`, `anime_count`, `library_paths_count`, `poster_wall_columns`, `lan_enabled`, `is_local_client`, `active_theme_label`, `mal_connected`, `ffmpeg_ready`, `discord_enabled`).
 
@@ -17,7 +32,7 @@ Target Surface:
 
 ## 1. Adaptasi Referensi ke Arsitektur AniBase (`AGENTS.md`)
 
-Kedua referensi (Ref 1: Three.js + GSAP 3D Horizon Journey; Ref 2: GSAP Curtain-Reveal Cinematic Footer) diadaptasi penuh ke arsitektur **local-first, zero-CDN, Vanilla WebGL2 + Vanilla ES6+ + `--v2-*` tokens** seperti pola [studio-canvas.js](file:///home/anzu/Documents/Coding%20Project/anibase-local/static/js/studio-canvas.js):
+Kedua referensi (Ref 1: Three.js + GSAP 3D Horizon Journey; Ref 2: GSAP Curtain-Reveal Cinematic Footer) diadaptasi penuh ke arsitektur **local-first, zero-CDN, Vanilla WebGL2 + Vanilla ES6+ + `--v2-*` tokens** seperti pola [studio-canvas.js](../static/js/studio-canvas.js):
 
 | Elemen Referensi | Versi Referensi (Ditolak / Diganti) | Adaptasi AniBase v2 (Offline & Patuh `AGENTS.md`) |
 | --- | --- | --- |
@@ -147,7 +162,7 @@ ACT 3 — CURTAIN-REVEAL CINEMATIC CLOSING (Ref 2, .about-curtain-wrap, z-index:
 | --- | --- | --- | --- | --- |
 | **Batch 1** | **WebGL2 3D Parallax Engine (`about-canvas.js`) + Build Manifest** — Implementasi mesin WebGL2 `#version 300 es` (3-layer starfield, 4-layer procedural horizon ridges, nebula wave shader, atmospheric glow, damped Z-camera flight, 4-theme CSS variable sync + `MutationObserver`, auto-sleep rAF saat di Act 2/hidden, `webglcontextlost` recovery & static reduced-motion frame). Daftarkan `static/js/about-canvas.js` ke `REQUIRED_ASSETS` di `scripts/build_arch_linux.py`. | `static/js/about-canvas.js` (new), `scripts/build_arch_linux.py` | **Tidak** | Rendah — fallback CSS otomatis jika WebGL2 tidak didukung; rAF berhenti saat tidak terlihat. |
 | **Batch 2** | **Template 3-Babak + CSS v2 + Scroll/Curtain/Magnetic Controller** — Perbarui `templates/project-overview.html` ke struktur 3 babak (Act 1 WebGL Journey Beat 01–02, Act 2 Solid Editorial Sheet Capabilities & Architecture, Act 3 Curtain-Reveal Closing + Scroll HUD). Tulis ulang `static/css/about.css` (`?v=7`, 100% `--v2-*` tokens, nol hardcoded hex, nol legacy token) & perbarui `static/js/about.js` (`?v=2`: koneksi kamera scroll ke `about-canvas.js`, split-char WAAPI, Scroll HUD `01 / 04`, curtain scrub, magnetic pills, touch/mobile/reduced-motion guards). | `templates/project-overview.html`, `static/css/about.css`, `static/js/about.js` | **Tidak** | Sedang — perlu memastikan `clip-path` curtain & `position: sticky` Act 2 bekerja mulus tanpa overlap dengan `#anibaseTopbar` atau scroll glitch di mobile. |
-| **Batch 3** | **Tests & Verifikasi Penuh** — Perbarui `tests/test_about.py` (cek `#aboutWebglCanvas`, `#aboutScrollHud`, `.about-curtain-wrap`, `about-canvas.js` di HTML & `REQUIRED_ASSETS`, audit CSS nol hex/legacy token & balanced braces), jalankan `node --check` pada `about-canvas.js` & `about.js`, jalankan `test_about`, `test_seo_meta`, `test_security_b2`, `test_routes_and_hygiene_b8`, dan `scripts/release_check.py --project-only`. Update status plan ke `implemented`. | `tests/test_about.py`, `docs/m10-about-webgl-curtain-plan.md` | **Tidak** | Sangat rendah. |
+| **Batch 3** | **Tests & Verifikasi Penuh** — Perbarui `tests/test_about.py` (cek `#aboutWebglCanvas`, `#aboutScrollHud`, `.about-curtain-wrap`, `about-canvas.js` di HTML & `REQUIRED_ASSETS`, audit CSS nol hex/legacy token & balanced braces), jalankan `node --check` pada `about-canvas.js` & `about.js`, jalankan `test_about`, `test_seo_meta`, `test_security_b2`, `test_routes_and_hygiene_b8`, dan `scripts/release_check.py --project-only`. Ubah status milestone menjadi `completed` setelah verifikasi. | `tests/test_about.py`, `docs/m10-about-webgl-curtain-plan.md` | **Tidak** | Sangat rendah. |
 
 ---
 

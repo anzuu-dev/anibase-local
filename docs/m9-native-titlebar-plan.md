@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # Native OS Titlebar Plan (remove custom titlebar)
 
-Date: 13 December 2026
-Status: `completed` — Batch A, B, and C implemented and verified.
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+WebView desktop dibuat dengan `frameless=False` di [desktop shell](../anibase/desktop/shell.py). Linux juga menyediakan mode Chromium App dengan fallback ke WebKitGTK sesuai kondisi runtime. Pengguna memilih mesin dari **Settings → Desktop Window Engine** atau argumen `--browser-app` dan `--webview`. [Tray](../tray_ui.py) · [Panduan Linux](../README.md#get-started)
+
+Menutup jendela dapat menyembunyikannya ke tray jika opsi itu aktif dan tray tersedia. Quit memicu penghentian aplikasi. Aksi reset jendela dan shutdown tetap lewat [API desktop](../anibase/web/api/desktop_tracker_routes.py). [Tes desktop](../tests/test_desktop.py)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — Batch A, B, dan C selesai dan terverifikasi.
 
 ## 1. Goal
 

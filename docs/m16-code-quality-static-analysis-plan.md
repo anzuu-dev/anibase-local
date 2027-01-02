@@ -1,12 +1,27 @@
 ---
-status: tahap-5-selesai
-baseline: 6f7bb30
+type: plan
+status: completed
 date: 2026-12-29
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+baseline: 6f7bb30
 repository: anibase-local
 branch: public
 ---
 
 # M16 — Code Quality & Static Analysis
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-29 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Konfigurasi [pyproject.toml](../pyproject.toml) menargetkan Python 3.10 untuk Ruff dan BasedPyright. Ruff memeriksa E4, E7, E9, F dan I. BasedPyright memakai mode `standard`. Angka pada `1 dan `6 merujuk pada checkout yang diukur saat Tahap 5.
+
+`main.py` mempertahankan binding kompatibilitas untuk tray dan tes lama. State serta worker updater dikelola di [updater.py](../anibase/desktop/updater.py). Setelah Tahap 5, checkout juga menerima perbaikan lint dan tipe pada Automatic Downloads (`75bdcfc` dan `9c7cbb2`). Gunakan perintah di `4 untuk mengukur ulang cakupan dua file M16.
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
 
 **Tujuan.** Bersihkan diagnostik Python di [main.py](../main.py) dan [updater.py](../anibase/desktop/updater.py) sambil menjaga kontrak startup, shutdown, tray, dan pembaruan. Kerjakan M16 sebelum melanjutkan [M15](m15-sonarr-integration-plan.md). Konfigurasi, perbaikan, dan hasil verifikasi tercatat di §6.
 

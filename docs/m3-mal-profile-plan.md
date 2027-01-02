@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
+date: 2026-12-12
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # MAL Profile Surface Audit & Redesign Plan
 
-Date: 12 December 2026
-Status: `implemented` — verified (Batch A–E + Revision R1–R3)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-12 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+`/profile` dan alias `/mal/profile` memakai handler yang sama di [profile_about_pages.py](../anibase/web/pages/profile_about_pages.py). Tampilan offline atau saat server MAL gagal memakai cache yang tersedia. Koneksi akun, refresh profil, daftar scrobble dan resync dijalankan melalui [API tracking](../anibase/web/api/tracking_routes.py).
+
+Resync manual memiliki state pekerjaan bersama dan menggunakan worker latar belakang, sehingga UI bisa membaca status saat permintaan lain sedang diproses. Library dan playback lokal tersedia tanpa akun MAL. [Template profil](../templates/mal_profile.html) · [Interaksi profil](../static/js/mal-profile.js) · [Tes profil](../tests/test_mal_profile.py)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — verified (Batch A–E + Revision R1–R3)
 Surface: MAL Profile (`/profile`, `/mal/profile`) — `templates/mal_profile.html`, `static/css/mal-profile.css` (full rewrite from scratch), `static/js/mal-profile.js` (new, extracted from inline `<script>`)
 Backend: `anibase/web/routes_pages.py` (`mal_profile_page()`), `anibase/web/api/tracking_routes.py` (`mal_refresh_profile()`, `mal_update_progress()`), `anibase/integrations/mal.py` (`get_mal_user_full_profile()`, `get_mal_user_animelist()`, `enrich_mal_list_with_local_library()`)
 Tests & Build: `tests/test_mal_profile.py`, `tests/test_seo_meta.py`, `scripts/build_arch_linux.py` (`REQUIRED_ASSETS`)

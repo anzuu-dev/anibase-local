@@ -1,11 +1,28 @@
 ---
+type: plan
 status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # Windows Standalone Build Pipeline Audit & Improvement Plan
 
-Date: 13 December 2026 (completed 14 December 2026)
-Status: `completed` — **Batch M7-A, M7-B, M7-C, dan M7-D `implemented` & `verified`** (100% local cross-build dari Linux, nol GitHub Actions)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Windows dibuat dari Linux dengan Zig atau MinGW. Builder membuat launcher native `AniBase.exe` dan membundel Python embeddable 3.12.10, wheel Windows x64 dan FFmpeg/FFprobe. Artefak bernama `AniBase-v<version>-windows-x86_64.zip`. `python -m scripts.build_windows --check` memeriksa prasyarat dan compiler. [Builder Windows](../scripts/build_windows.py) · [README](../README.md#build-a-release)
+
+Paket juga menyiapkan Sonarr dan qBittorrent dari masukan `win-x64` yang tervalidasi. Pengujian cross-build terdahulu tercatat di bawah. Validasi native M15.2, dari pilihan episode hingga pemutaran, masih terbuka. [M15 build](m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan) · [M15.2](m15-sonarr-integration-plan.md#m152)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Penyelesaian milestone** — 2026-12-14.
+
+**Catatan milestone** — Batch M7-A sampai M7-D selesai dan terverifikasi melalui cross-build lokal dari Linux.
 Target:
 - Build & Release scripts: `scripts/build_windows.py`, `scripts/build_arch_linux.py` (`validate_windows_release_zip` / integrasi `build_local_windows_zip`), `scripts/release_check.py`
 - Runtime Windows portable compatibility: `anibase/utils.py` (`is_windows_portable_install`, `get_media_tool_path`), `anibase/desktop/shell.py` (`get_windows_startup_command`)
@@ -78,10 +95,10 @@ Reference: `AGENTS.md`, `docs/m0-backend-audit.md` (Batch B7–B8), `docs/m6-arc
 
 | Batch | Fokus | File Disentuh | Risiko | Status |
 | :---: | --- | --- | :---: | :---: |
-| **M7-A** | **Fix Runtime Windows Portable (`W-02`, `W-05`):** `PYTHONUTF8=1` + `ANIBASE_PORTABLE_EXE` + `GetLastError()` di `launcher.c`, `is_windows_portable_install()` di `utils.py` (`get_media_tool_path`), dan `get_windows_startup_command()` di `shell.py` | `scripts/build_windows.py`, `anibase/utils.py`, `anibase/desktop/shell.py` | Rendah | **`implemented` & `verified`** |
-| **M7-B** | **Lisensi FFmpeg, Pemangkasan Aman, Wheel Cache & Keamanan Unpack (`W-01`, `W-04`, `W-06`, `W-07`):** ekstrak `tools/FFMPEG_LICENSE.txt`, pangkas artefak mati PySide6/non-x64/PDB (pertahankan `opengl32sw.dll`), `safe_extract_zip` di `unpack_wheels()`, `verify_windows_site_packages()`, cache manifest wheel + `--refresh-wheels`, dan `README-WINDOWS.txt` English-only | `scripts/build_windows.py` | Sedang | **`implemented` & `verified`** |
-| **M7-C** | **Validasi Akhir ZIP & Integrasi Auto-Updater (`W-03`, `W-08`):** `validate_windows_release_zip()` (PE `MZ`, struktur Python/FFmpeg, anti-secrets/pyc/symlink, kompatibilitas `updater.safe_extract_update_zip`), plus test isolasi lengkap `tests/test_windows_build_m7.py` (termasuk uji cross-compile `launcher.c` nyata dengan `zig`) | `scripts/build_windows.py`, `tests/test_windows_build_m7.py` | Rendah | **`implemented` & `verified`** |
-| **M7-D** | **Build Lokal Penuh Windows (`AniBase-v<ver>-win64.zip`) & Verifikasi End-to-End** | Menjalankan `.venv/bin/python -m scripts.build_windows` secara lokal dari Linux, memverifikasi `AniBase-v1.6.0-win64.zip`, `SHA256SUMS.txt`, ukuran baru, dan ekstraksi lewat `updater.safe_extract_update_zip(..., is_windows=True)` (plus pembaruan pin FFmpeg Gyan.dev `7.1.1` → `9.1` & fallback 404 ke `ffmpeg-release-essentials.zip`) | Rendah | **`implemented` & `verified`** |
+| **M7-A** | **Fix Runtime Windows Portable (`W-02`, `W-05`):** `PYTHONUTF8=1` + `ANIBASE_PORTABLE_EXE` + `GetLastError()` di `launcher.c`, `is_windows_portable_install()` di `utils.py` (`get_media_tool_path`), dan `get_windows_startup_command()` di `shell.py` | `scripts/build_windows.py`, `anibase/utils.py`, `anibase/desktop/shell.py` | Rendah | **`completed` · terverifikasi** |
+| **M7-B** | **Lisensi FFmpeg, Pemangkasan Aman, Wheel Cache & Keamanan Unpack (`W-01`, `W-04`, `W-06`, `W-07`):** ekstrak `tools/FFMPEG_LICENSE.txt`, pangkas artefak mati PySide6/non-x64/PDB (pertahankan `opengl32sw.dll`), `safe_extract_zip` di `unpack_wheels()`, `verify_windows_site_packages()`, cache manifest wheel + `--refresh-wheels`, dan `README-WINDOWS.txt` English-only | `scripts/build_windows.py` | Sedang | **`completed` · terverifikasi** |
+| **M7-C** | **Validasi Akhir ZIP & Integrasi Auto-Updater (`W-03`, `W-08`):** `validate_windows_release_zip()` (PE `MZ`, struktur Python/FFmpeg, anti-secrets/pyc/symlink, kompatibilitas `updater.safe_extract_update_zip`), plus test isolasi lengkap `tests/test_windows_build_m7.py` (termasuk uji cross-compile `launcher.c` nyata dengan `zig`) | `scripts/build_windows.py`, `tests/test_windows_build_m7.py` | Rendah | **`completed` · terverifikasi** |
+| **M7-D** | **Build Lokal Penuh Windows (`AniBase-v<ver>-win64.zip`) & Verifikasi End-to-End** | Menjalankan `.venv/bin/python -m scripts.build_windows` secara lokal dari Linux, memverifikasi `AniBase-v1.6.0-win64.zip`, `SHA256SUMS.txt`, ukuran baru, dan ekstraksi lewat `updater.safe_extract_update_zip(..., is_windows=True)` (plus pembaruan pin FFmpeg Gyan.dev `7.1.1` → `9.1` & fallback 404 ke `ffmpeg-release-essentials.zip`) | Rendah | **`completed` · terverifikasi** |
 
 ### Verifikasi Batch M7-A s.d. M7-C (13 December 2026)
 - `py_compile` (`anibase/utils.py`, `anibase/desktop/shell.py`, `scripts/build_windows.py`, `tests/test_windows_build_m7.py`) → PASS.

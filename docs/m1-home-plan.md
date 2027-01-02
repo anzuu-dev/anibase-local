@@ -1,7 +1,26 @@
+---
+type: plan
+status: completed
+date: 2026-12-11
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+---
+
 # Home Surface Audit & Improvement Plan
 
-Date: 11 December 2026
-Status: `implemented` — verified (execution order: A → D → C → B → E)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-11 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Home (`/`) menggabungkan katalog anime, movie dan **Continue Watching**. Hero memilih maksimal lima anime yang punya banner lokal dengan slot acak stabil selama 30 menit. Pada perangkat pengguna, skrip hero mengelola transisi slideshow. Menghapus kartu resume memperbarui tautan hero. [Handler Home](../anibase/web/routes_pages.py) · [Interaksi Home](../static/js/home.js) · [Animasi hero](../static/js/home-motion.js)
+
+Continue Watching menggabungkan progres lama dan progres file terindeks. Resume yang sudah diselesaikan atau dihapus disaring agar riwayat lama tidak menghidupkan kembali kartu. **Library Sources** membuka indeks per sumber. [Pemutaran terindeks](../anibase/web/indexed_media.py) · [Template Home](../templates/index.html) · [Tes](../tests/test_home.py)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — verified (execution order: A → D → C → B → E)
 Surface: Home (`/`) — `templates/index.html`, `static/css/home.css`, `static/js/home.js`, `static/js/home-motion.js`, `static/js/home-scatter.js`
 Backend: `anibase/web/routes_pages.py` (`index()`), `anibase/web/helpers.py` (`get_anime()`, `get_movies()`), `anibase/web/api/library_routes.py`, `anibase/web/api/tracking_routes.py`
 

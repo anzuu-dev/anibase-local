@@ -1,4 +1,20 @@
+---
+type: guide
+status: reference
+date: 2027-01-01
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+---
+
 # Cara AniBase Local membaca folder dan episode
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `guide` | `reference` | 2027-01-01 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Katalog Home membaca folder judul dan musim. **Library Sources** menampilkan salinan dan folder sumber dari indeks file, termasuk file yang perlu peninjauan. Jika nama judul sama di beberapa lokasi, lihat **Library Sources** untuk menelusuri masing-masing sumber. **Refresh library** memperbarui katalog dan indeks. Penghapusan yang disediakan aplikasi tetap mengikuti validasi kepemilikan folder. [Panduan Library Sources](m0-library-identity-audit.md) · [Resolver folder](../anibase/library_folders.py) · [Pemindaian](../anibase/scanner.py)
 
 Pilih folder **Anime** saat setup atau di Settings. Kalau jalurnya sudah benar, buka Home dan klik **Refresh library** sekali setelah memakai versi dengan pemindai baru. Tidak perlu menambahkan genre atau tahun satu per satu. Pemindaian hanya memperbarui katalog dan cache. File video tetap di tempatnya.
 

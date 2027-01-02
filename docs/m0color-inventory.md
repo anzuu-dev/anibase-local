@@ -1,11 +1,33 @@
 ---
+type: audit
 status: reference
+date: 2026-12-12
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # AniBase Color Inventory (Read-Only Audit)
 
-Date: 12 December 2026
-Status: `reference` — read-only inventory across CSS (`static/css/`, excluding vendor `plyr.css`), Templates (`templates/`), JavaScript (`static/js/`, excluding vendor `plyr.js`), and Python (`anibase/`, `main.py`, `tray_ui.py`)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `audit` | `reference` | 2026-12-12 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Tema aktif berasal dari [core.css](../static/css/core.css). Canvas `#141414` dan surface `#1c1c1e` dipakai lintas tema. Font utama adalah Neue Montreal dengan Noto Serif JP sebagai fallback CJK.
+
+| Tema | Selektor | `--v2-accent` |
+| --- | --- | --- |
+| Cobalt Blue | `:root` | `#3b82f6` |
+| Emerald Jade | `dark-green` | `#10b981` |
+| Amber Gold | `dark-orange` | `#f59e0b` |
+| Crimson Rose | `dark-rose` | `#e11d48` |
+
+CSS baru mengikuti token `--v2-*`, termasuk `--v2-modal-*` untuk modal. Alias kompatibilitas yang masih terlihat di CSS dasar dan warna yang tercatat di inventaris lama sebaiknya diperiksa pada file aktif sebelum dijadikan acuan. [Kontrak token](../AGENTS.md#2-theme-tokens-staticcsscorecss)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — read-only inventory across CSS (`static/css/`, excluding vendor `plyr.css`), Templates (`templates/`), JavaScript (`static/js/`, excluding vendor `plyr.js`), and Python (`anibase/`, `main.py`, `tray_ui.py`)
 Acuan: `AGENTS.md` §2 (`static/css/core.css`)
 
 ## 1. Inventaris Token Warna

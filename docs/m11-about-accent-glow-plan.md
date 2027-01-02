@@ -1,6 +1,26 @@
+---
+type: plan
+status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+---
+
 # M11 — About Page Accent, Atmospheric Glow & Snappy Curtain Scroll Plan
 
-- **Status:** `completed` (Batch A–C selesai, dikonfirmasi visual oleh user, dan About dikunci di `AGENTS.md`)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Hero About memakai aksen dari tema aktif, dinding poster, spotlight pointer dan penataan scroll lokal untuk halaman About. `about.js` menangani progress animasi dan penyesuaian pointer, sementara CSS membatasi efek pada layar kecil dan preferensi reduced motion. [Template](../templates/project-overview.html) · [CSS](../static/css/about.css) · [JavaScript](../static/js/about.js)
+
+Data halaman dihasilkan oleh `_build_about_context()` pada [profile_about_pages.py](../anibase/web/pages/profile_about_pages.py). Kontrak empat tema ada di [AGENTS.md](../AGENTS.md) dan [core.css](../static/css/core.css).
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+- **Catatan milestone** — Batch A–C selesai, dikonfirmasi visual oleh user, dan About dikunci di `AGENTS.md`.
 - **Target surface:** About (`/about`) — `templates/project-overview.html`, `static/css/about.css`, `static/js/about.js`
 - **Backend changes:** None (`_build_about_context()` in `anibase/web/routes_pages.py` stays untouched)
 - **References:** `AGENTS.md` (§2–§7), `.agents/skills/design-taste-frontend/SKILL.md`, locked v2 patterns in `static/css/home.css`, `static/css/anime-redesign.css`, `static/css/studio-redesign.css`, and `static/css/mal-profile.css`.

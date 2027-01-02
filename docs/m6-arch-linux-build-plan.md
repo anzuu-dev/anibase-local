@@ -1,11 +1,28 @@
 ---
+type: plan
 status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # Arch Linux Build Pipeline Audit & Improvement Plan
 
-Date: 13 December 2026 (completed 14 December 2026)
-Status: `completed` — **Batch M6-A, M6-B, M6-C, dan M6-D `implemented` & `verified`**
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Builder Linux menargetkan Python 3.12.x dengan PyInstaller onedir. `--check` memeriksa prasyarat, `--exe-only` membuat paket executable, dan `--package-existing` memakai keluaran `dist/AniBase`. `--source-only` tersedia untuk ekspor pengembangan. Perintah memakai versi dari `APP_VERSION`, saat ini `2.0.5`, kecuali versi diberikan. [Builder Linux](../scripts/build_arch_linux.py) · [Versi](../anibase/constants.py)
+
+Paket executable memakai nama `AniBase-v<version>-linux-x86_64.zip`. Sonarr dan qBittorrent disertakan melalui manifest dan folder sumber `linux-x64` yang tervalidasi. Panduan penggunaan flag, masukan pendamping dan validasi artefak ada di [README](../README.md#build-a-release) dan [M15](m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan). Hasil M6 di bawah mendokumentasikan artefak terdahulu.
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Penyelesaian milestone** — 2026-12-14.
+
+**Catatan milestone** — Batch M6-A sampai M6-D selesai dan terverifikasi.
 Target:
 - Build & Release scripts: `scripts/build_arch_linux.py`, `scripts/release_check.py`, `scripts/setup_dev.sh`
 - Runtime helpers: `anibase/utils.py` (`get_media_tool_path`), `anibase/constants.py`
@@ -77,10 +94,10 @@ Hasil pemeriksaan read-only pada `.venv` dan sistem host:
 
 | Batch | Fokus | File Disentuh | Risiko | Status |
 | :---: | --- | --- | :---: | :---: |
-| **M6-A** | **100% Local Build (hapus remote GitHub CI + arahkan `--all-platforms` ke `build_windows.py` lokal) + Fix `--allow-python` + Lengkapi `REQUIRED_ASSETS` (26 file v2) + Hapus `tools/zenity` & `tools/vlc` dari frozen + Fix `default_version()` `sys.path` + Rapikan `README.md`** (`L-02`, `L-03`, `L-06`, `L-07`) | `scripts/build_arch_linux.py`, `scripts/build_windows.py`, `README.md`, `tests/test_build.py` | Rendah | **`implemented` & `verified`** |
-| **M6-B** | **FFmpeg Portabel Linux & Fallback Runtime Anti-Patah** (`L-01`): static FFmpeg Linux x86_64 cached (`download_static_linux_ffmpeg` + `extract_linux_ffmpeg_tarball` + SHA-256) + opsi `--system-ffmpeg` + runtime probe fallback di `get_media_tool_path()` | `scripts/build_arch_linux.py`, `anibase/utils.py`, `tests/test_arch_linux_build_m6.py` | Sedang | **`implemented` & `verified`** |
-| **M6-C** | **Optimasi Ukuran (`symlinks=True` + ZIP preserving `0o755` tanpa `S_IFLNK` agar kompatibel dengan auto-updater) + `install-desktop.sh` / `uninstall-desktop.sh` + Verifikasi Binary/SHA-256** (`L-04`, `L-05`, `L-08`) | `scripts/build_arch_linux.py`, `scripts/release_check.py`, `tests/test_arch_linux_build_m6.py` | Sedang | **`implemented` & `verified`** |
-| **M6-D** | **Build Penuh Arch Linux & Validasi End-to-End** | Menjalankan build Arch Linux penuh (`releases/AniBase v<ver>/` + `.zip` + `SHA256SUMS.txt`), `scripts/release_check.py`, serta smoke-test startup binary `AniBase`, `install-desktop.sh`, dan `tools/ffmpeg` | Rendah | **`implemented` & `verified`** |
+| **M6-A** | **100% Local Build (hapus remote GitHub CI + arahkan `--all-platforms` ke `build_windows.py` lokal) + Fix `--allow-python` + Lengkapi `REQUIRED_ASSETS` (26 file v2) + Hapus `tools/zenity` & `tools/vlc` dari frozen + Fix `default_version()` `sys.path` + Rapikan `README.md`** (`L-02`, `L-03`, `L-06`, `L-07`) | `scripts/build_arch_linux.py`, `scripts/build_windows.py`, `README.md`, `tests/test_build.py` | Rendah | **`completed` · terverifikasi** |
+| **M6-B** | **FFmpeg Portabel Linux & Fallback Runtime Anti-Patah** (`L-01`): static FFmpeg Linux x86_64 cached (`download_static_linux_ffmpeg` + `extract_linux_ffmpeg_tarball` + SHA-256) + opsi `--system-ffmpeg` + runtime probe fallback di `get_media_tool_path()` | `scripts/build_arch_linux.py`, `anibase/utils.py`, `tests/test_arch_linux_build_m6.py` | Sedang | **`completed` · terverifikasi** |
+| **M6-C** | **Optimasi Ukuran (`symlinks=True` + ZIP preserving `0o755` tanpa `S_IFLNK` agar kompatibel dengan auto-updater) + `install-desktop.sh` / `uninstall-desktop.sh` + Verifikasi Binary/SHA-256** (`L-04`, `L-05`, `L-08`) | `scripts/build_arch_linux.py`, `scripts/release_check.py`, `tests/test_arch_linux_build_m6.py` | Sedang | **`completed` · terverifikasi** |
+| **M6-D** | **Build Penuh Arch Linux & Validasi End-to-End** | Menjalankan build Arch Linux penuh (`releases/AniBase v<ver>/` + `.zip` + `SHA256SUMS.txt`), `scripts/release_check.py`, serta smoke-test startup binary `AniBase`, `install-desktop.sh`, dan `tools/ffmpeg` | Rendah | **`completed` · terverifikasi** |
 
 ### Verifikasi Batch M6-A s.d. M6-C (13 December 2026)
 - `.venv/bin/python scripts/build_arch_linux.py --check --allow-python` → `Checks passed. No build or output modified.`

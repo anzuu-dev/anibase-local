@@ -1,9 +1,25 @@
 ---
+type: audit
 status: reference
+date: 2026-12-16
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 baseline: 5a6dbcd
 ---
 
 # M1 — Audit backend global AniBase Local
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `audit` | `reference` | 2026-12-16 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Temuan M1 mengacu pada `5a6dbcd`. Status perbaikan awal dicatat di [M2](m2-backend-fix-plan.md) dan audit proyek lintas lapisan di [M13/M14](m14-project-global-fix-plan.md).
+
+Untuk checkout sekarang, periksa handler halaman di [routes_pages.py](../anibase/web/routes_pages.py) dan [pages/](../anibase/web/pages/). Handler API terpisah menurut domain dan didaftarkan oleh [routes_api.py](../anibase/web/routes_api.py). Library Sources memiliki registrasi sendiri dan Automatic Downloads memakai rute `POST /api/subscriptions/…`. Uji lintas fitur perlu mencakup rute tersebut jika perubahan menyentuh library, backup, token atau pemutaran. [Library Sources](../anibase/web/library_sources.py) · [API langganan](../anibase/web/api/subscription_routes.py)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
 
 Audit statis terhadap checkout `public` pada commit `5a6dbcd`. Acuan proyek adalah [AGENTS.md](../AGENTS.md). Nama acuan yang diminta, `docs/m0-backend-audit-plan.md`, tidak ditemukan. Format dan riwayat temuan diambil dari [audit backend M0](m0-backend-audit.md), lalu jalur yang relevan diperiksa kembali pada kode saat ini. [Rencana perbaikan](m2-backend-fix-plan.md) memakai ID dari laporan ini.
 

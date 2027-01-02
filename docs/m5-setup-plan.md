@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
+date: 2026-12-12
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # Setup & Setup Loading Surface Audit & Redesign Plan
 
-Date: 12 December 2026
-Status: `implemented` — verified & locked in `AGENTS.md` (Batch A → B → C → D → E)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-12 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+`/setup` menangani formulir dan jalur awal pengguna host. `/setup/sync` menerima GET/POST, memakai action token dan melaporkan status pemindaian. POST yang memperoleh `claim_setup_sync()` memindai pustaka lokal terlebih dahulu tanpa enrichment. Pekerjaan latar belakang kemudian memperkaya metadata, sementara halaman loading membaca progres. [Handler halaman](../anibase/web/routes_pages.py) · [API setup](../anibase/web/api/settings_routes.py) · [Pemindai](../anibase/scanner.py)
+
+Setup pustaka dan tema bisa selesai sebelum pengguna mengaktifkan Automatic Downloads. Opt-in Sonarr dan qBittorrent dilakukan lewat Settings atau dialog Subscribe, dengan preflight folder kerja terpisah. [Form setup](../templates/setup.html) · [Progress setup](../static/js/setup-loading.js) · [M15](m15-sonarr-integration-plan.md)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — verified & locked in `AGENTS.md` (Batch A → B → C → D → E)
 Surface:
 - **Setup (`/setup`):** `templates/setup.html`, `static/css/setup.css` (full rewrite from scratch), `static/js/setup.js` (new, extracted from 151 lines of inline `<script>`)
 - **Setup Loading (rendered by `POST /setup`, synced via `POST/GET /setup/sync`):** `templates/setup_loading.html`, `static/css/setup-loading.css` (full rewrite from scratch), `static/js/setup-loading.js`

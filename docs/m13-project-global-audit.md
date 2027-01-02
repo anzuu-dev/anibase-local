@@ -1,11 +1,26 @@
 ---
+type: audit
 status: reference
-baseline: 620b4ec
 date: 2026-12-17
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+baseline: 620b4ec
 scope: full-project (backend, desktop shell, frontend templates/CSS/JS, storage/caches, build/release, repo hygiene)
 ---
 
 # M13 — AniBase Local Global Project Audit & Improvement Roadmap
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `audit` | `reference` | 2026-12-17 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Temuan G-01–G-13 berasal dari baseline `620b4ec`. [M14](m14-project-global-fix-plan.md) mencatat tindak lanjut. Saat ini executable JS utama berada di aset eksternal. CSP mengizinkan `'self' 'wasm-unsafe-eval' 'inline-speculation-rules'` untuk skrip, dan aturan spekulasi punya partial tersendiri. Font yang dibundel adalah Neue Montreal dan Noto Serif JP. [CSP](../anibase/web/helpers.py) · [Partial aturan spekulasi](../templates/_speculation_rules.html) · [Pemeriksa rilis](../scripts/release_check.py)
+
+Perubahan setelah audit meliputi Library Sources, backup progres terindeks dan Automatic Downloads. Cakupan rilis sekarang termasuk aset langganan dan manifest pendamping. Gunakan panduan masing-masing fitur untuk memeriksa kontrak baru. [Library Sources](m0-library-identity-audit.md) · [M15](m15-sonarr-integration-plan.md)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
 
 Comprehensive read-only audit of the entire **AniBase Local** repository at commit `620b4ec` (`APP_VERSION = "2.0.0"`), evaluating runtime health, `AGENTS.md` design & architecture compliance, security/CSP posture, storage/cache management, desktop shell maintainability, and build/release hygiene.
 

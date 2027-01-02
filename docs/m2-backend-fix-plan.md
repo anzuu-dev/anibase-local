@@ -1,9 +1,25 @@
 ---
+type: plan
 status: completed
+date: 2026-12-16
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 baseline: 5a6dbcd
 ---
 
 # M2 — Rencana perbaikan backend
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-16 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Status `completed` berlaku untuk batch perbaikan M2 yang tercatat. Sesudah M2, registrasi API tetap terpusat dan handler halaman discovery/Profile/About dipindah ke modul terpisah. Setup dan pemindaian memakai admission pekerjaan, Spotlight memakai SQLite FTS dengan jalur fallback, dan updater memvalidasi arsip saat preflight serta memeriksa manifest pendamping saat ekstraksi. [Registri API](../anibase/web/routes_api.py) · [Halaman](../anibase/web/routes_pages.py) · [Pemindaian](../anibase/scanner.py) · [SQLite](../anibase/db.py) · [Updater](../anibase/desktop/updater.py)
+
+Gunakan [M13/M14](m14-project-global-fix-plan.md) untuk tindak lanjut lintas proyek, [M16](m16-code-quality-static-analysis-plan.md) untuk startup dan diagnostik, serta [M15](m15-sonarr-integration-plan.md) untuk proses pendamping.
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
 
 Sumber temuan dan tingkat risiko ada di [M1 — Audit backend global](m1-backend-global-audit.md). Batch 1–11 sudah dikerjakan. Bagian penutupan mencatat batas verifikasi dan temuan yang masih terbuka.
 

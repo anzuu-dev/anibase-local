@@ -1,10 +1,9 @@
 ---
-status: implemented-through-batch-e
-m15_2: implemented-verified-with-linux-fixtures-release-pending
-batch_a: partial
-batch_e: verified-on-linux
-batch_f: deferred
+type: plan
+status: in-progress
 date: 2026-12-21
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 baseline: f56d354
 distribution: single-package-per-platform
 platforms: [linux-x86_64, windows-x86_64]
@@ -12,11 +11,25 @@ platforms: [linux-x86_64, windows-x86_64]
 
 # M15 — AniBase untuk langganan anime ongoing
 
-**Status M15 awal.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F untuk paket rilis ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `in-progress` | 2026-12-21 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+- **Aktivasi.** Pengguna host memilih **Release Source** dari Settings atau Subscribe, memilih library dan folder kerja, lalu menyetujui BitTorrent. Paket berisi dua pendamping. Saat aktif, Sonarr dan qBittorrent dikelola dari profil AniBase. Folder kerja dipisahkan dari Anime, Movies dan Auto Import. [Setup](../anibase/desktop/download_configuration.py) · [Lifecycle pendamping](../anibase/desktop/companions.py)
+- **Episode mendatang.** Sonarr memantau seri tipe Anime pada musim yang sudah terkonfirmasi. **AniBase RSS** memakai Custom RSS atau preset SubsPlease yang dipilih. Sonarr menggunakan satu grup 720p/1080p, skor Indonesia +100, Inggris +10, 1080p +1 dan penalti paket −1.000. Custom Format batas 1,4 GB dan bonus mini-encode masih direncanakan di M17. [Profil Sonarr](../anibase/integrations/sonarr.py) · [M17](m17-archive-search-plan.md)
+- **Episode yang hilang.** Dialog tersedia di detail lokal dan eksternal. Preview membedakan episode dimiliki, belum tayang, diproses dan hilang. Pengguna hanya dapat meminta episode yang memenuhi syarat dari adaptor **AniBase Episode Search** yang dikonfigurasi eksplisit. Instalasi RSS biasa tetap dapat berlangganan dan memantau episode mendatang. [M15.2](#m152) · [Adaptor](../anibase/desktop/episode_sources.py) · [Worker unduhan](../anibase/desktop/episode_downloads.py)
+- **Impor dan playback.** Sonarr mengimpor ke folder seri. Watchdog memperbarui indeks. AniBase memvalidasi file impor dan `file_id` sebelum menautkan Play. Untuk episode terkelola, pemilihan awal trek mengutamakan subtitle dialog Indonesia, lalu Inggris. Preferensi bahasa manual dan opsi subtitle mati tetap berlaku. Pengunduhan berikutnya, Retry dan pergantian seri mengikuti validasi sumber, penyimpanan dan konteks langganan. [API langganan](../anibase/web/api/subscription_routes.py) · [Validasi playback](../anibase/web/indexed_media.py)
+- **Status verifikasi.** Source M15.2 diuji di Linux dengan fixture, termasuk adaptor lokal dan kasus Retry halaman lanjutan. Verifikasi paket baru dan alur native Windows perlu bukti terpisah. Pengaturan adaptor arsip produksi di Settings masih berada dalam cakupan M17.
+
+**Cakupan dan verifikasi.** Batch A mencatat studi kelayakan yang baru mencakup sebagian target. Batch E terverifikasi di Linux. Batch F untuk paket rilis ditunda. Karena verifikasi rilis belum lengkap, dokumen M15 berstatus `in-progress`.
+
+**M15 awal.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F untuk paket rilis ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
 
 **M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna. Batch I mencocokkan rilis preset dengan langganan aktif sebelum Sonarr memprosesnya. Batch J menguji transfer, impor dan pemutaran melalui Chromium di Linux. Batch K menangani konflik penomoran saat impor dari preset.
 
-**Status terbaru.** [M15.2 — unduh episode yang dipilih](#m152) sudah diimplementasikan dan diuji di Linux dengan sumber sintetis. Paket Linux v2.0.5 yang dibangun ulang dari `b769979` mencakup pemilihan episode dan perbaikan Retry untuk halaman lanjutan RSS. Verifikasi native Windows masih terbuka. Pengaturan sumber pencarian produksi dicatat di [M17](m17-archive-search-plan.md).
+**M15.2.** [M15.2 — unduh episode yang dipilih](#m152) sudah diimplementasikan dan diuji di Linux dengan sumber sintetis. Paket Linux v2.0.5 yang dibangun ulang dari `b769979` mencakup pemilihan episode dan perbaikan Retry untuk halaman lanjutan RSS. Verifikasi native Windows masih terbuka. Pengaturan sumber pencarian produksi dicatat di [M17](m17-archive-search-plan.md).
 
 ## 1. Distribusi dan cakupan
 
@@ -288,7 +301,7 @@ Setelah episode 3 keluar dari feed uji dan melewati waktu tayang yang dilaporkan
 
 ### M15.2 — Putaran 10, unduh episode yang dipilih
 
-**Tujuan pengguna.** Jika Season 1 sudah tayang sampai episode 12 dan koleksi berisi 1–10, dialog **Subscribe** menawarkan **Episode 11** dan **Episode 12**. Pengguna dapat memilih salah satu atau keduanya. Langganan aktif menawarkan pilihan yang sama melalui **Download Missing Episodes** tanpa perlu berlangganan ulang.
+**Tujuan pengguna.** Jika Season 1 sudah tayang sampai episode 12 dan koleksi berisi 1–10, dialog **Subscribe** menampilkan episode yang hilang. Episode 11 dan 12 dapat dipilih jika sumber pencarian yang aktif mendukung keduanya. Pengguna dapat memilih salah satu atau keduanya. Langganan aktif menawarkan pilihan yang sama melalui **Download Missing Episodes** tanpa perlu berlangganan ulang.
 
 #### Alur pengguna
 
@@ -364,6 +377,10 @@ Gunakan modul `anibase/integrations/sonarr.py`, adapter klien dan `anibase/web/a
 | --- | --- | --- |
 | `enable`, `retry` | Aktifkan atau perbaiki konfigurasi kelolaan, termasuk prioritas subtitle di profil kualitas. Baca skema versi terpasang dan validasi respons. | `/system/status`, `/rootfolder`, `/customformat`, `/qualityprofile`, `/config/naming`, `/config/mediamanagement`, `/downloadclient`, `/indexer`, `/health` |
 | `lookup` | Temukan seri atau tampilkan kandidat bila perlu. | `GET /series/lookup?term=…` |
+| `preflight` | Periksa paket, konfigurasi dan jalur penyimpanan yang dipilih sebelum aktivasi. | Pemeriksaan lokal. |
+| `episodes` | Tampilkan katalog dan status episode pada pilihan seri dan musim, termasuk konteks pilihan bertanda tangan. | Baca seri, episode, antrean dan file yang relevan bila seri sudah ada. |
+| `episode-downloads` | Simpan permintaan per episode. Worker memeriksa ulang bukti penyimpanan, sumber, identitas dan kelayakan sebelum grab. | `GET /release?episodeId=…`, lalu `POST /release` jika ada kandidat sah. |
+| `episode-downloads/status`, `episode-downloads/retry` | Baca progres per episode atau coba ulang episode gagal setelah validasi ulang. | Baca antrean, riwayat dan hasil impor melalui worker sesuai tahap pekerjaan. |
 | `subscribe` | Pastikan seri ada sekali dan pantau episode mendatang. | `GET /series?tvdbId=…`, `POST /series` untuk seri baru, baca ulang. |
 | `list` | Tampilkan tautan langganan dari profil lokal, 30 entri per halaman. | Profil lokal. |
 | `status` | Periksa monitoring. Dialog mengirim `include_import: true` untuk membaca antrean dan mencocokkan file lokal. | `GET /series?tvdbId=…`, `/queue`, `/episode`, `/episodefile` sesuai kebutuhan. |
@@ -423,6 +440,8 @@ Nama ZIP rilis adalah `AniBase-v<version>-linux-x86_64.zip` dan `AniBase-v<versi
 **Ukuran dan rollback.** Ukur ukuran ZIP, total hasil ekstraksi, jumlah entri, kebutuhan ruang sementara dan RAM ketika idle serta saat transfer. Batas updater saat ini 650 MiB terkompresi, 1.500 MiB hasil ekstraksi dan 25.000 entri. Jika paket melewati batas, evaluasi ukuran dan jalur update sebelum publikasi. Simpan snapshot konsisten profil pendamping setelah proses berhenti, lalu uji pemulihan biner beserta profil jika versi baru memigrasikan database. Pertahankan media dan riwayat pengguna.
 
 ## 8. Urutan implementasi setelah persetujuan
+
+Bagian ini menyimpan urutan kerja awal dan hasil per batch. Pemakaian saat ini diringkas di bagian pertama.
 
 | Batch | Pekerjaan | Kriteria selesai |
 | --- | --- | --- |

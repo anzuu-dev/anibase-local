@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
+date: 2026-12-12
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # Settings v2 polish plan
 
-Date: 12 December 2026
-Status: `implemented` — verified (show-all + scrollspy, dead CSS pruned)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-12 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Settings mempertahankan satu halaman dengan navigasi bagian. `GET /settings` menyiapkan data tampilan dan `POST /settings` menyimpan konfigurasi yang sudah divalidasi. Opsi folder, Auto Import, backup, pemain eksternal, LAN dan **Desktop Window Engine** menggunakan backend yang tercantum di registri API. [Template](../templates/settings.html) · [Settings API](../anibase/web/api/settings_routes.py) · [Registri API](../anibase/web/routes_api.py)
+
+**Automatic Downloads** sekarang ada di Settings. Pengguna host dapat memilih satu **Release Source**, mengatur library dan folder kerja, mengaktifkan atau menjeda layanan, serta meninjau langganan dan status unduhan. Aksi langganan POST memakai action token. **Archive Search** di Settings masih dalam rencana M17. [Panel langganan](../templates/_settings_subscriptions.html) · [M15](m15-sonarr-integration-plan.md) · [M17](m17-archive-search-plan.md)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — verified (show-all + scrollspy, dead CSS pruned)
 Surface: Settings (`/settings`) — `templates/settings.html`, `static/css/settings.css`, `static/js/settings.js`
 Backend: `anibase/web/routes_pages.py` (`settings_page()`), `anibase/web/api/settings_routes.py`, `anibase/web/api/backup_routes.py`, `anibase/web/api/path_routes.py`, `anibase/player.py`
 

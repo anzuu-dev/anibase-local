@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
-baseline: 620b4ec
 date: 2026-12-17
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+baseline: 620b4ec
 source_audit: docs/m13-project-global-audit.md
 ---
 
 # M14 — Phased Execution Plan for Global Project Audit (M13)
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-17 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Tiga fase M14 sudah ditutup sebagai pekerjaan source. Layout memakai token v2 dengan font lokal. Cache subtitle memakai budget default 512 MiB dan pembersihan LRU. Handler discovery dan Profile/About terpisah dari registri halaman. [Token](../static/css/core.css) · [Cache subtitle](../anibase/subtitles.py) · [Registri halaman](../anibase/web/routes_pages.py)
+
+Kompatibilitas `/clear_rpc` masih tersedia dalam registri API. Player masih memuat subsistem shortcut dan AniSkip dari [player.js](../static/js/player.js). Checklist Windows di bawah mencatat cakupan yang perlu dibuktikan pada paket target. Untuk build yang membundel Sonarr dan qBittorrent, gunakan [M15](m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan).
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
 
 Actionable, phased execution plan addressing all 13 verified findings (`G-01`–`G-13`) from `docs/m13-project-global-audit.md`, respecting `AGENTS.md` architecture boundaries (Python/Flask/Jinja2/SQLite/Vanilla ES6+, `--v2-*` 4-theme parity, locked v2 surfaces, English-only UI copy).
 

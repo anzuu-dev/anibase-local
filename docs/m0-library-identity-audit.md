@@ -1,8 +1,24 @@
+---
+type: audit
+status: reference
+date: 2027-01-01
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+---
+
 # Library identity audit — Batch A
 
-This audit records the legacy model and the design for its transition. Batches B–D added
-an indexed Library Sources view alongside the existing catalog. Batch E adds
-watch history import and resume playback to that view.
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `audit` | `reference` | 2027-01-01 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+**Library Sources** tersedia dari Home di `/library/sources` dan berjalan bersama katalog yang memakai nama folder. Indeks menyimpan akar, seri, file, pencocokan dan progres per ID file. Jalur lama tetap dipakai oleh fitur berbasis nama. Jika URL playback membawa `file_id`, AniBase memvalidasi kembali lokasi dan identitas video. [Library Sources](../anibase/web/library_sources.py) · [Resolusi file](../anibase/web/indexed_media.py) · [Indeks](../anibase/library_identity.py)
+
+Riwayat lama dapat diimpor dari host dan hasil ambigu dapat ditinjau manual. Backup Settings juga membawa progres dan keputusan pencocokan portabel. Entri dari penyimpanan yang belum bisa diverifikasi dapat disimpan untuk rekonsiliasi. Refresh penuh dan pemindaian Auto Import memperbarui inventaris. [Riwayat](../anibase/library_watch.py) · [Backup](../anibase/library_backup.py) · [Pemindaian](../anibase/scanner.py)
+
+Batches B–D added the Library Sources index alongside the existing catalog. Later batches added watch history import, file-based playback and progress, manual review, and portable backup. The sections from “Current behavior and evidence” through “Implementation gates” record the original audit and migration design.
 
 ## Using Library Sources
 

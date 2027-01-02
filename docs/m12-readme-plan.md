@@ -1,7 +1,27 @@
+---
+type: plan
+status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+---
+
 # M12 — README.md Copy Cleanup, Linux Setup Update & Contributors Removal Plan
 
-- **Status:** `completed` (Batch A `README.md` & Batch B `scripts/setup_dev.sh` selesai)
-- **Mode:** Audit read-only; belum ada perubahan pada `README.md` atau skrip.
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+README saat ini mendokumentasikan setup Linux melalui `./scripts/setup_dev.sh`, setup Windows melalui `scripts/setup_dev.ps1` dan Python 3.10+ untuk development. Linux release memakai Python 3.12.x dan Windows portable membundel Python 3.12.10. Screenshot yang dipakai berada di `docs/screenshots/`. [README](../README.md) · [Setup Linux](../scripts/setup_dev.sh) · [Setup Windows](../scripts/setup_dev.ps1)
+
+README juga mencakup Automatic Downloads dan prosedur satu paket per platform. Pembuat rilis, masukan pendamping dan pemeriksaan paket mengikuti [panduan build](../README.md#build-a-release) serta [M15](m15-sonarr-integration-plan.md#7-build-distribusi-dan-pembaruan).
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+- **Catatan milestone** — Batch A `README.md` & Batch B `scripts/setup_dev.sh` selesai.
+- **Tahap awal:** Audit read-only sebelum perubahan pada `README.md` dan skrip setup.
 - **Target utama:** `README.md`
 - **Target opsional (terpisah di Batch B):** `scripts/setup_dev.sh` (jika ingin ikut membersihkan label `CachyOS` dan `gnome-shell-extension-appindicator` di output terminal skrip setup).
 - **Acuan:** `AGENTS.md` (§1, §4, §6–§7), fakta terverifikasi dari `anibase/constants.py`, `anibase/settings.py`, `anibase/crypto.py`, `scripts/setup_dev.sh`, `scripts/build_arch_linux.py`, dan `scripts/build_windows.py`.
@@ -29,7 +49,7 @@ Layout `README.md` saat ini **tidak diubah**:
 | L7 | `### Your collection. Your own cinema.` | Slogan marketing / klise AI ("cinema") | `### Local anime library manager and player` |
 | L9–10 | `Turn local anime and movies into a private streaming library.<br>Browse, press play, and pick up right where you left off.` | Bahasa promosi generik | `Scans your local anime and movie folders, fetches metadata from AniList,<br>plays with ASS subtitles, and optionally syncs progress to MyAnimeList.` |
 | L20 | `<sub>Local media · Windows & Linux (Arch Linux supported) · Fansub ASS playback</sub>` | Perlu diselaraskan ke `(Arch Linux recommended)` | `<sub>Local media · Windows & Linux (Arch Linux recommended) · ASS/SSA subtitles</sub>` |
-| L28 | `![AniBase Home — your private screening room](static/assets/v1/Home.png)` | Alt text AI slop + em-dash | `![AniBase Home](static/assets/v1/Home.png)` |
+| L28 | Alt text lama memakai tagline “your private screening room” | Tagline tidak membantu identifikasi gambar | Alt text “AniBase Home” untuk [screenshot Home](screenshots/Home.png) |
 | L33, L37 | `Cinema & Movies` · `Explore the story` · `Enjoy the episode` | Judul kolom bergaya promosi | `Movies` · `Anime Detail` · `Player` · `MyAnimeList Profile` |
 | L45 | `Your library, organized` · `Cinematic playback & styling` | Klise marketing ("Cinematic") | `Library & discovery` · `Playback & privacy` |
 | L47 | `dedicated movies theater`, `Resumes right where you left off` | Istilah hiperbola | `**Unified library.** Anime series and movie folders, multi-season grouping, and an optional background folder watcher.` \| `**Built-in & external playback.** Plyr player with resume tracking, seek thumbnails, mini player, and handoff to VLC or mpv.` |
@@ -101,6 +121,6 @@ Launch AniBase:
 
 ## 5. Yang Sengaja TIDAK Diubah
 
-- Layout visual `README.md` (header tengah, badge, tautan cepat, struktur `<details>`, tabel 2-kolom Features, dan tangkapan layar di `static/assets/v1/`).
+- Layout visual `README.md` pada saat Batch A (header tengah, badge, tautan cepat, struktur `<details>`, tabel fitur dan tangkapan layar). Screenshot aktif sekarang ada di [docs/screenshots](screenshots/).
 - Petunjuk setup Windows (`scripts/setup_dev.ps1`) dan seluruh flag build di `Build a release` (hanya merapikan versi contoh ke `v1.6.0`).
 - Tidak mengubah kode aplikasi atau test.

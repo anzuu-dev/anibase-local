@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
+date: 2026-12-13
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # About Surface Audit & v2 Redesign Plan
 
-Date: 13 December 2026
-Status: `completed` — Batch A & B selesai, disempurnakan dengan Curtain-Reveal + Glow/Accent (M10/M11), dikonfirmasi secara visual oleh user, dan dipindahkan ke Locked v2 di `AGENTS.md`
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-13 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+`/about` dirender oleh handler di [profile_about_pages.py](../anibase/web/pages/profile_about_pages.py) melalui [project-overview.html](../templates/project-overview.html). Versi, statistik library, status MAL dan data gambar disiapkan di backend. Tampilan yang dikunci mengikuti revisi M10/M11 dengan dinding poster, scroll reveal dan aksen tema. [CSS About](../static/css/about.css) · [JS About](../static/js/about.js) · [Tes About](../tests/test_about.py)
+
+Rincian rancangan permukaan awal di bawah membantu menelusuri keputusan M8. Bentuk akhir hero dan penutup dijelaskan di [M10](m10-about-webgl-curtain-plan.md) dan [M11](m11-about-accent-glow-plan.md).
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — Batch A & B selesai, disempurnakan dengan Curtain-Reveal + Glow/Accent (M10/M11), dikonfirmasi secara visual oleh user, dan dipindahkan ke Locked v2 di `AGENTS.md`
 Surface:
 - **About (`/about`):** `templates/project-overview.html`, `static/css/about.css` (full delete & rewrite from scratch in v2), `static/js/about.js` (new — ringan, khusus parallax dinding poster hero & fade-out `Scroll down`)
 - **Related Shell / Legacy Cleanup:** `templates/base.html` (`support-pages.css` guard L82), `static/css/support-pages.css` (L181 `.support-page.about-body > main` cleanup)

@@ -1,11 +1,26 @@
 ---
+type: plan
 status: completed
+date: 2026-12-12
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
 ---
 
 # External Anime Surface Audit & Redesign Plan
 
-Date: 12 December 2026
-Status: `implemented` — verified & locked in `AGENTS.md` (Batch A → B → C → D → E, Revisions R1 → R7)
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `plan` | `completed` | 2026-12-12 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+Halaman berdasar AniList ID dan MAL ID memakai handler yang sama di [discovery_pages.py](../anibase/web/pages/discovery_pages.py), dengan dua rute di [routes_pages.py](../anibase/web/routes_pages.py). Handler mengambil metadata dan mencari pasangan library lokal. Halaman memakai [external_anime.html](../templates/external_anime.html) dan template error khusus.
+
+Detail eksternal dan lokal berbagi kontrol **Subscribe** serta dialog **Missing Episodes**. Pada host, pencocokan seri/musim menyiapkan konteks bertanda tangan. Pilihan episode lama bergantung pada sumber pencarian yang dikonfigurasi. [Kontrol langganan](../templates/_anime_subscription.html) · [API langganan](../anibase/web/api/subscription_routes.py) · [M15.2](m15-sonarr-integration-plan.md#m152)
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
+
+**Catatan milestone** — verified & locked in `AGENTS.md` (Batch A → B → C → D → E, Revisions R1 → R7)
 Surface: External Anime (`/anime/external/<int:anilist_id>`, `/anime/external/mal/<int:mal_id>`) — `templates/external_anime.html`, `static/css/external-anime.css` (full rewrite from scratch), `static/js/external-anime.js` (new, extracted from inline `<script>`)
 Related Error Surface: `templates/external_anime_error.html` (Locked v2 surface via `static/css/anime-not-found.css` — audited below, kept intact except optional minor copy/reload note)
 Backend: `anibase/web/routes_pages.py` (`external_anime_detail()`), `anibase/metadata.py` (`get_cached_external_anime_info()`, `fetch_external_anime_metadata()`), `anibase/integrations/mal.py` / `anibase/metadata.py` (season-aware local library matching)

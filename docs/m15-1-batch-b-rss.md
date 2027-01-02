@@ -1,4 +1,24 @@
+---
+type: audit
+status: reference
+date: 2027-01-01
+reviewed_on: 2027-01-03
+reviewed_against: 5141a7b
+---
+
 # M15.1 Batch B — Kelayakan RSS bawaan
+
+| Tipe | Status | Tanggal | Ditinjau | Acuan kode |
+| --- | --- | --- | --- | --- |
+| `audit` | `reference` | 2027-01-01 | 2027-01-03 | `5141a7b` |
+
+## Kondisi pada kode saat ini
+
+AniBase sekarang menawarkan **Custom RSS** dan tiga pilihan opt-in **SubsPlease (preview)**. Satu sumber melayani langganan dan feed tidak berpindah otomatis. Preset mengecek alias, musim dan penomoran, lalu menyerahkan rilis yang cocok ke Sonarr. Angka 5/13 di audit ini berasal dari uji penguraian judul asli oleh Sonarr sebelum jembatan tersebut. [Pilihan RSS](../anibase/desktop/rss_sources.py) · [Pencocok preset](../anibase/desktop/rss_matching.py) · [Revisi implementasi](m15-sonarr-integration-plan.md#m151-batch-i--pencocokan-rilis-anime-1-januari-2027)
+
+Feed RSS produksi saat ini dipakai untuk pemantauan. Pengujian pencarian snapshot memerlukan adaptor Torznab loopback yang dipasang secara eksplisit. Rencana adaptor yang dikelola AniBase dan pencarian arsip ada di [M17](m17-archive-search-plan.md).
+
+> Bagian di bawah mencatat audit, desain dan verifikasi pada milestone awal. Nama file, perintah, hasil tes dan artefak dari periode itu mengikuti baseline yang tercatat.
 
 **Keputusan 1 Januari 2027.** Belum ada sumber yang lolos untuk dijadikan bawaan AniBase Local. Pertahankan Custom RSS dan aktivasi oleh pengguna. SubsPlease adalah kandidat uji lanjutan. Membaca XML berhasil, tetapi Sonarr hanya mengenali 5 dari 13 episode dengan judul asli. Syarat pemakaian untuk instalasi publik dalam jumlah banyak dan ketersediaan subtitle Indonesia belum terverifikasi.
 
