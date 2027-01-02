@@ -47,26 +47,31 @@ def plan_download_paths(settings, options, previous):
     return inspect_download_paths({**settings, "library_paths": roots}, library, work, automatic=not work)
 
 
+def validate_download_layout(settings, library, work):
+    """Check overlaps for resolved paths, including drives that are temporarily offline."""
+    roots = {Path(value).resolve() for value in settings.get("library_paths", ())}
+    if library is not None:
+        if library not in roots:
+            raise DownloadPathError("library_not_configured", "Select a folder from your AniBase anime library.")
+        if any(_overlaps(library, root) for root in roots - {library}):
+            raise DownloadPathError("folder_overlap", "The selected anime library folder overlaps another library root.")
+    if work is not None and any(_overlaps(work, root) for root in roots):
+        raise DownloadPathError("folder_overlap", "The download working folder overlaps an anime library folder.")
+
+    for setting, label in (("movie_path", "Movie"), ("auto_import_downloads_path", "Auto Import source")):
+        value = settings.get(setting)
+        if isinstance(value, str) and value.strip():
+            protected = Path(value.strip()).expanduser().resolve()
+            if any(_overlaps(path, protected) for path in (library, work) if path is not None):
+                raise DownloadPathError("folder_overlap", f"The selected folders overlap the {label} folder.")
+
+
 def inspect_download_paths(settings: dict, library_path, working_path, *, automatic=False) -> dict:
     """Check normalized settings and disk capacity without creating or moving files."""
     library = _directory(library_path, "The anime library folder")
     work = library.parent / "AniBase Downloads" if automatic else _directory(working_path, "The download working folder")
     try:
-        roots = {Path(value).resolve() for value in settings.get("library_paths", ())}
-        if library not in roots:
-            raise DownloadPathError("library_not_configured", "Select a folder from your AniBase anime library.")
-        if any(_overlaps(work, root) for root in roots):
-            raise DownloadPathError("folder_overlap", "The download working folder overlaps an anime library folder.")
-        if any(_overlaps(library, root) for root in roots - {library}):
-            raise DownloadPathError("folder_overlap", "The selected anime library folder overlaps another library root.")
-
-        for setting, label in (("movie_path", "Movie"), ("auto_import_downloads_path", "Auto Import source")):
-            value = settings.get(setting)
-            if isinstance(value, str) and value.strip():
-                protected = Path(value).expanduser().resolve()
-                if _overlaps(library, protected) or _overlaps(work, protected):
-                    raise DownloadPathError("folder_overlap", f"The selected folders overlap the {label} folder.")
-
+        validate_download_layout(settings, library, work)
         storage = work.parent if automatic else work
         same_volume = library.stat().st_dev == storage.stat().st_dev
         if automatic:

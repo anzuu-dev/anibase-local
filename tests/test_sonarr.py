@@ -366,6 +366,51 @@ class DownloadSetupTests(unittest.TestCase):
             inspect_download_paths(self.settings, str(self.library), str(self.working))
         self.assertEqual(caught.exception.code, "disk_full")
 
+    def test_preferences_and_startup_agree_on_active_library_overlaps(self):
+        options = {"library_path": str(self.library), "working_path": str(self.working)}
+        configuration._write_state(self.profile, {"schema": 1, "options": options})
+        (self.profile / "enabled.json").touch()
+        nested = self.library / "Nested"
+        nested.mkdir()
+        extra, movies, inbox = [self.base / name for name in ("Extra", "Movies", "Inbox")]
+        for folder in (extra, movies, inbox):
+            folder.mkdir()
+        valid = {
+            "library_paths": [str(self.library), str(extra)],
+            "movie_path": str(movies),
+            "auto_import_downloads_path": str(inbox),
+        }
+        client = create_app().test_client()
+        with patch.object(configuration, "get_user_data_dir", return_value=str(self.base)), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host"), \
+             patch("anibase.web.routes_api.load_settings", return_value=self.settings), \
+             patch("anibase.web.routes_api.save_settings") as save, \
+             patch("anibase.web.routes_api.apply_settings"), \
+             patch("anibase.web.routes_api.reconfigure_library_observer"), \
+             patch("anibase.web.routes_api.start_auto_import_worker"), \
+             patch("anibase.web.api.settings_routes.queue_settings_library_sync"):
+            cases = (
+                ("movie_path", str(nested), "Movie"),
+                ("auto_import_downloads_path", str(nested), "Auto Import"),
+                ("library_paths", [str(self.library), str(nested)], "another library root"),
+            )
+            for key, value, label in cases:
+                with self.subTest(key=key):
+                    conflict = {**valid, key: value}
+                    with patch.object(configuration, "load_settings", return_value=conflict):
+                        with self.assertRaisesRegex(companions.CompanionSetupError, label):
+                            configuration.validate_saved_storage(self.profile)
+                    response = client.post("/settings", data=conflict, headers={"X-Action-Token": "host"})
+                    self.assertEqual(response.status_code, 302)
+                    self.assertIn("storage_error=", response.location)
+                    save.assert_not_called()
+            with patch.object(configuration, "load_settings", return_value=valid):
+                self.assertEqual(configuration.validate_saved_storage(self.profile), options)
+            self.assertEqual(client.post("/settings", data=valid, headers={"X-Action-Token": "host"}).location,
+                             "/settings?saved=1")
+            save.assert_called_once()
+
     def test_routes_preserve_host_and_action_token_requirements(self):
         app = create_app()
         app.config.update(TESTING=True)

@@ -10,7 +10,9 @@ from urllib.parse import urlsplit
 from anibase import constants
 from anibase.background import start_background_job
 from anibase.desktop import companions, rss_bridge, rss_sources
-from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths, plan_download_paths
+from anibase.desktop.download_setup import (
+    DownloadPathError, inspect_download_paths, plan_download_paths, validate_download_layout,
+)
 from anibase.integrations.qbittorrent import (
     CATEGORY,
     USERNAME,
@@ -156,22 +158,31 @@ def _overlaps_working_folder(work, path):
 
 
 def validate_settings_storage(settings):
-    """Protect the working tree when Preferences are changed or restored."""
+    """Protect managed folders when Preferences are changed or restored."""
     profile = companions.profile_path(get_user_data_dir())
     saved = _read_state(profile)
     if not saved:
         return
-    library_paths = get_settings_library_paths(settings)
     options = saved["options"]
-    paths = [*library_paths, settings.get("movie_path"), settings.get("auto_import_downloads_path")]
-    if any(_overlaps_working_folder(options.get("working_path"), path) for path in paths):
-        raise DownloadConfigurationError("The Automatic Downloads working folder must stay separate from Library, Movies, and Auto Import.")
-    if (profile / "enabled.json").is_file():
-        library = options.get("library_path")
-        if isinstance(library, str) and not any(
-            is_resolved_path_inside(path, library) and is_resolved_path_inside(library, path) for path in library_paths
-        ):
-            raise DownloadConfigurationError("Pause Automatic Downloads before removing its library folder.")
+    library_path = options.get("library_path") if (profile / "enabled.json").is_file() else None
+    work_path = options.get("working_path")
+    try:
+        library = work = None
+        if isinstance(library_path, str) and library_path.strip():
+            library = Path(library_path.strip()).expanduser().resolve()
+        if isinstance(work_path, str) and work_path.strip():
+            work = Path(work_path.strip()).expanduser().resolve()
+        validate_download_layout({**settings, "library_paths": get_settings_library_paths(settings)}, library, work)
+    except DownloadPathError as error:
+        if error.code == "library_not_configured":
+            raise DownloadConfigurationError("Pause Automatic Downloads before removing its library folder.") from error
+        if library is None and error.code == "folder_overlap":
+            raise DownloadConfigurationError(
+                "The Automatic Downloads working folder must stay separate from Library, Movies, and Auto Import."
+            ) from error
+        raise DownloadConfigurationError(str(error)) from error
+    except (OSError, RuntimeError, ValueError) as error:
+        raise DownloadConfigurationError("The selected storage could not be inspected.") from error
 
 
 def validate_saved_storage(profile):
