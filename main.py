@@ -234,7 +234,7 @@ if __name__ == "__main__":
     log_startup_summary(
         mode="direct",
         host=bind_host,
-        port=5000,
+        port=_anibase_constants.DEFAULT_SERVER_PORT,
         scanner_enabled=workers_enabled,
         periodic_sync_enabled=workers_enabled,
         auto_import_worker_enabled=workers_enabled
@@ -247,7 +247,7 @@ if __name__ == "__main__":
     try:
         app.run(
             host=bind_host,
-            port=5000,
+            port=_anibase_constants.DEFAULT_SERVER_PORT,
             debug=flask_debug
         )
     finally:

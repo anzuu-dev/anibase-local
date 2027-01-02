@@ -63,7 +63,7 @@ def load_mal_auth():
             try:
                 _write_mal_auth(decrypted)
             except Exception as e:
-                app_log(f"Auto-migrasi enkripsi kredensial MAL gagal: {e}", level=logging.WARNING)
+                app_log(f"MAL credential encryption auto-migration failed: {e}", level=logging.WARNING)
 
         try:
             st = os.stat(target)

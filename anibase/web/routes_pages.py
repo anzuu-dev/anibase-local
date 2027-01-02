@@ -122,6 +122,7 @@ from anibase.web.helpers import (
     _schedule_metadata_refresh,
     host_only,
     is_local_request,
+    get_request_server_port,
     validate_action_token,
     json_error,
     apply_settings,
@@ -215,7 +216,8 @@ def settings_page():
         ]
 
     lan_ip = get_local_lan_ip()
-    lan_url = f"http://{lan_ip}:5000"
+    lan_port = get_request_server_port(request.host)
+    lan_url = f"http://{lan_ip}:{lan_port}"
     lan_qr_svg = generate_qr_svg(lan_url)
 
     try:

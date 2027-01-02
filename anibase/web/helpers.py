@@ -21,6 +21,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 import anibase.constants as constants
 from anibase.constants import (
+    DEFAULT_SERVER_PORT,
     RESOURCE_DIR,
     MAX_REQUEST_BODY_BYTES,
     THEME_PRESETS,
@@ -249,6 +250,22 @@ def _extract_host_without_port(host_header):
     if raw.count(":") == 1:
         return raw.split(":", 1)[0]
     return raw
+
+
+def get_request_server_port(host_header=None, default=DEFAULT_SERVER_PORT):
+    raw = str(host_header if host_header is not None else request.host or "").strip()
+    port_text = ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end != -1 and raw[end + 1:end + 2] == ":":
+            port_text = raw[end + 2:]
+    elif raw.count(":") == 1:
+        port_text = raw.split(":", 1)[1]
+    if port_text.isascii() and port_text.isdigit():
+        port = int(port_text)
+        if 1 <= port <= 65535:
+            return port
+    return default
 
 
 def is_trusted_host_header(host_header):

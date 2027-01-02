@@ -3,12 +3,12 @@
 
 import os
 import random
-import re
 import sys
 from datetime import datetime
 from urllib.parse import quote
 
 from flask import redirect, render_template, request, url_for
+from anibase.utils import safe_cache_name
 from anibase.web.helpers import host_only
 
 
@@ -87,7 +87,7 @@ def _select_closing_art(anime_list):
 
         banner_candidates = {}
         for name, display_title in anime_titles.items():
-            safe_name = re.sub(r'[<>:"/\\|?*]', "_", name)
+            safe_name = safe_cache_name(name)
             banner_path = os.path.join(banner_cache, f"{safe_name}.jpg")
             if os.path.exists(banner_path):
                 banner_candidates[name] = display_title

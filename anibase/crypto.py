@@ -66,7 +66,7 @@ if _IS_WINDOWS:
     except Exception as _e:
         _DPAPI_INITIALIZED = True
         _DPAPI_AVAILABLE = False
-        app_log(f"Inisialisasi Windows DPAPI gagal: {_e}", level="WARN")
+        app_log(f"Windows DPAPI initialization failed: {_e}", level="WARN")
 
 
 def is_dpapi_supported() -> bool:
@@ -237,7 +237,7 @@ def portable_decrypt(packed: bytes) -> bytes:
     Menolak ciphertext yang dimanipulasi/rusak dengan ValueError.
     """
     if len(packed) < 16 + 16 + 32:
-        raise ValueError("Panjang ciphertext portable_v2 tidak mencukupi.")
+        raise ValueError("Invalid portable_v2 ciphertext length.")
 
     salt = packed[:16]
     nonce = packed[16:32]
@@ -248,7 +248,7 @@ def portable_decrypt(packed: bytes) -> bytes:
     k_enc, k_auth = _derive_keys(master_key, salt)
     actual_tag = hmac.new(k_auth, salt + nonce + ciphertext, hashlib.sha256).digest()
     if not hmac.compare_digest(expected_tag, actual_tag):
-        raise ValueError("Integritas ciphertext gagal diverifikasi (HMAC tag mismatch).")
+        raise ValueError("Ciphertext integrity verification failed (HMAC tag mismatch).")
 
     keystream = _hmac_keystream(k_enc, nonce, len(ciphertext))
     return _xor_bytes(ciphertext, keystream)
@@ -276,7 +276,7 @@ def encrypt_auth_payload(payload: dict) -> dict:
                 "updated_at": int(time.time()),
             }
         except Exception as e:
-            app_log(f"Enkripsi DPAPI gagal, beralih ke portable format: {e}", level=logging.WARNING)
+            app_log(f"DPAPI encryption failed, falling back to portable format: {e}", level=logging.WARNING)
 
     # Portable fallback terenkripsi untuk sistem non-Windows atau test CI
     try:
@@ -322,7 +322,7 @@ def decrypt_auth_payload(envelope: dict) -> dict:
             data = json.loads(decrypted_bytes.decode("utf-8"))
             return data if isinstance(data, dict) else {}
         except Exception as e:
-            app_log(f"Dekripsi kredensial DPAPI gagal (file mungkin rusak atau dipindah dari PC lain): {e}", level=logging.WARNING)
+            app_log(f"DPAPI credential decryption failed (file may be corrupted or moved from another PC): {e}", level=logging.WARNING)
             return {}
 
     if fmt == "portable_v2":
@@ -332,13 +332,13 @@ def decrypt_auth_payload(envelope: dict) -> dict:
             data = json.loads(decrypted_bytes.decode("utf-8"))
             return data if isinstance(data, dict) else {}
         except Exception as e:
-            app_log(f"Dekripsi kredensial portable_v2 gagal: {e}", level=logging.WARNING)
+            app_log(f"portable_v2 credential decryption failed: {e}", level=logging.WARNING)
             return {}
 
     if fmt == "portable_v1":
         try:
             raw_bytes = base64.b64decode(payload_b64.encode("ascii"))
-            # Coba portable_decrypt jika sebenarnya format binary
+            # Try portable_decrypt in case the payload is actually binary format.
             try:
                 decrypted_bytes = portable_decrypt(raw_bytes)
                 data = json.loads(decrypted_bytes.decode("utf-8"))
@@ -349,9 +349,9 @@ def decrypt_auth_payload(envelope: dict) -> dict:
             data = json.loads(raw_bytes.decode("utf-8"))
             return data if isinstance(data, dict) else {}
         except Exception as e:
-            app_log(f"Dekripsi kredensial portable_v1 gagal: {e}", level=logging.WARNING)
+            app_log(f"portable_v1 credential decryption failed: {e}", level=logging.WARNING)
             return {}
 
-    app_log(f"Format enkripsi tidak dikenal: {fmt}", level=logging.WARNING)
+    app_log(f"Unknown encryption format: {fmt}", level=logging.WARNING)
     return {}
 

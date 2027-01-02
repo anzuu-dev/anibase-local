@@ -993,7 +993,7 @@ def generate_qr_svg(data: str) -> str:
         img.save(buf)
         return buf.getvalue().decode("utf-8")
     except Exception as e:
-        app_log(f"Gagal membuat QR SVG: {e}", "DEBUG")
+        app_log(f"Failed to generate QR SVG: {e}", "DEBUG")
         return ""
 
 

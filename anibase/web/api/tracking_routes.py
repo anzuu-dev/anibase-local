@@ -72,7 +72,7 @@ def mal_oauth_login():
     state = secrets.token_urlsafe(32)
 
     if client_id == api.DEFAULT_MAL_CLIENT_ID:
-        redirect_uri = "http://localhost:5000/api/mal/callback"
+        redirect_uri = f"http://localhost:{api.constants.DEFAULT_SERVER_PORT}/api/mal/callback"
     else:
         redirect_uri = url_for("mal_oauth_callback", _external=True)
 

@@ -19,6 +19,7 @@ from anibase.utils import is_shutdown_requested, normalize_library_path
 from anibase.web.api._compat import routes_api as _api
 from anibase.web.helpers import (
     get_json_body,
+    get_request_server_port,
     host_only,
     json_error,
     require_action_token,
@@ -467,13 +468,14 @@ def api_settings_lan_info():
 
     settings = api.load_settings()
     ip = get_local_lan_ip()
-    url = f"http://{ip}:5000"
+    port = get_request_server_port(request.host)
+    url = f"http://{ip}:{port}"
     lan_enabled = bool(settings.get("lan_access_enabled"))
     svg = generate_qr_svg(url)
     return jsonify({
         "ok": True,
         "lan_ip": ip,
-        "port": 5000,
+        "port": port,
         "url": url,
         "lan_enabled": lan_enabled,
         "qr_svg": svg,
@@ -486,7 +488,8 @@ def api_settings_lan_qr():
     from anibase.utils import generate_qr_svg, get_local_lan_ip
 
     ip = get_local_lan_ip()
-    url = f"http://{ip}:5000"
+    port = get_request_server_port(request.host)
+    url = f"http://{ip}:{port}"
     svg = generate_qr_svg(url)
     return Response(svg, mimetype="image/svg+xml")
 
@@ -564,11 +567,12 @@ def api_settings_test_discord():
                 "status": "invalid_id",
                 "message": "Invalid or unregistered Client ID in Discord Developer Portal.",
             })
+        api.app_log(f"Discord connection test failed ({err_name}): {err_str}", "WARN")
         return jsonify({
             "ok": False,
             "connected": False,
             "status": "error",
-            "message": f"Connection failed: {err_str}",
+            "message": "Failed to connect to Discord Desktop.",
         })
 
 
