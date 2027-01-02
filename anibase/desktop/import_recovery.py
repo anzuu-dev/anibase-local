@@ -79,7 +79,8 @@ def _verified(call, row, match, matcher, library):
     series, since = matcher.active[episode["seriesId"], episode["seasonNumber"]]
     return (title == match["canonical"] and episode["id"] == match["episode"]
             and episode["seriesId"] == sid and episode["seasonNumber"] == season
-            and episode.get("hasFile") is False and Path(series["path"]).parent == library
+            and episode.get("hasFile") is False
+            and subscriptions.valid_destination({"path": series["path"], "season": season}, library)
             and datetime.fromisoformat(grab["date"].replace("Z", "+00:00")) >= since)
 
 

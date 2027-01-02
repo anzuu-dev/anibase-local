@@ -92,7 +92,7 @@ def _setup_paths(profile, settings, options, saved):
             links = subscriptions._read(profile)
         except subscriptions.SubscriptionError as error:
             raise DownloadPathError("subscription_storage_error", str(error)) from error
-        if any(link["phase"] != "inactive" and Path(link["path"]).parent != library for link in links):
+        if any(link["phase"] != "inactive" and not subscriptions.valid_destination(link, library) for link in links):
             raise DownloadPathError(
                 "library_in_use",
                 "Keep the original library folder or unsubscribe from its series before switching folders.",

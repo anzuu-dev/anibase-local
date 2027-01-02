@@ -1266,6 +1266,37 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual([row["title"] for row in second["subscriptions"]], ["Anime 31"])
             self.assertEqual(client.post(route, json={"page": True}, headers=headers).status_code, 400)
 
+    def test_nested_local_series_keeps_loose_episodes_and_tracks_new_season(self):
+        folder = self.library / "Onggoing" / "Example Show"
+        folder.mkdir(parents=True)
+        old = folder / "[Group] Example Show - 01 [1080p].mkv"
+        old.write_bytes(b"existing")
+        identity = source(local_name=folder.name)
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        with patch.object(subscriptions, "find_anime_path", return_value=str(folder)):
+            self.assertEqual(subscriptions.subscribe(identity, choice)["state"], "active")
+        self.assertEqual(self.current_show["path"], str(folder))
+        self.assertTrue(self.current_show["seasonFolder"])
+        self.assertFalse((self.library / folder.name).exists())
+        link, = subscriptions.active_in_library(self.profile, self.library)
+        self.assertEqual(subscriptions._import_status(self.call, link, 8, self.library)["next_episode"], 2)
+        self.assertEqual(old.read_bytes(), b"existing")
+
+    def test_nested_destination_rejects_escape_and_redirects(self):
+        outside = self.profile / "other"
+        outside.mkdir()
+        folder = self.library / "Group" / "Show"
+        folder.mkdir(parents=True)
+        for path in (self.library, outside, self.library / ".." / "other"):
+            self.assertFalse(subscriptions.valid_destination({"path": path, "season": 1}, self.library))
+        try:
+            (folder / "Season 01").symlink_to(outside, target_is_directory=True)
+            (self.library / "Alias").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("Directory symlinks unavailable")
+        for path in (folder, self.library / "Alias" / "Show"):
+            self.assertFalse(subscriptions.valid_destination({"path": path, "season": 1}, self.library))
+
     def test_local_path_requires_compatible_existing_files(self):
         folder = self.library / "Example Show"
         season_folder = folder / "Season 01"

@@ -109,6 +109,14 @@ class ImportRecoveryTests(unittest.TestCase):
             recovery.check_pending()
             self.assertNotIn("WARN", [c.args[1] for c in log.call_args_list])
 
+    def test_recovery_accepts_nested_series_inside_selected_library(self):
+        folder = self.library / "Onggoing" / "Test Series"
+        folder.mkdir(parents=True)
+        self.series["path"] = self.link["path"] = str(folder)
+        subscriptions._save(self.profile, [self.link])
+        self.run_check()
+        self.assertEqual(self.new.read_bytes(), b"test")
+
     def test_recovers_once_after_restart_without_touching_library(self):
         self.run_check()
         self.run_check()

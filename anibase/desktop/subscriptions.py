@@ -182,11 +182,13 @@ def _owned(series, link):
 def valid_destination(link, library):
     """Sonarr may create missing directories, but must not follow a redirected season."""
     folder = Path(link["path"])
-    if not library.is_absolute() or folder.parent != library or folder == library:
+    if not library.is_absolute() or library not in folder.parents:
         return False
     season = folder / f'Season {link["season"]:02d}'
     try:
-        return library.is_dir() and season.resolve() == season
+        return (library.is_dir() and season.resolve() == season
+                and (not folder.exists() or folder.is_dir())
+                and (not season.exists() or season.is_dir()))
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -257,16 +259,17 @@ def _series_path(root, source, target, season):
     if source["local_name"]:
         name = source["local_name"]
         found = find_anime_path(name)
-        path = root / name
-        if (not found or not path.is_dir() or path.resolve() != path or path.parent != root
-                or Path(found).resolve() != path):
-            raise SubscriptionError("The local anime folder must be directly inside the library selected in Settings.")
+        path = Path(found) if found else None
+        if (path is None or path.name != name or not path.is_dir()
+                or not valid_destination({"path": path, "season": season}, root)):
+            raise SubscriptionError("Check that the local anime folder is inside the library selected in Settings.")
         expected = f"Season {season:02d}"
         if source["local_season"] and source["local_season"] != expected:
             raise SubscriptionError(f"This season folder must use the Sonarr name {expected}.")
         for entry in path.iterdir():
-            if entry.is_file() and entry.suffix.lower() in VIDEO_EXTENSIONS:
-                raise SubscriptionError("Use Sonarr-compatible season folders for this existing anime.")
+            # Keep loose episodes in place. Sonarr imports future episodes into Season NN.
+            if entry.is_symlink() and (entry.is_dir() or entry.suffix.lower() in VIDEO_EXTENSIONS):
+                raise SubscriptionError("Check the series and season folders before subscribing.")
             if not entry.is_dir():
                 continue
             files = [file for file in entry.iterdir() if file.is_file() and file.suffix.lower() in VIDEO_EXTENSIONS]
@@ -624,7 +627,7 @@ def _indexed_import_id(path, info):
 def _import_status(call, link, series_id, library_path):
     root = Path(library_path)
     folder = Path(link["path"])
-    if folder.parent != root:
+    if root not in folder.parents:
         return {"state": "library_mismatch"}
     if not valid_destination(link, root):
         return {"state": "library_unavailable"}
@@ -853,7 +856,7 @@ def _subscribe(source, choice, *, reference=None):
                     "path": str(path), "series_id": owner.get("series_id") if owner else None}
             links.append(link)
         path = Path(link["path"])
-        if path.parent != root:
+        if root not in path.parents:
             raise SubscriptionError("Select this series' original library in Automatic Downloads before subscribing.")
         if not valid_destination(link, root):
             raise SubscriptionError("Check the series and season folders before subscribing.")
