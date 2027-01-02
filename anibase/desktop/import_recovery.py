@@ -5,10 +5,16 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from anibase.desktop import companions, download_configuration as config, rss_bridge, rss_matching, subscriptions
+from anibase.desktop import companions, rss_bridge, rss_matching, subscriptions
+from anibase.desktop import download_configuration as config
 from anibase.integrations import qbittorrent
 from anibase.integrations.sonarr import _records, queue_records, series_api
-from anibase.utils import app_log, atomic_write_json_file, get_user_data_dir, is_shutdown_requested
+from anibase.utils import (
+    app_log,
+    atomic_write_json_file,
+    get_user_data_dir,
+    is_shutdown_requested,
+)
 
 _MATCHES = "rss-matches.json"
 _LIMIT = 512
@@ -90,6 +96,7 @@ def _recover(profile, saved, source, matches, call, connection):
     library = Path(options["library_path"])
     folder = Path(options["working_path"]) / "complete"
     matcher = None
+    eligible = []
     for row in rows:
         digest = (row.get("downloadId") or "").lower()
         match = matches.get(digest)

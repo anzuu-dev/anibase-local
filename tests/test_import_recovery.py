@@ -7,8 +7,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from anibase.desktop import companions, download_configuration as config, import_recovery as recovery
-from anibase.desktop import rss_matching, rss_sources, subscriptions
+from anibase.desktop import companions, rss_matching, rss_sources, subscriptions
+from anibase.desktop import download_configuration as config
+from anibase.desktop import import_recovery as recovery
 from anibase.integrations import qbittorrent as qb
 from tests.test_rss_matching import feed
 
@@ -34,8 +35,9 @@ class ImportRecoveryTests(unittest.TestCase):
         (self.profile / "enabled.json").write_text('{"schema":1,"legal_notice_accepted":true}')
         self.series = dict(id=3, tvdbId=123, path=str(show), seasonFolder=True, seriesType="anime",
                            monitored=True, title="Test Series", seasons=[dict(seasonNumber=4, monitored=True)])
+        self.alias = "Test Title Act II Second Season"
         self.link = dict(series_id=3, tvdb_id=123, path=str(show), title="Test Series", season=4,
-                         phase="active", keys=["anilist:43"], aliases=["Test Title Act II Second Season"],
+                         phase="active", keys=["anilist:43"], aliases=[self.alias],
                          since="2026-12-30T00:00:00+00:00")
         subscriptions._save(self.profile, [self.link])
         self.episode = dict(seriesId=3, seasonNumber=4, episodeNumber=2, id=38, monitored=True,
@@ -64,8 +66,8 @@ class ImportRecoveryTests(unittest.TestCase):
         self.history = dict(totalRecords=1, records=[self.grab])
         self.torrent = dict(hash=self.digest, save_path=str(self.folder), content_path=str(self.old),
                             progress=1, amount_left=0, completed=4, total_size=4, category="anibase", state="stoppedUP")
-        self.entry = dict(name=self.old.name, progress=1, size=4, index=0)
-        self.files = [self.entry]
+        self.entry: dict[str, str | int] = dict(name=self.old.name, progress=1, size=4, index=0)
+        self.files: list[dict[str, str | int]] = [self.entry]
         self.renames = []
         self.commands = []
 
@@ -134,7 +136,7 @@ class ImportRecoveryTests(unittest.TestCase):
 
         def paged(path, *, query=None, **kwargs):
             if path == "queue":
-                page = query.get("page", 1)
+                page = (query or {}).get("page", 1)
                 return {"totalRecords": 101, "page": page, "records": first if page == 1 else second}
             return original(path, query=query, **kwargs)
 
@@ -196,7 +198,7 @@ class ImportRecoveryTests(unittest.TestCase):
         subscriptions._save(self.profile, [{**self.link, "aliases": ["Other Show"]}])
         self.run_check()
         subscriptions._save(self.profile, [self.link])
-        with patch.dict(self.series, alternateTitles=[{"title": self.link["aliases"][0], "seasonNumber": 2}]):
+        with patch.dict(self.series, alternateTitles=[{"title": self.alias, "seasonNumber": 2}]):
             self.run_check()
         with patch.dict(self.episode, episodeNumber=3):
             self.run_check()
@@ -234,7 +236,9 @@ class ImportRecoveryTests(unittest.TestCase):
         self.assertEqual(self.renames, [])
 
     def test_redirected_season_cannot_receive_a_recovered_download(self):
-        season = Path(self.link["path"]) / "Season 04"
+        series_path = self.link["path"]
+        assert isinstance(series_path, str)
+        season = Path(series_path) / "Season 04"
         try:
             season.symlink_to(self.work, target_is_directory=True)
         except (OSError, NotImplementedError):

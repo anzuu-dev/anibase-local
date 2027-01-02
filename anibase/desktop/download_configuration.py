@@ -5,13 +5,17 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 from anibase import constants
 from anibase.background import start_background_job
 from anibase.desktop import companions, rss_bridge, rss_sources
 from anibase.desktop.download_setup import (
-    DownloadPathError, inspect_download_paths, plan_download_paths, validate_download_layout,
+    DownloadPathError,
+    inspect_download_paths,
+    plan_download_paths,
+    validate_download_layout,
 )
 from anibase.integrations.qbittorrent import (
     CATEGORY,
@@ -41,11 +45,24 @@ from anibase.utils import (
 _STATE_FILE = "subscription-setup.json"
 _GROUP = "downloads-setup"
 _LOCK = threading.Lock()
-_STATE = {"state": "idle", "message": ""}
+_STATE: dict[str, str | bool] = {"state": "idle", "message": ""}
 _RESUME_ATTEMPTED = False
 _SUBSCRIPTION_ACTIVE = False
 _SUBSCRIPTION_GENERATION = 0
 _SUBSCRIPTION_READS = threading.BoundedSemaphore(4)
+
+
+class _ConfigurationBase(TypedDict):
+    schema: int
+    options: dict[str, str]
+    revision: int
+    configured: bool
+    resources: dict[str, int | bool]
+
+
+class _PreparedConfiguration(_ConfigurationBase, total=False):
+    matched_rss: bool
+    release_profile_revision: int
 
 
 class DownloadConfigurationError(Exception):
@@ -166,8 +183,8 @@ def validate_settings_storage(settings):
     options = saved["options"]
     library_path = options.get("library_path") if (profile / "enabled.json").is_file() else None
     work_path = options.get("working_path")
+    library = work = None
     try:
-        library = work = None
         if isinstance(library_path, str) and library_path.strip():
             library = Path(library_path.strip()).expanduser().resolve()
         if isinstance(work_path, str) and work_path.strip():
@@ -403,9 +420,11 @@ def _prepare_configuration(profile, options, source):
         revision = saved.get("revision", 0)
         if not isinstance(revision, int):
             raise DownloadConfigurationError("Could not read the saved Automatic Downloads revision.")
-        resources = {"working_folder": True} if _working_folder_locked(saved) else {}
-        state = {"schema": 1, "options": desired, "revision": revision + int(saved.get("options") != desired),
-                 "configured": False, "resources": resources}
+        resources: dict[str, int | bool] = {"working_folder": True} if _working_folder_locked(saved) else {}
+        state = _PreparedConfiguration(
+            schema=1, options=desired, revision=revision + int(saved.get("options") != desired),
+            configured=False, resources=resources,
+        )
         work = Path(folders["working_path"])
         try:
             if folders["create_working_folder"]:
@@ -489,8 +508,8 @@ def _configure(options):
         _set_progress("configured")
     except DownloadPathError as error:
         # A rejected folder switch must leave the saved subscriptions manageable.
-        state = "idle" if error.code == "library_in_use" else "error"
-        _set_progress(state, str(error), storage_error=True)
+        progress_state = "idle" if error.code == "library_in_use" else "error"
+        _set_progress(progress_state, str(error), storage_error=True)
     except (rss_sources.SourceError, DownloadConfigurationError, companions.CompanionSetupError,
             QBittorrentSetupError, SonarrDiagnosticError) as error:
         _set_progress("error", str(error))
