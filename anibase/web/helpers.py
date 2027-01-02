@@ -58,20 +58,21 @@ from anibase.watch import (
     load_watch_status,
     get_episode_watch_status,
 )
-_DEFAULT_GET_EPISODE_WATCH_STATUS = get_episode_watch_status
 from anibase.ffmpeg import get_media_dependency_diagnostics
 from anibase.metadata import (
     get_cached_metadata_only,
     get_spotlight_metadata,
     get_cached_anilist_info,
 )
+from anibase.integrations.mal import load_mal_auth
+from anibase.integrations.discord import reset_discord_rpc
+from anibase.scanner import is_configured_movie_folder_name
+
+_DEFAULT_GET_EPISODE_WATCH_STATUS = get_episode_watch_status
 _DEFAULT_GET_CACHED_ANILIST_INFO = get_cached_anilist_info
 _BG_META_LOCK = threading.Lock()
 _BG_META_LAST_ATTEMPT = {}
 _BG_META_COOLDOWN_SECONDS = 300.0
-from anibase.integrations.mal import load_mal_auth
-from anibase.integrations.discord import reset_discord_rpc
-from anibase.scanner import is_configured_movie_folder_name
 
 _app = None
 
