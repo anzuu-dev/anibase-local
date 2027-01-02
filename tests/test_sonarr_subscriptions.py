@@ -284,6 +284,8 @@ class SubscriptionFlowTests(unittest.TestCase):
         paused = {"size": 128.0, "sizeleft": 1.0, "status": "paused"}
         self.assertEqual(subscriptions._queue_status(paused, 1),
                          {"episode": 1, "state": "paused", "progress_percent": 99})
+        self.assertEqual(subscriptions._queue_status({**paused, "sizeleft": 0}, 1),
+                         {"episode": 1, "state": "paused"})
         blocked = {"sizeleft": 0, "trackedDownloadState": "importBlocked", "statusMessages": ["private"]}
         self.assertEqual(subscriptions._queue_status(blocked, 1),
                          {"episode": 1, "state": "blocked", "reason": "import_blocked"})
@@ -314,6 +316,8 @@ class SubscriptionFlowTests(unittest.TestCase):
         row = {"status": "failed", "name": "private", "statusMessages": [{"title": "private file name"}]}
         self.assertEqual(subscriptions._queue_status(row, 2),
                          {"state": "blocked", "episode": 2, "reason": "download_failed"})
+        self.assertEqual(subscriptions._queue_status({**row, "status": "downloading", "trackedDownloadStatus": "error"}, 2),
+                         {"state": "blocked", "episode": 2, "reason": "download_warning"})
 
     def test_import_status_after_restart_uses_saved_file_and_link(self):
         folder = self.library / "Show"
@@ -507,6 +511,41 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(subscriptions._import_status(self.call, link, 8, self.library),
                              {"state": "downloading", "episode": 3, "progress_percent": 50})
             self.queue.reverse()
+
+    def test_older_blocked_import_stays_visible_alongside_progress_and_playback(self):
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        link, = subscriptions._read(self.profile)
+        self.episodes.extend([
+            {**self.episodes[3], "id": 13, "episodeNumber": 3, "hasFile": True, "episodeFileId": 5},
+            {**self.episodes[3], "id": 14, "episodeNumber": 4},
+        ])
+        path = Path(link["path"]) / "Season 01" / "Example Show - S01E03.mkv"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"video")
+        self.imported_files = [dict(id=5, seriesId=8, seasonNumber=1, size=5,
+                                    dateAdded="2099-01-01T00:00:00Z",
+                                    relativePath=path.relative_to(link["path"]).as_posix())]
+        blocked_row = {"seriesId": 8, "episodeId": 12, "trackedDownloadState": "importBlocked"}
+        self.queue = [blocked_row, {**blocked_row, "episodeId": 13}]
+        warning = {"state": "blocked", "episode": 2, "reason": "import_blocked"}
+        with patch.object(subscriptions, "_indexed_import_id", return_value="verified"):
+            result = subscriptions._import_status(self.call, link, 8, self.library)
+            available = result.pop("latest_available")
+            self.assertEqual(available["episode"], 3)
+            self.assertEqual(result, warning)
+            # The same episode can have a stalled grab and a working replacement.
+            self.queue.extend([
+                {**blocked_row, "episodeId": 14},
+                {"seriesId": 8, "episodeId": 14, "status": "downloading", "size": 40, "sizeleft": 10},
+            ])
+            for _ in range(2):
+                self.assertEqual(subscriptions._import_status(self.call, link, 8, self.library), {
+                    "state": "downloading", "episode": 4, "progress_percent": 75,
+                    "queue_warning": warning, "latest_available": available,
+                })
+                self.queue.reverse()
+            self.queue = [{**blocked_row, "episodeId": 13}]
+            self.assertEqual(subscriptions._import_status(self.call, link, 8, self.library), available)
 
     def test_legacy_library_mismatch_can_be_restored_or_unsubscribed(self):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
@@ -890,6 +929,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
                     else if (action === 'status') result = {state: 'active', import_status: {
                         state: 'waiting', aired_episode: 8,
                         latest_available: {state: 'available', episode: 7, play_url: '/player/fixture?file_id=verified'},
+                        queue_warning: {state: 'blocked', episode: 6, reason: 'import_blocked'},
                     }};
                     else { active = false; result = {state: 'inactive'}; }
                     return {ok: true, json: async () => ({ok: true, ...result})};
@@ -899,6 +939,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
             expect(page.locator('[data-subscriptions-list] li')).to_have_count(1)
             page.get_by_role("button", name="Check Status for Fixture Show, Season 2").click()
             expect(page.locator('[data-subscription-current-status]')).to_contain_text("Episode 8 aired")
+            expect(page.locator('[data-subscription-current-status]')).to_contain_text("Episode 6 import on hold")
             expect(page.get_by_role("link", name="Play Episode 7")).to_have_attribute("href", "/player/fixture?file_id=verified")
             stop = page.get_by_role("button", name="Unsubscribe from Fixture Show, Season 2")
             stop.click()
@@ -971,7 +1012,8 @@ class SubscriptionBrowserTests(unittest.TestCase):
                     const imports = [
                         undefined,
                         {state: 'waiting', aired_episode: 3, latest_available: latest},
-                        {state: 'indexing', episode: 3, latest_available: latest},
+                        {state: 'indexing', episode: 3, latest_available: latest,
+                            queue_warning: {state: 'blocked', episode: 1, reason: 'import_blocked'}},
                         {state: 'available', episode: 3, play_url: '/episode-3'},
                     ];
                     const imported = imports[Math.min(calls - 1, imports.length - 1)];
@@ -987,6 +1029,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
             expect(play).to_have_attribute("href", "/episode-2")
             page.clock.fast_forward(5000)
             expect(message).to_contain_text("Episode 3 was imported")
+            expect(message).to_contain_text("Episode 1 could not be imported")
             expect(play).to_have_attribute("href", "/episode-2")
             page.clock.fast_forward(8000)
             expect(play).to_have_attribute("href", "/episode-3")

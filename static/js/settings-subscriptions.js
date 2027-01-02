@@ -71,15 +71,17 @@
             };
             return messages[data.feed_issue] || messages.unavailable;
         }
+        const progress = Number.isInteger(imported?.progress_percent) ? ` · ${imported.progress_percent}%` : '';
         switch (imported?.state) {
             case 'available': return `Episode ${imported.episode} is ready to play`;
-            case 'downloading': return `Downloading episode ${imported.episode}` +
-                (Number.isInteger(imported.progress_percent) ? ` · ${imported.progress_percent}%` : '');
+            case 'downloading': return `Downloading episode ${imported.episode}${progress}`;
             case 'importing': return `Importing episode ${imported.episode}`;
             case 'indexing': return `Indexing episode ${imported.episode}`;
-            case 'queued': return imported.reason === 'transfer_waiting' ? 'Waiting for download to resume' : 'Queued';
-            case 'paused': return 'Download paused';
-            case 'blocked': return imported.reason === 'import_blocked' ? 'Import on hold' : 'Download needs attention';
+            case 'queued': return imported.reason === 'transfer_waiting' || imported.progress_percent > 0
+                ? `Episode ${imported.episode} waiting to resume${progress}` : `Episode ${imported.episode} queued`;
+            case 'paused': return `Episode ${imported.episode} paused${progress}`;
+            case 'blocked': return imported.reason === 'import_blocked'
+                ? `Episode ${imported.episode} import on hold` : `Episode ${imported.episode} download needs attention`;
             case 'library_mismatch': return 'Select the original library folder to resume downloads';
             case 'library_unavailable': return 'Reconnect the library folder';
             case 'unavailable': return 'Download status unavailable';
@@ -91,8 +93,11 @@
     }
 
     function renderRowState(row, data) {
-        row.querySelector('[data-subscription-current-status]').textContent = statusLabel(data);
         const imported = data.import_status;
+        const warning = imported?.queue_warning;
+        const issue = warning?.reason === 'import_blocked' ? 'import on hold' : 'download needs attention';
+        row.querySelector('[data-subscription-current-status]').textContent = warning
+            ? `${statusLabel(data)} · Episode ${warning.episode} ${issue}` : statusLabel(data);
         const playable = imported?.state === 'available' ? imported : imported?.latest_available;
         const play = row.querySelector('[data-subscription-play-link]');
         play.hidden = !playable?.play_url;

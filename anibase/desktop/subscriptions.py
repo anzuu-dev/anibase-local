@@ -405,7 +405,7 @@ def _queue_status(row, episode):
     # A torrent waiting for peers can briefly report "warning" while Sonarr
     # still tracks a healthy transfer. Keep polling it, including its progress.
     waiting_for_peers = status == "warning" and tracked == "downloading" and health == "ok"
-    if (status == "failed" or (status == "warning" and not waiting_for_peers)
+    if (status == "failed" or health == "error" or (status == "warning" and not waiting_for_peers)
             or tracked in ("importBlocked", "importFailed")
             or (tracked == "importPending" and health in ("warning", "error"))):
         reason = ("import_blocked" if tracked in ("importBlocked", "importFailed", "importPending")
@@ -413,7 +413,8 @@ def _queue_status(row, episode):
         return {"state": "blocked", "episode": episode, "reason": reason}
     # A magnet awaiting metadata reports both sizes as zero.
     known_size = type(total) in (int, float) and 0 < total < 2**63
-    if type(left) in (int, float) and left == 0 and (known_size or tracked == "importPending"):
+    if (type(left) in (int, float) and left == 0
+            and (tracked == "importPending" or (known_size and status != "paused"))):
         return {"state": "importing", "episode": episode}
     state = status if status in ("paused", "downloading") else "queued"
     result = {"state": state, "episode": episode}
@@ -422,6 +423,30 @@ def _queue_status(row, episode):
     if known_size and type(left) in (int, float) and 0 < left <= total:
         result["progress_percent"] = min(99, int(100 * (total - left) / total))
     return result
+
+
+_QUEUE_STATES = ("blocked", "queued", "paused", "downloading", "importing")
+
+
+def _queue_priority(item):
+    return (_QUEUE_STATES.index(item["state"]), item.get("progress_percent", -1),
+            item.get("reason") == "import_blocked", item.get("reason", ""))
+
+
+def _queue_by_episode(call, series_id, episodes, latest):
+    pending = {}
+    for row in queue_records(call, series_id=series_id):
+        episode = episodes.get(row["episodeId"]) if type(row.get("episodeId")) is int else None
+        if row.get("seriesId") != series_id or not episode:
+            continue
+        number = episode["episodeNumber"]
+        if latest and number <= latest["episode"] and episode.get("hasFile") is True:
+            continue
+        item = _queue_status(row, number)
+        # A failed attempt must not hide a replacement already making progress.
+        if number not in pending or _queue_priority(item) > _queue_priority(pending[number]):
+            pending[number] = item
+    return pending
 
 
 def _indexed_import_id(path, info):
@@ -487,15 +512,14 @@ def _import_status(call, link, series_id, library_path):
     latest = indexing or available
     now = datetime.now(timezone.utc)
     try:
-        pending = []
-        for row in queue_records(call, series_id=series_id):
-            episode = episodes.get(row["episodeId"]) if type(row.get("episodeId")) is int else None
-            if row.get("seriesId") == series_id and episode and (
-                not latest or episode["episodeNumber"] > latest["episode"]
-            ):
-                pending.append(_queue_status(row, episode["episodeNumber"]))
+        pending = _queue_by_episode(call, series_id, episodes, latest)
         if pending:
-            result = max(pending, key=lambda item: item["episode"])
+            number = max(pending)
+            result = indexing if indexing and indexing["episode"] > number else pending[number]
+            blocked = max((n for n, item in pending.items()
+                           if item["state"] == "blocked" and n != result["episode"]), default=None)
+            if blocked is not None:
+                result["queue_warning"] = pending[blocked]
             if available:
                 result["latest_available"] = available
             return result

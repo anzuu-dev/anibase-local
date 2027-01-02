@@ -90,7 +90,7 @@
         const pending = state === 'adding' || state === 'removing';
         if (!pending && state !== 'active') return;
         const stage = lastData?.import_status?.state;
-        const transfer = ['queued', 'downloading', 'importing', 'indexing', 'blocked'].includes(stage);
+        const transfer = ['queued', 'downloading', 'importing', 'indexing', 'blocked', 'paused'].includes(stage);
         const delay = retryDelay || (pending && Date.now() - pendingSince < 30000 ? 2000 : transfer ? 8000 : 20000);
         window.clearTimeout(poll);
         const timer = window.setTimeout(async () => {
@@ -171,6 +171,16 @@
         choice.hidden = true;
         if (state === 'active') {
             const imported = data.import_status;
+            const queuedWarning = imported?.queue_warning;
+            const statusMessage = (text, error = false) => {
+                if (queuedWarning) {
+                    const issue = queuedWarning.reason === 'import_blocked' ? 'could not be imported' : 'needs download attention';
+                    announce(`${text} Episode ${queuedWarning.episode} ${issue}.`, true);
+                } else {
+                    announce(text, error);
+                }
+            };
+            if (queuedWarning) manage.hidden = false;
             const playable = imported?.state === 'available' ? imported : imported?.latest_available;
             if (Number.isInteger(imported?.progress_percent)) {
                 meter.hidden = false;
@@ -189,13 +199,13 @@
                     matching_failed: 'AniBase could not check releases against your Sonarr subscriptions. Sonarr will retry automatically.',
                     unavailable: 'Could not read the release feed. Check your connection or review the release source in Settings.',
                 };
-                announce(messages[data.feed_issue] || messages.unavailable, true);
+                statusMessage(messages[data.feed_issue] || messages.unavailable, true);
             } else if (imported?.state === 'available') {
-                announce(`Episode ${imported.episode} is ready to play.`);
+                statusMessage(`Episode ${imported.episode} is ready to play.`);
             } else if (imported?.state === 'downloading') {
-                announce(`Downloading episode ${imported.episode}…`);
+                statusMessage(`Downloading episode ${imported.episode}…`);
             } else if (imported?.state === 'paused') {
-                announce(`The download for episode ${imported.episode} is paused.`);
+                statusMessage(`The download for episode ${imported.episode} is paused.`);
             } else if (imported?.state === 'blocked') {
                 manage.hidden = false;
                 const recovery = {
@@ -203,15 +213,15 @@
                     download_failed: 'The download failed. Check Automatic Downloads in Settings.',
                     download_warning: 'The download needs attention. Check Automatic Downloads in Settings.',
                 };
-                announce(`Episode ${imported.episode} is on hold. ${recovery[imported.reason] || 'AniBase will check again automatically.'}`, true);
+                statusMessage(`Episode ${imported.episode} is on hold. ${recovery[imported.reason] || 'AniBase will check again automatically.'}`, true);
             } else if (imported?.state === 'queued') {
-                announce(imported.reason === 'transfer_waiting' || imported.progress_percent > 0
+                statusMessage(imported.reason === 'transfer_waiting' || imported.progress_percent > 0
                     ? `Waiting for the download of episode ${imported.episode} to resume. You can close this window.`
                     : `Episode ${imported.episode} is queued.`);
             } else if (imported?.state === 'importing') {
-                announce(`Importing episode ${imported.episode} into your library…`);
+                statusMessage(`Importing episode ${imported.episode} into your library…`);
             } else if (imported?.state === 'indexing') {
-                announce(`Episode ${imported.episode} was imported. Adding it to your library index…`);
+                statusMessage(`Episode ${imported.episode} was imported. Adding it to your library index…`);
             } else if (imported?.state === 'library_mismatch') {
                 manage.hidden = false;
                 announce('This series uses a different library. Select its original folder in Automatic Downloads to resume new episodes.', true);
