@@ -128,6 +128,23 @@ def _file_evidence(root, relative, old):
     return key, signature, digest.hexdigest(), info.st_nlink
 
 
+def matches_indexed_file(root, relative, info, file_key, signature, sample):
+    if file_stat_key(info) != file_key or signature.partition(":")[0] != str(info.st_mtime_ns):
+        return False
+    current_signature = f"{info.st_mtime_ns}:{info.st_ctime_ns}"
+    # On Windows st_ctime may report creation time rather than change time.
+    if os.name != "nt" and signature == current_signature:
+        return True
+    # Hardlink changes can change ctime without changing the video.
+    if not sample:
+        return False
+    try:
+        evidence = _file_evidence(root, relative, None)
+    except OSError:
+        return False
+    return evidence is not None and evidence[:3] == (file_key, current_signature, sample)
+
+
 def _same_path_file(conn, root, relative, evidence, current):
     """Resolve alternate library roots that address the same path on disk."""
     key, signature, sample, _ = evidence

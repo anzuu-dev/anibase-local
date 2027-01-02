@@ -26,7 +26,7 @@ from anibase.integrations.sonarr import (
     queue_records,
     series_api,
 )
-from anibase.library_identity import file_stat_key
+from anibase.library_identity import file_stat_key, matches_indexed_file
 from anibase.scanner import find_anime_path, get_valid_anime_paths
 from anibase.settings import load_settings
 from anibase.utils import app_log, atomic_write_json_file, get_user_data_dir, is_shutdown_requested
@@ -452,15 +452,17 @@ def _queue_by_episode(call, series_id, episodes, latest):
 def _indexed_import_id(path, info):
     target = os.path.normcase(os.fspath(path))
     roots = {os.path.normcase(os.path.realpath(root)) for root in get_valid_anime_paths()}
+    key = file_stat_key(info)
     with db_connection() as conn:
-        for file_id, root, relative, signature in conn.execute("""
-            SELECT id, root, relative_path, signature FROM library_files
+        candidates = conn.execute("""
+            SELECT id, root, relative_path, signature, sample FROM library_files
             WHERE file_key = ? AND available = 1 AND retired = 0
-        """, (file_stat_key(info),)):
-            if (os.path.normcase(root) in roots and signature
-                    and signature.partition(":")[0] == str(info.st_mtime_ns)
-                    and os.path.normcase(os.path.join(root, *relative.split("/"))) == target):
-                return file_id
+        """, (key,)).fetchall()
+    for file_id, root, relative, signature, sample in candidates:
+        if (os.path.normcase(root) in roots and signature
+                and os.path.normcase(os.path.join(root, *relative.split("/"))) == target
+                and matches_indexed_file(root, relative, info, key, signature, sample)):
+            return file_id
     return None
 
 

@@ -110,11 +110,34 @@ class ImportedPlaybackTests(test_data_sync_b3._IsolatedScannerBase):
             self.assertIn(b'data-resume-time="1.5"', client.get(expected_url).data)
             self.assertIn(b'data-resume-time="0"', client.get(f"/player/{anime}/{relative.as_posix()}").data)
             self.assertEqual(subscriptions._read(profile), saved_links)
+            stream_url = f"/stream/{anime}/{relative.as_posix()}?{query}"
+            if os.name != "nt":
+                # Removing the client's copy leaves Sonarr's hardlinked import intact.
+                download = Path(self.root) / "download.mp4"
+                os.link(video, download)
+                download.unlink()
+                self.assertEqual(client.get(stream_url, headers={"Range": "bytes=0-15"}).status_code, 206)
+                self.assertEqual(read_import()["play_url"], expected_url)
+            info = video.stat()
+            with video.open("r+b") as handle:
+                first = handle.read(1)
+                handle.seek(0)
+                handle.write(bytes([first[0] ^ 1]))
+            os.utime(video, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.assertEqual(subscriptions._indexed_import_id(video, video.stat()), None)
+            self.assertEqual(read_import()["state"], "indexing")
+            self.assertEqual(client.get(stream_url, headers={"Range": "bytes=0-15"}).status_code, 404)
+            self.assertEqual(client.post(f"/library/file/{file_id}/progress", headers=headers,
+                                         json={"seconds": 2, "duration": 4}).status_code, 404)
             replacement = video.with_suffix(".part")
             shutil.copyfile(shadow, replacement)
             replacement.replace(video)
             self.assertEqual(client.get(expected_url).status_code, 404)
-            self.assertEqual(client.get(f"/stream/{anime}/{relative.as_posix()}?{query}").status_code, 404)
+            self.assertEqual(client.get(stream_url).status_code, 404)
+            self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+            new_url = read_import()["play_url"]
+            self.assertNotEqual(new_url, expected_url)
+            self.assertIn(b'data-resume-time="0"', client.get(new_url).data)
 
     def test_import_reaches_spotlight_and_player_and_preserves_resume(self):
         base = Path(self.root)

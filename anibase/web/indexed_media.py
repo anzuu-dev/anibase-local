@@ -6,7 +6,7 @@ from flask import abort, request
 
 from anibase import constants, library_folders
 from anibase.db import db_connection
-from anibase.library_identity import file_stat_key
+from anibase.library_identity import matches_indexed_file
 from anibase.scanner import get_valid_anime_paths
 from anibase.utils import normalize_library_path
 
@@ -14,11 +14,12 @@ from anibase.utils import normalize_library_path
 def file_target(file_id):
     with db_connection() as conn:
         row = conn.execute("""
-            SELECT root, relative_path, file_key, signature FROM library_files WHERE id = ? AND available = 1 AND retired = 0
+            SELECT root, relative_path, file_key, signature, sample
+            FROM library_files WHERE id = ? AND available = 1 AND retired = 0
         """, (file_id,)).fetchone()
     if not row:
         abort(404)
-    root, relative, indexed_key, signature = row
+    root, relative, indexed_key, signature, sample = row
     roots = {os.path.normcase(os.path.realpath(path)) for path in get_valid_anime_paths()}
     if os.path.normcase(root) not in roots or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):
         abort(404)
@@ -45,7 +46,7 @@ def file_target(file_id):
             abort(404)
         if indexed_key and signature:
             info = os.lstat(path)
-            if file_stat_key(info) != indexed_key or str(info.st_mtime_ns) != signature.partition(":")[0]:
+            if not matches_indexed_file(root, relative, info, indexed_key, signature, sample):
                 abort(404)
     except OSError:
         abort(404)
