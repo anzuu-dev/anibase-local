@@ -11,7 +11,12 @@ from unittest.mock import patch
 
 from flask import render_template
 
-from anibase.desktop import companions, download_configuration, subscription_matching, subscriptions
+from anibase.desktop import (
+    companions,
+    download_configuration,
+    subscription_matching,
+    subscriptions,
+)
 from anibase.integrations import anime_ids
 from anibase.integrations.sonarr import SonarrDiagnosticError
 from anibase.web import create_app, subscription_detail
@@ -991,7 +996,7 @@ class SubscriptionFlowTests(unittest.TestCase):
     def test_legacy_library_mismatch_can_be_restored_or_unsubscribed(self):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         links = subscriptions._read(self.profile)
-        reference = subscriptions.link_reference(links[0])
+        reference = subscriptions.saved_action_reference(links[0])
         other = self.profile / "Other"
         other.mkdir()
         with patch.object(subscriptions.companions, "profile_path", return_value=self.profile):
@@ -1063,7 +1068,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         previous = {**owner, "tvdb_id": 42002, "series_id": 9, "keys": page["keys"],
                     "path": str(self.library / "Previous Show"), "phase": "inactive"}
         subscriptions._save(self.profile, [owner, previous])
-        old_reference = subscriptions.link_reference(previous)
+        old_reference = subscriptions.saved_action_reference(previous)
 
         self.assertEqual(subscriptions.subscribe(page, choice)["tvdb_id"], 42001)
         self.assertEqual(subscriptions.lookup(page)["saved"]["tvdb_id"], 42001)
@@ -1071,7 +1076,8 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(current_owner, owner)
         self.assertEqual(retired, {**previous, "superseded": True})
         self.assertEqual(replacement["series_id"], owner["series_id"])
-        self.assertEqual(subscriptions.unsubscribe_saved(old_reference)["state"], "inactive")
+        with self.assertRaises(subscriptions.StaleSavedSubscription):
+            subscriptions.unsubscribe_saved(old_reference)
         self.assertEqual(self.monitored(), [12])
         self.assertEqual(self.posts, 1)
 
@@ -1103,10 +1109,111 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(self.monitored(), [12])
             remaining = client.post(route, json={}, headers=headers).json["subscriptions"]
             self.assertEqual([row["detail_url"] for row in remaining], ["/anime/external/42"])
-            self.assertEqual(client.post(stop_url, json=first, headers=headers).json["state"], "inactive")
+            self.assertEqual(client.post(stop_url, json=first, headers=headers).json["error"], "stale_saved_subscription")
             subscriptions.subscribe(source(41), None)
             self.assertEqual(client.post(stop_url, json=first, headers=headers).status_code, 409)
             self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["active", "active"])
+
+    def test_settings_retry_uses_signed_season_and_current_phase(self):
+        subscriptions.subscribe(source(41), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.show["addOptions"] = {"monitor": "none"}
+        self.assertEqual(
+            subscriptions.subscribe(source(42), {"revision": 3, "tvdb_id": 42001, "season": 2})["state"], "adding",
+        )
+        app = create_app()
+        headers = {"X-Action-Token": "host-token"}
+        with patch.object(subscriptions.companions, "profile_path", return_value=self.profile), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}):
+            client = app.test_client()
+            rows = client.post("/api/subscriptions/list", json={}, headers=headers).json["subscriptions"]
+            by_season = {row["season"]: row for row in rows}
+            self.assertEqual(by_season[2]["phase"], "adding")
+            payload = {"subscription": by_season[2]["subscription"]}
+            retry = "/api/subscriptions/subscribe"
+            self.assertEqual(client.post(retry, json=payload).status_code, 403)
+            self.assertEqual(client.post(retry, json=payload, headers=headers,
+                                         environ_overrides={"REMOTE_ADDR": "192.168.0.10"}).status_code, 403)
+            self.assertEqual(client.post(retry, json={**payload, "season": 1}, headers=headers).status_code, 400)
+            self.show["addOptions"] = None
+            result = client.post(retry, json=payload, headers=headers)
+            self.assertEqual(result.status_code, 200, result.json)
+            self.assertEqual((result.json["season"], result.json["phase"]), (2, "active"))
+            renewed = subscription_detail.read_saved_subscription(result.json["subscription"])
+            self.assertEqual(renewed["phase"], "active")
+            self.assertEqual(renewed["keys"], ["anilist:42"])
+            self.assertEqual(self.monitored(), [12, 22])
+            self.assertEqual(self.posts, 1)
+
+            with patch.object(subscriptions, "series_api") as sonarr:
+                for operation in ("subscribe", "unsubscribe"):
+                    stale = client.post(f"/api/subscriptions/{operation}", json=payload, headers=headers)
+                    self.assertEqual((stale.status_code, stale.json["error"]), (409, "stale_saved_subscription"))
+                sonarr.assert_not_called()
+
+            checked = client.post("/api/subscriptions/status", json=payload, headers=headers)
+            self.assertEqual((checked.json["state"], checked.json["phase"]), ("active", "active"))
+
+    def test_settings_status_distinguishes_replaced_link_from_sonarr_failure(self):
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        subscriptions.subscribe(source(), choice)
+        old, = subscriptions._read(self.profile)
+        payload = {"subscription": subscription_detail.sign_saved_subscription(
+            subscriptions.saved_action_reference(old),
+        )}
+        headers = {"X-Action-Token": "host-token"}
+        with patch.object(subscriptions.companions, "profile_path", return_value=self.profile), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}):
+            client = create_app().test_client()
+            status = "/api/subscriptions/status"
+            with patch.object(subscriptions, "series_api", side_effect=SonarrDiagnosticError("sonarr_unreachable")):
+                unavailable = client.post(status, json=payload, headers=headers)
+            self.assertEqual((unavailable.status_code, unavailable.json["error"]), (503, "sonarr_unreachable"))
+
+            subscriptions.unsubscribe(source())
+            subscriptions.subscribe(source(), {**choice, "season": 2})
+            with patch.object(subscriptions, "series_api") as sonarr:
+                for operation in ("status", "subscribe", "unsubscribe"):
+                    stale = client.post(f"/api/subscriptions/{operation}", json=payload, headers=headers)
+                    self.assertEqual((stale.status_code, stale.json["error"]), (409, "stale_saved_subscription"))
+                sonarr.assert_not_called()
+            rows = client.post("/api/subscriptions/list", json={}, headers=headers).json["subscriptions"]
+            self.assertEqual([(row["season"], row["phase"]) for row in rows], [(2, "active")])
+            self.assertEqual(self.monitored(), [22])
+
+    def test_settings_retry_unsubscribe_requires_current_removing_token(self):
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.show["addOptions"] = {"monitor": "none"}
+        headers = {"X-Action-Token": "host-token"}
+        with patch.object(subscriptions.companions, "profile_path", return_value=self.profile), \
+             patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch("anibase.settings.get_action_token", return_value="host-token"), \
+             patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
+             patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}):
+            client = create_app().test_client()
+            (row,) = client.post("/api/subscriptions/list", json={}, headers=headers).json["subscriptions"]
+            old = {"subscription": row["subscription"]}
+            stop = "/api/subscriptions/unsubscribe"
+            first = client.post(stop, json=old, headers=headers)
+            self.assertEqual((first.status_code, first.json["phase"]), (200, "removing"))
+            self.show["addOptions"] = None
+            late = client.post(stop, json=old, headers=headers)
+            self.assertEqual((late.status_code, late.json["error"]), (409, "stale_saved_subscription"))
+            self.assertEqual(self.monitored(), [12])
+            with patch.object(subscriptions, "subscription_read", download_configuration.subscription_read), \
+                 patch.object(download_configuration, "_SUBSCRIPTION_ACTIVE", True):
+                busy = client.post("/api/subscriptions/status", json=old, headers=headers)
+            self.assertEqual((busy.status_code, busy.json["error"]), (409, "subscription_read_busy"))
+            checked = client.post("/api/subscriptions/status", json=old, headers=headers)
+            self.assertEqual(checked.json["phase"], "removing")
+            fresh = {"subscription": checked.json["subscription"]}
+            self.assertEqual(client.post(stop, json=fresh, headers=headers).json["phase"], "inactive")
+            self.assertEqual(self.monitored(), [])
 
     def test_settings_list_is_paginated_and_available_while_paused(self):
         subscriptions._save(self.profile, [

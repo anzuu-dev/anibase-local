@@ -23,7 +23,11 @@ from anibase.web.helpers import (
     require_action_token,
 )
 from anibase.web.subscription_detail import (
-    read_choice, read_detail, read_saved_subscription, sign_choice, sign_saved_subscription,
+    read_choice,
+    read_detail,
+    read_saved_subscription,
+    sign_choice,
+    sign_saved_subscription,
 )
 
 
@@ -60,8 +64,9 @@ def api_subscription_list():
     except subscriptions.SubscriptionError as error:
         return json_error("subscription_storage_error", str(error), 503)
     start, end = (page - 1) * 30, page * 30
-    rows = [{"title": link["title"], "season": link["season"], "state": link["phase"],
-             "subscription": sign_saved_subscription(subscriptions.link_reference(link)),
+    rows = [{"title": link["title"], "tvdb_id": link["tvdb_id"], "season": link["season"],
+             "state": link["phase"], "phase": link["phase"],
+             "subscription": sign_saved_subscription(subscriptions.saved_action_reference(link)),
              "detail_url": _saved_detail_url(link["keys"])} for link in links[start:end]]
     return jsonify(ok=True, subscriptions=rows, next_page=page + 1 if end < len(links) else None,
                    setup_state=configuration_status()["state"])
@@ -200,6 +205,8 @@ def _detail_operation(operation, body):
         return json_error("invalid_detail_choice", "Refresh the anime page or look up the series again.", 400)
     except SubscriptionReadBusy as error:
         return json_error("subscription_read_busy", str(error), 409)
+    except subscriptions.StaleSavedSubscription as error:
+        return json_error("stale_saved_subscription", str(error), 409)
     except (DownloadConfigurationError, DownloadPathError, subscriptions.SubscriptionError) as error:
         return json_error("subscription_conflict", str(error), 409)
     except SonarrDiagnosticError as error:
@@ -219,17 +226,23 @@ def _add_play_url(result):
 
 
 def _saved_operation(operation, body):
-    if "detail" in body or operation not in ("status", "unsubscribe"):
+    if any(key in body for key in ("detail", "choice", "season")) or operation not in ("status", "subscribe", "unsubscribe"):
         raise ValueError("Expected a saved subscription")
     reference = read_saved_subscription(body["subscription"])
+    if not isinstance(reference, dict):
+        raise ValueError("Invalid saved subscription")
     if operation == "unsubscribe":
         result = subscriptions.unsubscribe_saved(reference)
+    elif operation == "subscribe":
+        result = subscriptions.retry_subscribe_saved(reference)
     else:
         setup_state = configuration_status()["state"]
-        if setup_state != "configured":
-            return jsonify(ok=True, state="disabled", setup_state=setup_state)
-        result = subscriptions.saved_status(reference)
+        configured = setup_state == "configured"
+        result = subscriptions.saved_status(reference, check_sonarr=configured)
+        if not configured:
+            result.update(state="disabled", setup_state=setup_state)
         _add_play_url(result)
+    result["subscription"] = sign_saved_subscription(result.pop("saved_reference"))
     return jsonify(ok=True, **result)
 
 

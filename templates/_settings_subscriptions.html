@@ -2,6 +2,7 @@
          data-settings-subscriptions data-action-token="{{ action_token }}"
          data-list-url="{{ url_for('api_subscription_list') }}"
          data-status-url="{{ url_for('api_subscription_status') }}"
+         data-subscribe-url="{{ url_for('api_subscription_subscribe') }}"
          data-unsubscribe-url="{{ url_for('api_subscription_unsubscribe') }}">
     <div class="download-subscriptions-head">
         <h3 id="downloadSubscriptionsHeading">Subscriptions</h3>
@@ -26,6 +27,7 @@
             <div class="download-subscriptions-controls">
                 <a class="settings-ghost-btn" data-subscription-play-link hidden></a>
                 <button type="button" class="settings-ghost-btn" data-subscription-check>Check Status</button>
+                <button type="button" class="settings-ghost-btn" data-subscription-retry hidden>Retry Subscribe</button>
                 <button type="button" class="settings-remove-path-btn" data-subscription-cancel-link>Unsubscribe</button>
             </div>
         </li>

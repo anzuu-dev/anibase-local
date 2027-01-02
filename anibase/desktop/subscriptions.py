@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import threading
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -12,7 +13,11 @@ from uuid import uuid4
 from anibase.constants import VIDEO_EXTENSIONS
 from anibase.db import db_connection
 from anibase.desktop import companions, rss_bridge
-from anibase.desktop.download_configuration import DownloadConfigurationError, subscription_operation, subscription_read
+from anibase.desktop.download_configuration import (
+    DownloadConfigurationError,
+    subscription_operation,
+    subscription_read,
+)
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
 from anibase.desktop.subscription_matching import (
     find_candidates,
@@ -30,7 +35,12 @@ from anibase.integrations.sonarr import (
 from anibase.library_identity import file_stat_key, matches_indexed_file
 from anibase.scanner import find_anime_path, get_valid_anime_paths
 from anibase.settings import load_settings
-from anibase.utils import app_log, atomic_write_json_file, get_user_data_dir, is_shutdown_requested
+from anibase.utils import (
+    app_log,
+    atomic_write_json_file,
+    get_user_data_dir,
+    is_shutdown_requested,
+)
 
 _FILENAME = "subscriptions.json"
 _PHASES = {"adding", "active", "removing", "inactive"}
@@ -39,6 +49,10 @@ pending_changes = threading.Event()
 
 class SubscriptionError(Exception):
     pass
+
+
+class StaleSavedSubscription(SubscriptionError):
+    """The saved subscription or its expected phase changed."""
 
 
 class MonitoringUnconfirmed(SubscriptionError):
@@ -123,16 +137,28 @@ def link_reference(link):
     return {**{name: link[name] for name in ("keys", "tvdb_id", "season")}, "since": link.get("since")}
 
 
+def saved_action_reference(link):
+    return {**link_reference(link), "phase": link["phase"]}
+
+
+def _saved_result(link, result):
+    return {**result, "phase": link["phase"], "saved_reference": saved_action_reference(link)}
+
+
 def saved_links():
     links = _read(companions.profile_path(get_user_data_dir()))
     return sorted((link for link in links if link["phase"] != "inactive"),
                   key=lambda link: (link["title"].casefold(), link["season"], link["tvdb_id"]))
 
 
-def _saved_link(links, reference):
-    matches = [link for link in links if link_reference(link) == reference]
-    if len(matches) != 1:
-        raise SubscriptionError("The saved subscription changed. Refresh the list and try again.")
+def _saved_link(links, reference, *, allowed_phases=None):
+    identity = {key: value for key, value in reference.items() if key != "phase"}
+    matches = [link for link in links if not link.get("superseded") and link_reference(link) == identity]
+    if len(matches) != 1 or (
+        allowed_phases is not None
+        and (matches[0]["phase"] != reference.get("phase") or matches[0]["phase"] not in allowed_phases)
+    ):
+        raise StaleSavedSubscription("The saved subscription changed. Refresh the list and try again.")
     return matches[0]
 
 
@@ -672,11 +698,19 @@ def _import_status(call, link, series_id, library_path):
         indexing["latest_available"] = available
     if latest:
         return latest
-    upcoming = min(((date, row["episodeNumber"]) for row in episodes.values()
-                    if row.get("monitored") is True and not row.get("hasFile")
-                    and (date := _airtime(row)) and date > now), default=None)
-    if upcoming:
-        return {"state": "waiting", "next_episode": upcoming[1], "airs_at": upcoming[0].isoformat()}
+    upcoming = None
+    for row in episodes.values():
+        if row.get("monitored") is not True or row.get("hasFile"):
+            continue
+        date = _airtime(row)
+        if date is None or date <= now:
+            continue
+        candidate = (date, row["episodeNumber"])
+        if upcoming is None or candidate < upcoming:
+            upcoming = candidate
+    if upcoming is not None:
+        date, number = upcoming
+        return {"state": "waiting", "next_episode": number, "airs_at": date.isoformat()}
     return {"state": "waiting"}
 
 
@@ -684,21 +718,28 @@ def status(source, *, include_import=False):
     return _status_for(lambda links: _link_for(links, source), include_import)
 
 
-def saved_status(reference):
-    return _status_for(lambda links: _saved_link(links, reference), True)
+def saved_status(reference, *, check_sonarr=True):
+    return _status_for(lambda links: _saved_link(links, reference), True, saved=True, check_sonarr=check_sonarr)
 
 
-def _status_for(select, include_import):
+def _status_for(select, include_import, *, saved=False, check_sonarr=True):
     profile = companions.profile_path(get_user_data_dir())
     link = select(_read(profile))
-    if not link or link["phase"] != "active":
-        return _show(link) if link else {"state": "idle"}
-    with subscription_read() as (current, config, connection):
-        link = select(_read(current))
-        if not link or link["phase"] != "active":
-            return _show(link) if link else {"state": "idle"}
-        with series_api(*connection) as call:
-            return _read_active_status(call, link, current, config, include_import)
+    if not link:
+        return {"state": "idle"}
+    if check_sonarr and (saved or link["phase"] == "active"):
+        with subscription_read() as (current, config, connection):
+            link = select(_read(current))
+            if not link:
+                return {"state": "idle"}
+            if link["phase"] == "active":
+                with series_api(*connection) as call:
+                    result = _read_active_status(call, link, current, config, include_import)
+            else:
+                result = _show(link)
+    else:
+        result = _show(link)
+    return _saved_result(link, result) if saved else result
 
 
 def _read_active_status(call, link, current, config, include_import):
@@ -744,9 +785,20 @@ def lookup(source, query=""):
 
 
 def subscribe(source, choice):
-    with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
+    return _subscribe(source, choice)
+
+
+def retry_subscribe_saved(reference):
+    return _subscribe(None, None, reference=reference)
+
+
+def _subscribe(source, choice, *, reference=None):
+    with subscription_operation() as (profile, config, connection), ExitStack() as stack:
         links = _read(profile)
-        link = _link_for(links, source)
+        if reference is not None:
+            link = _saved_link(links, reference, allowed_phases={"adding"})
+        else:
+            link = _link_for(links, source)
         if choice is not None and choice["revision"] != config["revision"]:
             raise SubscriptionError("Download settings changed. Look up the series again.")
         if link and link["phase"] == "removing":
@@ -765,6 +817,7 @@ def subscribe(source, choice):
         if any(row is not link and row["tvdb_id"] == tvdb and row["phase"] in ("adding", "removing") for row in links):
             raise SubscriptionError("Finish the pending subscription change for this series first.")
 
+        call = stack.enter_context(series_api(*connection))
         options = config["options"]
         root = Path(inspect_download_paths(load_settings(), options["library_path"], options["working_path"])["library_path"])
         quality = config["resources"].get("quality_profile_id")
@@ -789,8 +842,10 @@ def subscribe(source, choice):
         if not target or season not in seasons(target):
             raise SubscriptionError("Sonarr could not verify the selected series and season.")
 
-        local_path = _series_path(root, source, target, season) if source["local_name"] else None
+        local_path = _series_path(root, source, target, season) if source and source["local_name"] else None
         if link is None:
+            if source is None:
+                raise StaleSavedSubscription("The saved subscription changed. Refresh the list and try again.")
             path = local_path or (Path(owner["path"]) if owner else _series_path(root, source, target, season))
             if owner and path != Path(owner["path"]):
                 raise SubscriptionError("This Sonarr series is already linked to a different local folder.")
@@ -818,7 +873,7 @@ def subscribe(source, choice):
             if link.get("phase") == "active" and series and series.get("monitored") and _season_flags(series).get(season):
                 _owned(series, link)
                 return _show(link)
-            if choice and (source.get("anilist_id") or source.get("mal_id")):
+            if choice and source and (source.get("anilist_id") or source.get("mal_id")):
                 link["aliases"] = [title for title in source["titles"] if title != source.get("local_name")]
             if link.get("phase") == "active":
                 _subscription_cutoff(link)
@@ -866,7 +921,8 @@ def subscribe(source, choice):
             _bind_recovered_series(call, profile, links, link, series, root, quality)
         elif series and owner and owner["series_id"] == series.get("id"):
             _repair_stale_series_references(profile, links, link, series, root)
-        return _reconcile(call, profile, links, link, series)
+        result = _reconcile(call, profile, links, link, series)
+        return _saved_result(link, result) if reference is not None else result
 
 
 def unsubscribe(source):
@@ -874,11 +930,13 @@ def unsubscribe(source):
 
 
 def unsubscribe_saved(reference):
-    return _unsubscribe(lambda links: _saved_link(links, reference))
+    return _unsubscribe(
+        lambda links: _saved_link(links, reference, allowed_phases={"adding", "active", "removing"}), saved=True,
+    )
 
 
-def _unsubscribe(select):
-    with subscription_operation() as (profile, config, connection), series_api(*connection) as call:
+def _unsubscribe(select, *, saved=False):
+    with subscription_operation() as (profile, config, connection), ExitStack() as stack:
         links = _read(profile)
         link = select(links)
         if not link or link["phase"] == "inactive":
@@ -886,6 +944,7 @@ def _unsubscribe(select):
         if any(row is not link and row["tvdb_id"] == link["tvdb_id"] and row["phase"] in ("adding", "removing")
                for row in links):
             raise SubscriptionError("Finish the pending subscription change for this series first.")
+        call = stack.enter_context(series_api(*connection))
         series = _existing(call, link["tvdb_id"])
         if series:
             if link.get("series_recovery_tag"):
@@ -895,4 +954,5 @@ def _unsubscribe(select):
                 _owned(series, link)
         link.update(phase="removing", revision=config["revision"])
         _save(profile, links)
-        return _reconcile(call, profile, links, link, series)
+        result = _reconcile(call, profile, links, link, series)
+        return _saved_result(link, result) if saved else result

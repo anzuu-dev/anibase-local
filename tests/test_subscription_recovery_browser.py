@@ -1,5 +1,6 @@
 import os
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 from flask import render_template
@@ -13,7 +14,9 @@ class SubscriptionRecoveryBrowserTests(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
 
         self.expect = expect
-        playwright = self.enterContext(sync_playwright())
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        playwright = stack.enter_context(sync_playwright())
         launch = {}
         if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
             launch["executable_path"] = executable
@@ -36,6 +39,11 @@ class SubscriptionRecoveryBrowserTests(unittest.TestCase):
             window.phase = 'active';
             window.stalled = null;
             window.statusFails = false;
+            window.statusBusy = false;
+            window.finishUnsubscribeOnStatus = false;
+            window.savedRows = null;
+            window.staleToken = null;
+            window.savedRequests = [];
             // Use the browser test clock for the request deadline.
             AbortSignal.timeout = milliseconds => {
                 const controller = new AbortController();
@@ -45,15 +53,24 @@ class SubscriptionRecoveryBrowserTests(unittest.TestCase):
             window.fetch = async (url, request) => {
                 const action = url.split('/').pop();
                 operations.push(action);
+                const {subscription} = JSON.parse(request.body);
+                if (subscription) savedRequests.push([action, subscription]);
                 if (action === 'status' && statusFails) throw new Error('Connection reset');
+                if (action === 'status' && statusBusy) {
+                    return {ok: false, json: async () => ({ok: false, error: 'subscription_read_busy'})};
+                }
+                if (action === 'status' && finishUnsubscribeOnStatus) window.phase = 'inactive';
                 if (action === stalled) {
                     await new Promise((_, reject) => {
                         request.signal?.addEventListener('abort', () => reject(request.signal.reason), {once: true});
                     });
                 }
+                if (subscription && subscription === staleToken) {
+                    return {ok: false, json: async () => ({ok: false, error: 'stale_saved_subscription'})};
+                }
                 const row = {title: 'Fixture Show', season: 2, state: phase, subscription: 'signed-row'};
                 const data = action === 'list' ? {
-                    setup_state: 'configured', subscriptions: phase === 'inactive' ? [] : [row],
+                    setup_state: 'configured', subscriptions: savedRows ?? (phase === 'inactive' ? [] : [row]),
                 } : action === 'lookup' ? {saved: true} : row;
                 return {ok: true, json: async () => ({ok: true, ...data})};
             };
@@ -144,12 +161,71 @@ class SubscriptionRecoveryBrowserTests(unittest.TestCase):
         self.expect(dialog.get_by_role("button", name="Unsubscribing…")).to_be_disabled()
         self.page.clock.fast_forward(28000)
         self.expect(dialog).to_be_hidden()
-        self.expect(self.page.get_by_role("alert")).to_contain_text("Could not confirm the unsubscribe")
+        self.expect(self.page.get_by_role("alert")).to_contain_text("Could not confirm the change")
         self.expect(stop).to_be_disabled()
-        self.page.evaluate("window.stalled = null; window.phase = 'inactive'")
-        self.page.get_by_role("button", name="Refresh List").click()
+        self.page.evaluate("window.stalled = null; window.phase = 'removing'; window.statusBusy = true")
+        refresh = self.page.get_by_role("button", name="Refresh List")
+        refresh.click()
+        self.expect(refresh).to_be_enabled()
+        self.expect(row.get_by_role("button", name="Retry Unsubscribe", exact=False)).to_be_disabled()
+        self.page.evaluate("window.statusBusy = false; window.finishUnsubscribeOnStatus = true")
+        refresh.click()
         self.expect(row).to_have_count(0)
-        self.assertEqual(self.page.evaluate("operations"), ["unsubscribe", "status", "list"])
+        self.expect(refresh).to_be_enabled()
+        self.assertEqual(self.page.evaluate("operations"), ["unsubscribe", "list", "status", "list", "status", "list"])
+
+    def test_refresh_recovers_from_a_stale_token_without_blocking_other_series(self):
+        self.load_surface(settings=True)
+        self.page.evaluate("""() => {
+            window.savedRows = [
+                {title: 'Fixture Show', tvdb_id: 1, season: 2, state: 'active', phase: 'active', subscription: 'old'},
+                {title: 'Fixture Show', tvdb_id: 2, season: 2, state: 'active', phase: 'active', subscription: 'other'},
+            ];
+        }""")
+        self.page.add_script_tag(path=str(self.script))
+        stops = self.page.get_by_role("button", name="Unsubscribe from Fixture Show, Season 2")
+        old = stops.nth(0)
+        other = stops.nth(1)
+        self.expect(old).to_be_enabled()
+        self.page.evaluate("window.stalled = 'unsubscribe'")
+        old.click()
+        self.page.locator("dialog").get_by_role("button", name="Unsubscribe", exact=True).click()
+        self.page.clock.fast_forward(28000)
+        self.expect(old).to_be_disabled()
+        self.expect(other).to_be_enabled()
+        self.page.evaluate("""() => {
+            window.stalled = null;
+            window.staleToken = 'old';
+            window.savedRows[0] = {...savedRows[0], phase: 'adding', state: 'adding', subscription: 'replacement'};
+        }""")
+        self.page.get_by_role("button", name="Refresh List").click()
+        retry = self.page.get_by_role("button", name="Retry Subscribe for Fixture Show, Season 2")
+        self.expect(retry).to_be_enabled()
+        self.expect(other).to_be_enabled()
+        self.assertEqual(self.page.evaluate("savedRequests"), [["unsubscribe", "old"], ["status", "old"]])
+        retry.click()
+        self.expect(retry).to_be_hidden()
+        self.assertEqual(self.page.evaluate("savedRequests")[-1], ["subscribe", "replacement"])
+
+    def test_pending_rows_offer_only_the_retry_for_their_phase(self):
+        self.load_surface(settings=True)
+        self.page.evaluate("""() => {
+            window.savedRows = [
+                {title: 'Fixture Show', tvdb_id: 1, season: 1, state: 'adding', phase: 'adding', subscription: 'adding-1'},
+                {title: 'Fixture Show', tvdb_id: 1, season: 2, state: 'removing', phase: 'removing', subscription: 'removing-2'},
+            ];
+            window.staleToken = 'removing-2';
+        }""")
+        self.page.add_script_tag(path=str(self.script))
+        self.expect(self.page.get_by_text("Subscription pending · Retry Subscribe to continue")).to_be_visible()
+        self.expect(self.page.get_by_text("Unsubscribe pending · Retry Unsubscribe to continue")).to_be_visible()
+        stop = self.page.get_by_role("button", name="Retry Unsubscribe from Fixture Show, Season 2")
+        self.expect(stop).to_be_enabled()
+        stop.click()
+        self.page.locator("dialog").get_by_role("button", name="Retry Unsubscribe", exact=True).click()
+        self.expect(self.page.get_by_role("alert")).to_contain_text("The subscription changed")
+        self.expect(self.page.get_by_role("button", name="Refresh List")).to_be_enabled()
+        self.assertEqual(self.page.evaluate("savedRequests"), [["unsubscribe", "removing-2"]])
 
     def test_settings_setup_timeout_requires_check_again(self):
         self.page.set_content("""

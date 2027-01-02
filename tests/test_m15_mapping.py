@@ -72,7 +72,8 @@ class BatchAMappingTests(unittest.TestCase):
         self.assertEqual(len(self.releases), 18)
         for release in self.releases:
             match = re.fullmatch(r"\[SubsPlease\] (.+) - (\d+) \(1080p\) .*", release)
-            self.assertIsNotNone(match)
+            if match is None:
+                self.fail(f"Unexpected release format: {release}")
             title, number = match.groups()
             hit = resolve(title, int(number), self.catalog)
             self.assertEqual(hit, expected.pop(title, None), release)

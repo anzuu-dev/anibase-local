@@ -1,14 +1,16 @@
 """Tests for MyAnimeList auto-scrobble, OAuth PKCE authentication, and status updates."""
 import json
-import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import requests
 
 import main
+from anibase import db, metadata, settings
+from anibase.integrations import mal
 
 
 class MalScrobbleTests(unittest.TestCase):
@@ -20,17 +22,19 @@ class MalScrobbleTests(unittest.TestCase):
         self.cache_dir = self.root / "cache"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
-        self.orig_db_path = main.DB_PATH
-        self.orig_auth_file = main.MAL_AUTH_FILE
-        self.orig_scrobble_file = main.MAL_SCROBBLE_CACHE
         self.test_auth_file = str(self.cache_dir / "mal_auth.json")
         self.test_scrobble_file = str(self.cache_dir / "mal_scrobble_cache.json")
-
-        main.DB_PATH = str(self.cache_dir / "library.db")
-        main.init_db()
-        main.MAL_AUTH_FILE = self.test_auth_file
-        main.MAL_SCROBBLE_CACHE = self.test_scrobble_file
-        self.addCleanup(self.restore_globals)
+        # The main proxy forwards these overrides to modules that imported the paths.
+        paths = {
+            "DB_PATH": str(self.cache_dir / "library.db"),
+            "MAL_AUTH_FILE": self.test_auth_file,
+            "MAL_SCROBBLE_CACHE": self.test_scrobble_file,
+        }
+        for name, value in paths.items():
+            override = patch.object(main, name, value)
+            override.start()
+            self.addCleanup(override.stop)
+        db.init_db()
 
         self._cleanup_state()
         self.addCleanup(self._cleanup_state)
@@ -40,23 +44,21 @@ class MalScrobbleTests(unittest.TestCase):
 
     def _cleanup_state(self):
         try:
-            with main.db_connection() as conn:
+            with db.db_connection() as conn:
                 conn.execute("DELETE FROM anime_user_reviews")
                 conn.execute("DELETE FROM mal_pending_scrobbles")
         except Exception:
             pass
-        from anibase.integrations.mal import _MAL_USER_ANIME_STATUS_CACHE, _MAL_USER_ANIME_STATUS_CACHE_LOCK
+        from anibase.integrations.mal import (
+            _MAL_USER_ANIME_STATUS_CACHE,
+            _MAL_USER_ANIME_STATUS_CACHE_LOCK,
+        )
         with _MAL_USER_ANIME_STATUS_CACHE_LOCK:
             _MAL_USER_ANIME_STATUS_CACHE.clear()
 
-    def restore_globals(self):
-        main.DB_PATH = self.orig_db_path
-        main.MAL_AUTH_FILE = self.orig_auth_file
-        main.MAL_SCROBBLE_CACHE = self.orig_scrobble_file
-
     def test_auth_persistence_and_status(self):
-        self.assertFalse(main.is_mal_authenticated())
-        self.assertEqual(main.load_mal_auth(), {})
+        self.assertFalse(mal.is_mal_authenticated())
+        self.assertEqual(mal.load_mal_auth(), {})
 
         auth_data = {
             "access_token": "test_token_123",
@@ -64,10 +66,10 @@ class MalScrobbleTests(unittest.TestCase):
             "expires_at": time.time() + 3600,
             "username": "AnimeFan"
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
-        self.assertTrue(main.is_mal_authenticated())
-        loaded = main.load_mal_auth()
+        self.assertTrue(mal.is_mal_authenticated())
+        loaded = mal.load_mal_auth()
         self.assertEqual(loaded.get("username"), "AnimeFan")
         self.assertEqual(loaded.get("access_token"), "test_token_123")
 
@@ -77,9 +79,9 @@ class MalScrobbleTests(unittest.TestCase):
         self.assertTrue(raw_on_disk.get("encrypted"))
         self.assertNotIn("test_token_123", json.dumps(raw_on_disk))
 
-        main.clear_mal_auth()
-        self.assertFalse(main.is_mal_authenticated())
-        self.assertEqual(main.load_mal_auth(), {})
+        mal.clear_mal_auth()
+        self.assertFalse(mal.is_mal_authenticated())
+        self.assertEqual(mal.load_mal_auth(), {})
 
     def test_legacy_plaintext_auto_migration(self):
         # Tulis data plaintext format lama langsung ke berkas disk
@@ -92,7 +94,7 @@ class MalScrobbleTests(unittest.TestCase):
             json.dump(legacy_data, f)
 
         # load_mal_auth harus berhasil membaca data sekaligus meng-upgrade berkas di disk
-        loaded = main.load_mal_auth()
+        loaded = mal.load_mal_auth()
         self.assertEqual(loaded.get("access_token"), "legacy_token_secret_999")
         self.assertEqual(loaded.get("username"), "LegacyOtaku")
 
@@ -109,8 +111,8 @@ class MalScrobbleTests(unittest.TestCase):
             "expires_at": time.time() + 1800,
             "username": "AnimeFan"
         }
-        main.save_mal_auth(auth_data)
-        self.assertEqual(main.get_valid_mal_token(), "valid_token")
+        mal.save_mal_auth(auth_data)
+        self.assertEqual(mal.get_valid_mal_token(), "valid_token")
 
     def test_get_valid_mal_token_refreshes_when_expired(self):
         auth_data = {
@@ -119,7 +121,7 @@ class MalScrobbleTests(unittest.TestCase):
             "expires_at": time.time() - 100,  # Expired
             "username": "AnimeFan"
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -131,15 +133,15 @@ class MalScrobbleTests(unittest.TestCase):
 
         with patch.object(main, "load_settings", return_value={"mal_client_id": "mal_client_123"}), \
              patch.object(main.requests, "post", return_value=mock_resp) as mock_post:
-            token = main.get_valid_mal_token()
+            token = mal.get_valid_mal_token()
             self.assertEqual(token, "new_refreshed_token")
             mock_post.assert_called_once()
-            loaded = main.load_mal_auth()
+            loaded = mal.load_mal_auth()
             self.assertEqual(loaded.get("access_token"), "new_refreshed_token")
 
     def test_scrobble_disabled_returns_not_enabled(self):
         with patch.object(main, "load_settings", return_value={"mal_scrobble_enabled": False}):
-            res = main.scrobble_episode_to_mal("Sousou no Frieren", "Episode 01.mkv")
+            res = mal.scrobble_episode_to_mal("Sousou no Frieren", "Episode 01.mkv")
             self.assertFalse(res["ok"])
             self.assertEqual(res["reason"], "not_enabled")
 
@@ -150,7 +152,7 @@ class MalScrobbleTests(unittest.TestCase):
             "expires_at": time.time() + 3600,
             "username": "AnimeFan"
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -170,7 +172,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
             # 1. First scrobble must succeed and call MAL API with watching status
-            res = main.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
+            res = mal.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
             self.assertTrue(res["ok"])
             self.assertEqual(res["ep_num"], 5)
             self.assertEqual(res["status"], "watching")
@@ -182,15 +184,15 @@ class MalScrobbleTests(unittest.TestCase):
 
             # 2. Second scrobble for the same episode must be deduplicated
             mock_patch.reset_mock()
-            res2 = main.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
+            res2 = mal.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
             self.assertTrue(res2["ok"])
             self.assertTrue(res2.get("already_scrobbled"))
             mock_patch.assert_not_called()
 
             # 3. Unwatching clears the record
-            main.clear_mal_scrobble_record("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
+            mal.clear_mal_scrobble_record("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
             # Now it can scrobble again
-            res3 = main.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
+            res3 = mal.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 05.mkv")
             self.assertTrue(res3["ok"])
             self.assertFalse(res3.get("already_scrobbled", False))
             mock_patch.assert_called_once()
@@ -200,7 +202,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -211,7 +213,7 @@ class MalScrobbleTests(unittest.TestCase):
         with patch.object(main, "load_settings", return_value=settings), \
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
-            res = main.scrobble_episode_to_mal("Test Anime", "Test Anime - 12.mkv")
+            res = mal.scrobble_episode_to_mal("Test Anime", "Test Anime - 12.mkv")
             self.assertTrue(res["ok"])
             self.assertEqual(res["status"], "completed")
             call_kwargs = mock_patch.call_args
@@ -222,7 +224,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -238,7 +240,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
             # Episode 14 of 24 currently airing anime
-            res = main.scrobble_episode_to_mal("Uchi no Otouto-domo ga Sumimasen", "Episode 14.mkv")
+            res = mal.scrobble_episode_to_mal("Uchi no Otouto-domo ga Sumimasen", "Episode 14.mkv")
             self.assertTrue(res["ok"])
             self.assertEqual(res["status"], "watching")
             self.assertEqual(res["ep_num"], 14)
@@ -251,7 +253,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -268,12 +270,12 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
             # Simulate only having 1 local file on disk
-            with main.db_connection() as conn:
+            with db.db_connection() as conn:
                 conn.execute(
                     "INSERT OR REPLACE INTO anime_library (name, episodes, status) VALUES (?, ?, ?)",
                     ("Doumo Majo", 1, "RELEASING")
                 )
-            res = main.scrobble_episode_to_mal("Doumo Majo", "Episode 01.mkv")
+            res = mal.scrobble_episode_to_mal("Doumo Majo", "Episode 01.mkv")
             self.assertTrue(res["ok"])
             self.assertEqual(res["status"], "watching")
             self.assertEqual(res["ep_num"], 1)
@@ -304,7 +306,7 @@ class MalScrobbleTests(unittest.TestCase):
             client = main.app.test_client()
             resp = client.post(
                 "/api/mal/login",
-                headers={"X-Action-Token": main.get_action_token()},
+                headers={"X-Action-Token": settings.get_action_token()},
                 data={"mal_client_id": "fresh_posted_client_id"},
             )
             self.assertEqual(resp.status_code, 302)
@@ -343,13 +345,13 @@ class MalScrobbleTests(unittest.TestCase):
             self.assertEqual(resp.status_code, 302)
             self.assertIn("mal_connected=1", resp.headers.get("Location", ""))
 
-            auth = main.load_mal_auth()
+            auth = mal.load_mal_auth()
             self.assertEqual(auth.get("access_token"), "new_access_token")
             self.assertEqual(auth.get("username"), "OtakuUser")
             mock_save_settings.assert_called_once()
 
     def test_mal_status_endpoint(self):
-        main.save_mal_auth({"access_token": "tok_1", "username": "Otaku"})
+        mal.save_mal_auth({"access_token": "tok_1", "username": "Otaku"})
         with patch.object(main, "is_setup_complete", return_value=True), \
              patch.object(main, "load_settings", return_value={"mal_scrobble_enabled": True, "mal_client_id": "cid", "mal_scrobble_threshold": 85}):
             client = main.app.test_client()
@@ -363,18 +365,18 @@ class MalScrobbleTests(unittest.TestCase):
             self.assertIn("pending_scrobbles", data)
 
     def test_offline_scrobble_queue_and_flush(self):
-        main.save_mal_auth({"access_token": "valid_token", "username": "OtakuUser", "user_id": 1})
+        mal.save_mal_auth({"access_token": "valid_token", "username": "OtakuUser", "user_id": 1})
         settings = {"mal_scrobble_enabled": True}
 
         # Clear any existing pending items in DB
-        with main.db_connection() as conn:
+        with db.db_connection() as conn:
             conn.execute("DELETE FROM mal_pending_scrobbles")
 
         # 1. Enqueue manually & test get_pending_scrobbles
-        enqueued = main.enqueue_pending_scrobble("Sousou no Frieren", "Sousou no Frieren - 06.mkv", ep_num=6, mal_id=52991)
+        enqueued = mal.enqueue_pending_scrobble("Sousou no Frieren", "Sousou no Frieren - 06.mkv", ep_num=6, mal_id=52991)
         self.assertTrue(enqueued)
 
-        items = main.get_pending_scrobbles()
+        items = mal.get_pending_scrobbles()
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["anime_name"], "Sousou no Frieren")
         self.assertEqual(items[0]["ep_num"], 6)
@@ -387,10 +389,10 @@ class MalScrobbleTests(unittest.TestCase):
              patch("anibase.integrations.mal.get_mal_user_anime_status", return_value=None), \
              patch("anibase.integrations.mal.time.sleep", return_value=None), \
              patch.object(main.requests, "patch", side_effect=requests.RequestException("Connection error")):
-            res = main.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 07.mkv", ep_num=7)
+            res = mal.scrobble_episode_to_mal("Sousou no Frieren", "Sousou no Frieren - 07.mkv", ep_num=7)
             self.assertFalse(res.get("ok"))
 
-        items = main.get_pending_scrobbles()
+        items = mal.get_pending_scrobbles()
         self.assertEqual(len(items), 2)
 
         # 3. Flush pending scrobbles when connection is restored
@@ -403,12 +405,12 @@ class MalScrobbleTests(unittest.TestCase):
              patch("anibase.integrations.mal._fetch_mal_anime_status", return_value={"ok": True, "data": None}), \
              patch("anibase.integrations.mal.time.sleep", return_value=None), \
              patch.object(main.requests, "patch", return_value=mock_resp):
-            flush_res = main.flush_pending_scrobbles()
+            flush_res = mal.flush_pending_scrobbles()
             self.assertEqual(flush_res.get("succeeded"), 2)
             self.assertEqual(flush_res.get("remaining"), 0)
 
         # Confirm queue is now empty
-        items = main.get_pending_scrobbles()
+        items = mal.get_pending_scrobbles()
         self.assertEqual(len(items), 0)
 
     def test_scrobble_rewatch_completed_anime_keeps_completed_and_sets_rewatching(self):
@@ -416,7 +418,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -429,7 +431,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main, "get_mal_user_anime_status", return_value={"status": "completed", "is_rewatching": False}), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
-            res = main.scrobble_episode_to_mal("Arifureta", "Arifureta - 01.mkv", ep_num=1)
+            res = mal.scrobble_episode_to_mal("Arifureta", "Arifureta - 01.mkv", ep_num=1)
             self.assertTrue(res["ok"])
             self.assertEqual(res["status"], "completed")
             self.assertTrue(res["is_rewatching"])
@@ -444,7 +446,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -457,7 +459,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main, "get_mal_user_anime_status", return_value={"status": "completed", "is_rewatching": True}), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
-            res = main.scrobble_episode_to_mal("Arifureta", "Arifureta - 13.mkv", ep_num=13)
+            res = mal.scrobble_episode_to_mal("Arifureta", "Arifureta - 13.mkv", ep_num=13)
             self.assertTrue(res["ok"])
             self.assertEqual(res["status"], "completed")
             self.assertFalse(res["is_rewatching"])
@@ -472,7 +474,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         settings = {"mal_scrobble_enabled": True, "mal_rewatch_mode": "ignore"}
         anilist_info = {"mal_id": 36882, "episodes": 13, "status": "FINISHED"}
@@ -481,7 +483,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main, "get_mal_user_anime_status", return_value={"status": "completed"}), \
              patch.object(main.requests, "patch") as mock_patch:
-            res = main.scrobble_episode_to_mal("Arifureta", "Arifureta - 01.mkv", ep_num=1)
+            res = mal.scrobble_episode_to_mal("Arifureta", "Arifureta - 01.mkv", ep_num=1)
             self.assertTrue(res["ok"])
             self.assertTrue(res.get("already_completed"))
             mock_patch.assert_not_called()
@@ -491,7 +493,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -504,7 +506,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_cached_anilist_info", return_value=anilist_info), \
              patch.object(main, "get_mal_user_anime_status", return_value={"status": "completed"}), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
-            res = main.scrobble_episode_to_mal("Arifureta", "Arifureta - 01.mkv", ep_num=1)
+            res = mal.scrobble_episode_to_mal("Arifureta", "Arifureta - 01.mkv", ep_num=1)
             self.assertTrue(res["ok"])
             self.assertEqual(res["status"], "watching")
             call_kwargs = mock_patch.call_args
@@ -512,7 +514,7 @@ class MalScrobbleTests(unittest.TestCase):
             self.assertEqual(call_kwargs[1]["data"]["num_watched_episodes"], 1)
 
     def test_get_mal_user_anime_status_caching(self):
-        main.save_mal_auth({"access_token": "tok_123", "user_id": 1})
+        mal.save_mal_auth({"access_token": "tok_123", "user_id": 1})
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {
@@ -525,12 +527,16 @@ class MalScrobbleTests(unittest.TestCase):
         }
         with patch.object(main, "get_valid_mal_token", return_value="tok_123"), \
              patch.object(main.requests, "get", return_value=mock_resp) as mock_get:
-            status1 = main.get_mal_user_anime_status(77777, force=True)
+            status1 = mal.get_mal_user_anime_status(77777, force=True)
+            if not isinstance(status1, dict):
+                self.fail(f"Expected a MyAnimeList status, got {status1!r}")
             self.assertEqual(status1.get("status"), "completed")
             self.assertEqual(mock_get.call_count, 1)
 
             # Subsequent call within TTL should return from in-memory cache without calling API
-            status2 = main.get_mal_user_anime_status(77777, force=False)
+            status2 = mal.get_mal_user_anime_status(77777, force=False)
+            if not isinstance(status2, dict):
+                self.fail(f"Expected a cached MyAnimeList status, got {status2!r}")
             self.assertEqual(status2.get("status"), "completed")
             self.assertEqual(mock_get.call_count, 1)
 
@@ -539,7 +545,7 @@ class MalScrobbleTests(unittest.TestCase):
             "access_token": "test_token",
             "expires_at": time.time() + 3600
         }
-        main.save_mal_auth(auth_data)
+        mal.save_mal_auth(auth_data)
 
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -562,7 +568,7 @@ class MalScrobbleTests(unittest.TestCase):
              patch.object(main, "get_season_anilist_info", return_value=season2_meta), \
              patch.object(main, "get_mal_user_anime_status", side_effect=mock_get_status), \
              patch.object(main.requests, "patch", return_value=mock_resp) as mock_patch:
-            res = main.scrobble_episode_to_mal("Arifureta", "Season 2/Episode 01.mkv", ep_num=1)
+            res = mal.scrobble_episode_to_mal("Arifureta", "Season 2/Episode 01.mkv", ep_num=1)
             self.assertTrue(res["ok"])
             self.assertEqual(res["mal_id"], 40507)
             self.assertEqual(res["status"], "watching")
@@ -578,7 +584,7 @@ class MalScrobbleTests(unittest.TestCase):
         # 1. Season folder resolution
         season2_meta = {"mal_id": 40507, "episodes": 12, "title": "Arifureta Season 2"}
         with patch.object(main, "get_season_anilist_info", return_value=season2_meta):
-            res = main.resolve_episode_metadata("Arifureta", "Season 2/Episode 01.mkv")
+            res = metadata.resolve_episode_metadata("Arifureta", "Season 2/Episode 01.mkv")
             self.assertEqual(res["mal_id"], 40507)
             self.assertEqual(res["metadata_name"], "Arifureta Season 2")
             self.assertEqual(res["total_episodes"], 12)
@@ -586,7 +592,7 @@ class MalScrobbleTests(unittest.TestCase):
         # 2. Movie resolution
         movie_meta = {"mal_id": 32281, "episodes": 1, "title": "Kimi no Na wa."}
         with patch.object(main, "get_cached_anilist_info", return_value=movie_meta):
-            res = main.resolve_episode_metadata("Movies", "Kimi no Na wa [1080p].mkv")
+            res = metadata.resolve_episode_metadata("Movies", "Kimi no Na wa [1080p].mkv")
             self.assertEqual(res["mal_id"], 32281)
             self.assertEqual(res["total_episodes"], 1)
 
@@ -637,9 +643,12 @@ class MalScrobbleTests(unittest.TestCase):
         self.assertGreaterEqual(valid_info["expires_in_days"], 19)
 
     def test_recent_scrobbles_log(self):
-        from anibase.integrations.mal import record_mal_scrobble, get_recent_mal_scrobbles
+        from anibase.integrations.mal import (
+            get_recent_mal_scrobbles,
+            record_mal_scrobble,
+        )
 
-        main.save_mal_auth({"access_token": "token", "user_id": 1})
+        mal.save_mal_auth({"access_token": "token", "user_id": 1})
 
         # Pastikan awalnya kosong
         self.assertEqual(get_recent_mal_scrobbles(), [])
@@ -678,7 +687,7 @@ class MalScrobbleTests(unittest.TestCase):
                 "expires_at": time.time() + 86400 * 10,
                 "username": "AnimeLover"
             }
-            main.save_mal_auth(auth_data)
+            mal.save_mal_auth(auth_data)
 
             mock_profile = {
                 "id": 12345,
