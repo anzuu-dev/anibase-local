@@ -280,6 +280,7 @@ let previewStarted = false;
 function resetSeekPreview() {
     previewGeneration += 1;
     clearTimeout(previewTimer);
+    previewTimer = null;
     previewRequest?.abort();
     previewRequest = null;
     previewStarted = false;
@@ -336,18 +337,12 @@ async function loadSeekPreview(generation, attempts = 0) {
     }
 }
 
-function startSeekPreview(delayMs = 0) {
+function startSeekPreview() {
     if (previewStarted) return;
     previewStarted = true;
-    const generation = previewGeneration;
     clearTimeout(previewTimer);
-    if (delayMs > 0) {
-        previewTimer = setTimeout(() => {
-            if (!_seekingActive && !videoElement.paused) loadSeekPreview(generation);
-        }, delayMs);
-    } else {
-        loadSeekPreview(generation);
-    }
+    previewTimer = null;
+    loadSeekPreview(previewGeneration);
 }
 
 function hookSeekPreviewEvents() {
@@ -355,14 +350,18 @@ function hookSeekPreviewEvents() {
     if (!container) return;
     const progressBar = container.querySelector('input[data-plyr="seek"]') || container.querySelector('.plyr__progress');
     if (progressBar) {
-        progressBar.addEventListener('pointerenter', () => startSeekPreview(0), { once: true });
-        progressBar.addEventListener('touchstart',   () => startSeekPreview(0), { once: true, passive: true });
+        progressBar.addEventListener('pointerenter', startSeekPreview);
+        progressBar.addEventListener('touchstart', startSeekPreview, { passive: true });
     }
 }
 player.on('ready', hookSeekPreviewEvents);
-// Fallback ramah-I/O: Hanya muat thumbnail seekbar setelah pemutaran stabil >45 detik tanpa interupsi seek
+// Defer background work during playback. Seek bar interaction starts it immediately.
 player.on('playing', () => {
-    if (!previewStarted) startSeekPreview(45000);
+    if (previewStarted || previewTimer !== null) return;
+    previewTimer = setTimeout(() => {
+        previewTimer = null;
+        if (!_seekingActive && !videoElement.paused) startSeekPreview();
+    }, 45000);
 });
 player.on('play seeked', () => {
     const preview = player.previewThumbnails;

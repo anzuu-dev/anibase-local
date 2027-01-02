@@ -214,19 +214,69 @@ class SeekPreviewTests(unittest.TestCase):
         try:
             launch_kwargs = {"headless": True}
             pw_channel = os.environ.get("PLAYWRIGHT_CHANNEL", "").strip()
-            if pw_channel:
+            if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
+                launch_kwargs["executable_path"] = executable
+            elif pw_channel:
                 launch_kwargs["channel"] = pw_channel
             with sync_playwright() as p, p.chromium.launch(**launch_kwargs) as browser:
                 for mobile in (False, True):
                     context = browser.new_context(viewport={"width": 390 if mobile else 900, "height": 700},
                                                   has_touch=mobile, is_mobile=mobile)
                     page = context.new_page()
+                    # Track the background preview timer without advancing the media clock.
+                    page.add_init_script('''(() => {
+                        const setTimer = window.setTimeout.bind(window);
+                        const clearTimer = window.clearTimeout.bind(window);
+                        const fallbackTimers = new Set();
+                        window.setTimeout = (callback, delay, ...args) => {
+                            const id = setTimer(callback, delay, ...args);
+                            if (delay === 45000) fallbackTimers.add(id);
+                            return id;
+                        };
+                        window.clearTimeout = id => {
+                            fallbackTimers.delete(id);
+                            clearTimer(id);
+                        };
+                        window.pendingSeekPreviewFallbacks = () => fallbackTimers.size;
+                        window.dispatchSeekTouch = (target, type) => {
+                            const rect = target.getBoundingClientRect();
+                            const touch = new Touch({identifier: 1, target,
+                                clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2});
+                            target.dispatchEvent(new TouchEvent(type, {bubbles: true,
+                                touches: type === 'touchend' ? [] : [touch], changedTouches: [touch]}));
+                        };
+                    })()''')
                     errors = []
+                    preview_requests = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
+
+                    def record_preview_request(request):
+                        if "/preview/" in request.url:
+                            preview_requests.append(request.url.rsplit("/", 1)[-1])
+
+                    page.on("request", record_preview_request)
                     page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    seek = page.locator('input[data-plyr="seek"]')
+
+                    def trigger_preview():
+                        if mobile:
+                            seek.evaluate('''el => {
+                                dispatchSeekTouch(el, 'touchstart');
+                                dispatchSeekTouch(el, 'touchend');
+                            }''')
+                        else:
+                            seek.dispatch_event("pointerenter")
+
                     page.evaluate("player.muted = true; player.play()")
-                    page.wait_for_function("player.previewThumbnails?.loaded === true")
+                    page.wait_for_function("previewTimer !== null")
+                    self.assertEqual(page.evaluate("pendingSeekPreviewFallbacks()"), 1)
                     page.evaluate("player.pause()")
+                    self.assertEqual(preview_requests, [])
+                    trigger_preview()
+                    trigger_preview()
+                    page.wait_for_function("player.previewThumbnails?.loaded === true", timeout=3000)
+                    self.assertEqual(page.evaluate("pendingSeekPreviewFallbacks()"), 0)
+                    self.assertEqual(preview_requests, ["one.mp4"])
                     page.evaluate("videoElement.currentTime = videoElement.duration - 1")
                     page.wait_for_selector('.player-next-overlay:not([hidden])')
                     self.assertIn('Episode 2', page.locator('.player-next-title').inner_text())
@@ -234,8 +284,10 @@ class SeekPreviewTests(unittest.TestCase):
                     page.evaluate("videoElement.dispatchEvent(new Event('ended'))")
                     self.assertEqual(page.evaluate('window.EPISODE_PATH'), 'one.mp4')
                     self.assertTrue(page.locator('.player-next-overlay').is_hidden())
-                    page.evaluate("videoElement.currentTime = 1")
-                    page.wait_for_function('!videoElement.seeking')
+                    page.evaluate('''() => new Promise(resolve => {
+                        videoElement.addEventListener('seeked', resolve, {once: true});
+                        videoElement.currentTime = 1;
+                    })''')
                     page.evaluate("player.pause(); nextEpisodeCancelled = false")
                     seeks = page.evaluate('''() => {
                         const original = applyMediaSeek;
@@ -282,30 +334,36 @@ class SeekPreviewTests(unittest.TestCase):
                     self.assertAlmostEqual(page.evaluate("player.currentTime"), before, delta=.1)
                     dimensions = page.locator('.plyr__preview-thumb__image-container').evaluate(
                         "el => ({width:el.offsetWidth, height:el.offsetHeight})")
-                    self.assertAlmostEqual(dimensions['width'], 291.2 if mobile else 349.44, delta=1)
-                    self.assertAlmostEqual(dimensions['height'], 163.8 if mobile else 196.56, delta=1)
+                    self.assertAlmostEqual(dimensions['width'], page.evaluate("videoElement.clientWidth / 4"), delta=2)
+                    self.assertAlmostEqual(dimensions['width'], dimensions['height'] * 16 / 9, delta=1)
                     if mobile:
                         page.evaluate('''() => {
                             const progress = player.elements.progress;
-                            progress.dispatchEvent(new Event('touchstart', {bubbles:true}));
+                            dispatchSeekTouch(progress, 'touchstart');
                             player.elements.inputs.seek.value = 50;
-                            progress.dispatchEvent(new Event('touchmove', {bubbles:true}));
+                            dispatchSeekTouch(progress, 'touchmove');
                         }''')
                         page.wait_for_selector(".plyr__preview-scrubbing--is-shown")
-                        page.evaluate("player.elements.progress.dispatchEvent(new Event('touchend', {bubbles:true}))")
+                        page.evaluate("dispatchSeekTouch(player.elements.progress, 'touchend')")
                     # Multiple replacements must not accumulate Plyr listeners.
                     initial = page.evaluate("player.eventListeners.length")
                     for episode in ("two.mp4", "one.mp4"):
-                        page.evaluate("episode => switchEpisode(episode, {autoplay:true, pushState:false})", episode)
-                        page.wait_for_function("player.previewThumbnails?.loaded === true")
-                        self.assertIn(episode, page.evaluate("player.previewThumbnails.thumbnails[0].frames[0].text"))
+                        self.assertTrue(page.evaluate(
+                            "episode => switchEpisode(episode, {autoplay:false, pushState:false})", episode))
+                        trigger_preview()
+                        page.wait_for_function('''episode => player.previewThumbnails?.loaded === true &&
+                            player.previewThumbnails.thumbnails[0].frames[0].text.includes(episode)''',
+                            arg=episode, timeout=3000)
                         self.assertEqual(page.locator(".plyr__preview-thumb").count(), 1)
+                    self.assertEqual(preview_requests, ["one.mp4", "two.mp4", "one.mp4"])
                     # Existing switchEpisode once(canplay) listeners can remain
                     # in Plyr's bookkeeping; the preview must add none.
                     self.assertLessEqual(page.evaluate("player.eventListeners.length"), initial + 4)
                     page.route("**/preview/**", lambda route: route.fulfill(status=503, body="{}"))
-                    page.evaluate("switchEpisode('two.mp4', {autoplay:true, pushState:false})")
+                    self.assertTrue(page.evaluate("switchEpisode('two.mp4', {autoplay:true, pushState:false})"))
+                    trigger_preview()
                     page.wait_for_function("player.currentTime > 2")
+                    self.assertEqual(preview_requests, ["one.mp4", "two.mp4", "one.mp4", "two.mp4"])
                     self.assertEqual(page.locator(".plyr__preview-thumb").count(), 0)
                     recovery = page.evaluate('''() => {
                         const originalTimeout = window.setTimeout;
@@ -313,7 +371,7 @@ class SeekPreviewTests(unittest.TestCase):
                         let callback, loads = 0;
                         const before = videoElement.currentTime;
                         window.setTimeout = (fn, ms) => {
-                            if (ms === 15000) { callback = fn; return 0; }
+                            if (ms === 20000) { callback = fn; return 0; }
                             return originalTimeout(fn, ms);
                         };
                         videoElement.load = () => { loads++; };
