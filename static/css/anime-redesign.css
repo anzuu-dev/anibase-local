@@ -1332,6 +1332,15 @@ body.anime-detail-body.anime-v2 .episode-filter-empty[hidden] {
     display: none !important;
 }
 
+body.anime-detail-body.anime-v2 .episode-empty-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    margin-top: 10px;
+    flex-wrap: wrap;
+}
+
 body.anime-detail-body.anime-v2 .empty-inline-action {
     display: inline-flex;
     align-items: center;

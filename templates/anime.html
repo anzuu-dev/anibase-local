@@ -66,7 +66,7 @@
     <link rel="expect" href="#v2RenderReady" blocking="render">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/core.css', v='28') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/topbar.css', v='32') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/anime-redesign.css', v='154') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/anime-redesign.css', v='155') }}">
     {% if subscription_detail %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/subscriptions.css', v='5') }}">
     {% endif %}
@@ -869,7 +869,7 @@
         <div class="compact-empty-state episode-empty-state">
             <span aria-hidden="true">!</span>
             <p>No episodes found in this folder.</p>
-            <div style="display: flex; gap: 8px; justify-content: center; align-items: center; margin-top: 10px; flex-wrap: wrap;">
+            <div class="episode-empty-actions">
                 <a href="{{ url_for('settings_page') }}" class="empty-inline-action">Go to Settings</a>
             </div>
         </div>
@@ -1100,7 +1100,7 @@
     data-media-type="{{ 'movie' if is_movie else 'anime' }}"
     data-movie-filename="{{ episodes[0].file|e if is_movie and episodes else '' }}"
 ></script>
-<script src="{{ url_for('static', filename='js/topbar-notifications.js', v='9') }}"></script>
+<script src="{{ url_for('static', filename='js/topbar-notifications.js', v='10') }}"></script>
 <script src="{{ url_for('static', filename='js/episode-thumbnails.js', v='2') }}"></script>
 <script src="{{ url_for('static', filename='js/anime-hero-motion.js', v='29') }}"></script>
 {% include "_spotlight.html" %}
@@ -1112,25 +1112,7 @@
 <script src="{{ url_for('static', filename='js/rss-sources.js', v='5') }}" defer></script>
 <script src="{{ url_for('static', filename='js/subscriptions.js', v='16') }}" defer></script>
 {% endif %}
-<script type="speculationrules">
-{
-  "prefetch": [
-    {
-      "where": {
-        "and": [
-          { "href_matches": "/*" },
-          { "not": { "href_matches": "/player/*" } },
-          { "not": { "href_matches": "/api/*" } },
-          { "not": { "href_matches": "/mal/*" } },
-          { "not": { "href_matches": "/stream/*" } },
-          { "not": { "selector_matches": "[download], [target='_blank']" } }
-        ]
-      },
-      "eagerness": "moderate"
-    }
-  ]
-}
-</script>
+{% include "_speculation_rules.html" %}
 <span id="v2RenderReady" hidden></span>
 </body>
 </html>

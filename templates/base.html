@@ -124,25 +124,7 @@
     <script src="{{ url_for('static', filename='js/spotlight.js', v='9') }}"></script>
     {% include "_global_mini_player.html" %}
     <script src="{{ url_for('static', filename='js/global-mini-player.js', v='6') }}"></script>
-    <script type="speculationrules">
-    {
-      "prefetch": [
-        {
-          "where": {
-            "and": [
-              { "href_matches": "/*" },
-              { "not": { "href_matches": "/player/*" } },
-              { "not": { "href_matches": "/api/*" } },
-              { "not": { "href_matches": "/mal/*" } },
-              { "not": { "href_matches": "/stream/*" } },
-              { "not": { "selector_matches": "[download], [target='_blank']" } }
-            ]
-          },
-          "eagerness": "moderate"
-        }
-      ]
-    }
-    </script>
+    {% include "_speculation_rules.html" %}
     {% block scripts %}{% endblock %}
     <span id="v2RenderReady" hidden></span>
 </body>

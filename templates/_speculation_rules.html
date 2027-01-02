@@ -1,0 +1,19 @@
+<script type="speculationrules">
+{
+  "prefetch": [
+    {
+      "where": {
+        "and": [
+          { "href_matches": "/*" },
+          { "not": { "href_matches": "/player/*" } },
+          { "not": { "href_matches": "/api/*" } },
+          { "not": { "href_matches": "/mal/*" } },
+          { "not": { "href_matches": "/stream/*" } },
+          { "not": { "selector_matches": "[download], [target='_blank']" } }
+        ]
+      },
+      "eagerness": "moderate"
+    }
+  ]
+}
+</script>
