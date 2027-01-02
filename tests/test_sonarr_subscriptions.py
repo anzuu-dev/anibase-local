@@ -429,6 +429,77 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual([link["phase"] for link in subscriptions._read(self.profile)], ["inactive", "active"])
         self.assertEqual(self.monitored(), [22])
 
+    def test_pending_remove_finishes_when_another_season_returns_no_episodes(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        original_call = self.call
+        saved_sibling = subscriptions._read(self.profile)[1]
+        lost_confirmation = False
+
+        def reply(endpoint, **kwargs):
+            nonlocal lost_confirmation
+            if endpoint == "episode" and kwargs["query"]["seasonNumber"] == 2:
+                return []
+            if (endpoint == "series/8" and kwargs.get("method", "GET") == "GET"
+                    and not subscriptions._season_flags(self.show)[1] and not lost_confirmation):
+                lost_confirmation = True
+                raise SonarrDiagnosticError("sonarr_setup_timeout")
+            return original_call(endpoint, **kwargs)
+
+        self.show["addOptions"] = {"monitor": "none"}
+        self.assertEqual(subscriptions.unsubscribe(source(1))["state"], "removing")
+        self.show["addOptions"] = None
+        with patch.object(self, "call", side_effect=reply):
+            subscriptions.resume_pending()
+            self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "removing")
+            self.assertTrue(lost_confirmation)
+            subscriptions.resume_pending()
+        removed, sibling = subscriptions._read(self.profile)
+        self.assertEqual(removed["phase"], "inactive")
+        self.assertEqual(sibling, saved_sibling)
+        self.assertFalse(subscriptions.pending_changes.is_set())
+        self.assertTrue(self.show["monitored"])
+        self.assertEqual(subscriptions._season_flags(self.show), {0: False, 1: False, 2: True})
+        self.assertEqual(self.monitored(), [22])
+        self.assertEqual(subscriptions.unsubscribe(source(2))["state"], "inactive")
+        self.assertEqual(self.monitored(), [])
+
+    def assert_empty_episode_read_leaves_subscription_pending(self, complete_reads):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original_call = self.call
+        episode_reads = 0
+
+        def reply(endpoint, **kwargs):
+            nonlocal episode_reads
+            if endpoint == "episode":
+                episode_reads += 1
+                if episode_reads > complete_reads:
+                    return []
+            return original_call(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=reply):
+            subscriptions.resume_pending()
+        link, = subscriptions._read(self.profile)
+        self.assertEqual(link["phase"], "adding")
+        self.assertTrue(link["monitoring_started"])
+        self.assertFalse(self.show["monitored"])
+        self.assertTrue(subscriptions.pending_changes.is_set())
+
+        subscriptions.resume_pending()
+        self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "active")
+        self.assertTrue(self.show["monitored"])
+        self.assertEqual(self.monitored(), [12])
+        self.assertFalse(subscriptions.pending_changes.is_set())
+
+    def test_empty_episode_read_after_preflight_leaves_subscription_pending(self):
+        self.assert_empty_episode_read_leaves_subscription_pending(complete_reads=1)
+
+    def test_empty_episode_confirmation_leaves_subscription_pending(self):
+        self.assert_empty_episode_read_leaves_subscription_pending(complete_reads=2)
+
     def test_retry_monitoring_keeps_original_cutoff_and_episodes_that_aired(self):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         link, = subscriptions._read(self.profile)

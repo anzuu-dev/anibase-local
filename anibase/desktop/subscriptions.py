@@ -260,9 +260,12 @@ def _future(episode, cutoff):
     return date is not None and date >= cutoff
 
 
-def _set_episodes(call, identifier, season, cutoff):
+def _set_episodes(call, identifier, season, cutoff, expected_ids):
     rows = _episodes(call, identifier, season)
     for _ in range(3):
+        # An empty or partial read cannot confirm episodes seen before the write.
+        if not expected_ids.issubset(row["id"] for row in rows):
+            break
         desired = {row["id"]: cutoff is not None and not row.get("hasFile") and _future(row, cutoff)
                    for row in rows}
         for value in (False, True):
@@ -273,6 +276,7 @@ def _set_episodes(call, identifier, season, cutoff):
         confirmed = {_record_id(row): row.get("monitored") for row in rows}
         if confirmed == desired:
             return
+        expected_ids = set(desired)
     raise MonitoringUnconfirmed("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
 
 
@@ -308,20 +312,26 @@ def _reconcile(call, profile, links, link, series):
                 and row["phase"] == "active"]
     other = {row["season"] for row in siblings}
     prior = {number for number, enabled in _season_flags(series).items() if enabled}
-    selected = other | {season} if adding else other
+    # Unsubscribe keeps the other seasons' current flags. Re-enabling a season
+    # would also enable its old episodes, even if Sonarr cannot list them.
+    selected = other | {season} if adding else other & prior
     if season not in other or prior != selected or bool(series.get("monitored")) != bool(selected):
         if not selected <= set(seasons(series)):
             raise SubscriptionError("This season is no longer listed in Sonarr.")
         cutoffs = {}
         for row in siblings + ([link] if adding else []):
             _owned(series, row)
-            number = row["season"]
-            cutoff = _subscription_cutoff(row)
-            cutoffs[number] = min(cutoffs.get(number, cutoff), cutoff)
-        for number in sorted(selected | {season}):
+            if adding:
+                number = row["season"]
+                cutoff = _subscription_cutoff(row)
+                cutoffs[number] = min(cutoffs.get(number, cutoff), cutoff)
+        affected_seasons = selected if adding else ({season} if season not in other else set())
+        expected_episodes = {}
+        for number in sorted(affected_seasons):
             rows = _episodes(call, identifier, number)
-            if number in selected and not rows:
+            if adding and not rows:
                 return _show(link)
+            expected_episodes[number] = {row["id"] for row in rows}
         # Changing a season flag in Sonarr also changes all its episode flags.
         # Record the in-flight mutation before pausing so it can finish after a
         # restart or a feed change with the same owned series and destination.
@@ -330,8 +340,8 @@ def _reconcile(call, profile, links, link, series):
             _save(profile, links)
         series = _set_series(call, series, False, prior)
         series = _set_series(call, series, False, selected)
-        for number in sorted(selected | {season}):
-            _set_episodes(call, identifier, number, cutoffs.get(number))
+        for number, expected_ids in expected_episodes.items():
+            _set_episodes(call, identifier, number, cutoffs.get(number), expected_ids)
         _set_series(call, series, bool(selected), selected)
     link["phase"] = "active" if adding else "inactive"
     link.pop("monitoring_started", None)
