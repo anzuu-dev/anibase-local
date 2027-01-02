@@ -420,6 +420,78 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual([link["phase"] for link in subscriptions._read(self.profile)], ["inactive", "active"])
         self.assertEqual(self.monitored(), [22])
 
+    def test_retry_monitoring_keeps_original_cutoff_and_episodes_that_aired(self):
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        link, = subscriptions._read(self.profile)
+        link["since"] = "2005-01-01T00:00:00+00:00"
+        subscriptions._save(self.profile, [link])
+        self.episodes[3].update(airDateUtc="2010-01-01T00:00:00Z", monitored=False)
+        self.show["monitored"] = False
+
+        self.assertEqual(subscriptions.subscribe(source(), None)["state"], "active")
+        self.assertEqual(subscriptions._read(self.profile), [link])
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+
+    def test_interrupted_monitoring_recovers_after_rss_revision_change(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                if legacy:
+                    subscriptions.unsubscribe(source(2))
+                else:
+                    subscriptions.subscribe(source(1), {"revision": 3, "tvdb_id": 42001, "season": 1})
+                original_call = self.call
+
+                def interrupted(endpoint, **kwargs):
+                    if endpoint == "episode/monitor":
+                        raise SonarrDiagnosticError("sonarr_setup_timeout")
+                    return original_call(endpoint, **kwargs)
+
+                revision = self.config["revision"]
+                with patch.object(self, "call", side_effect=interrupted), self.assertRaises(SonarrDiagnosticError):
+                    subscriptions.subscribe(source(2), {"revision": revision, "tvdb_id": 42001, "season": 2})
+                self.assertFalse(self.show["monitored"])
+                links = subscriptions._read(self.profile)
+                self.assertTrue(links[1]["monitoring_started"])
+                if legacy:
+                    links[1].pop("monitoring_started")
+                    subscriptions._save(self.profile, links)
+                self.config["revision"] += 1
+                with patch.dict(self.show, qualityProfileId=99):
+                    subscriptions.resume_pending()
+                    self.assertFalse(self.show["monitored"])
+                    self.assertEqual(subscriptions._read(self.profile), links)
+                subscriptions.resume_pending()
+                subscriptions.resume_pending()
+
+                self.assertTrue(self.show["monitored"])
+                self.assertEqual(self.monitored(), [12, 22])
+                settled = subscriptions._read(self.profile)
+                self.assertEqual([row["phase"] for row in settled], ["active", "active"])
+                self.assertNotIn("monitoring_started", settled[1])
+                self.assertEqual(settled[0], links[0])
+                self.assertEqual(self.posts, 1)
+
+    def test_monitoring_worker_retries_an_unconfirmed_write(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original_call = self.call
+
+        def drop_episode_updates(endpoint, **kwargs):
+            if endpoint != "episode/monitor":
+                return original_call(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=drop_episode_updates):
+            subscriptions.resume_pending()
+        self.assertTrue(subscriptions.pending_changes.is_set())
+        self.assertFalse(self.show["monitored"])
+        subscriptions.resume_pending()
+        self.assertEqual(self.monitored(), [12])
+        self.assertTrue(self.show["monitored"])
+        self.assertFalse(subscriptions.pending_changes.is_set())
+
     def test_queue_order_cannot_hide_a_newer_episode(self):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         link = subscriptions._read(self.profile)[0]

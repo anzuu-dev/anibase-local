@@ -40,6 +40,10 @@ class SubscriptionError(Exception):
     pass
 
 
+class MonitoringUnconfirmed(SubscriptionError):
+    """Sonarr has not confirmed the requested change yet."""
+
+
 def _read(profile):
     try:
         document = json.loads((profile / _FILENAME).read_text(encoding="utf-8"))
@@ -118,11 +122,6 @@ def _saved_link(links, reference):
     if len(matches) != 1:
         raise SubscriptionError("The saved subscription changed. Refresh the list and try again.")
     return matches[0]
-
-
-def _other_seasons(links, link):
-    return {row["season"] for row in links if row is not link and row["tvdb_id"] == link["tvdb_id"]
-            and row["phase"] == "active"}
 
 
 def _existing(call, tvdb):
@@ -221,8 +220,9 @@ def _set_series(call, series, monitored, selected):
             "seasons": [{**item, "monitored": flags[item["seasonNumber"]]} for item in series["seasons"]]}
     call(f"series/{identifier}", method="PUT", data=data)
     confirmed = call(f"series/{identifier}")
-    if _season_flags(confirmed) != flags or confirmed.get("monitored") is not monitored:
-        raise SubscriptionError("Sonarr did not confirm the series monitoring settings.")
+    if (_season_flags(confirmed) != flags or confirmed.get("monitored") is not monitored
+            or confirmed.get("monitorNewItems") != "none"):
+        raise MonitoringUnconfirmed("Sonarr did not confirm the series monitoring settings.")
     return confirmed
 
 
@@ -271,7 +271,17 @@ def _set_episodes(call, identifier, season, cutoff):
         confirmed = {_record_id(row): row.get("monitored") for row in rows}
         if confirmed == desired:
             return
-    raise SubscriptionError("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
+    raise MonitoringUnconfirmed("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
+
+
+def _subscription_cutoff(link):
+    try:
+        cutoff = datetime.fromisoformat(link.get("since", ""))
+    except (ValueError, TypeError):
+        raise SubscriptionError("Check the saved subscription start date.") from None
+    if cutoff.tzinfo is None:
+        raise SubscriptionError("Check the saved subscription start date.")
+    return cutoff
 
 
 def _reconcile(call, profile, links, link, series):
@@ -280,6 +290,7 @@ def _reconcile(call, profile, links, link, series):
         if adding:
             return _show(link, "adding")
         link["phase"] = "inactive"
+        link.pop("monitoring_started", None)
         _save(profile, links)
         return _show(link)
     identifier = _owned(series, link)
@@ -291,31 +302,37 @@ def _reconcile(call, profile, links, link, series):
     if series.get("addOptions") is not None:
         return _show(link)
     season = link["season"]
-    other = _other_seasons(links, link)
-    if season not in other or (adding and not (series.get("monitored") and _season_flags(series).get(season))):
-        if adding and season not in seasons(series):
+    siblings = [row for row in links if row is not link and row["tvdb_id"] == link["tvdb_id"]
+                and row["phase"] == "active"]
+    other = {row["season"] for row in siblings}
+    prior = {number for number, enabled in _season_flags(series).items() if enabled}
+    selected = other | {season} if adding else other
+    if season not in other or prior != selected or bool(series.get("monitored")) != bool(selected):
+        if not selected <= set(seasons(series)):
             raise SubscriptionError("This season is no longer listed in Sonarr.")
-        cutoff = None
-        if adding:
-            try:
-                cutoff = datetime.fromisoformat(link.get("since", ""))
-            except (ValueError, TypeError):
-                raise SubscriptionError("Check the saved subscription start date.") from None
-            if cutoff.tzinfo is None:
-                raise SubscriptionError("Check the saved subscription start date.")
-        rows = _episodes(call, identifier, season)
-        if adding and not rows:
-            return _show(link, "adding")
+        cutoffs = {}
+        for row in siblings + ([link] if adding else []):
+            _owned(series, row)
+            number = row["season"]
+            cutoff = _subscription_cutoff(row)
+            cutoffs[number] = min(cutoffs.get(number, cutoff), cutoff)
+        for number in sorted(selected | {season}):
+            rows = _episodes(call, identifier, number)
+            if number in selected and not rows:
+                return _show(link)
         # Changing a season flag in Sonarr also changes all its episode flags.
-        # Keep the series paused until the future-only episode policy is restored.
-        selected = other | {season} if adding else other
-        if series.get("monitored"):
-            prior = {number for number, enabled in _season_flags(series).items() if enabled}
-            series = _set_series(call, series, False, prior)
+        # Record the in-flight mutation before pausing so it can finish after a
+        # restart or a feed change with the same owned series and destination.
+        if not link.get("monitoring_started"):
+            link["monitoring_started"] = True
+            _save(profile, links)
+        series = _set_series(call, series, False, prior)
         series = _set_series(call, series, False, selected)
-        _set_episodes(call, identifier, season, cutoff)
+        for number in sorted(selected | {season}):
+            _set_episodes(call, identifier, number, cutoffs.get(number))
         _set_series(call, series, bool(selected), selected)
     link["phase"] = "active" if adding else "inactive"
+    link.pop("monitoring_started", None)
     _save(profile, links)
     return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
 
@@ -324,7 +341,7 @@ def resume_pending():
     """Finish confirmed changes after the detail dialog closes or the app restarts.
 
     Never add a series from the background. Sonarr must already have returned
-    its local ID and the saved choice must still belong to this configuration.
+    its local ID, and the current library and quality profile must still match.
     """
     try:
         with subscription_operation() as (profile, config, connection):
@@ -332,7 +349,6 @@ def resume_pending():
             pending = [link for link in links if link["phase"] in ("adding", "removing")]
             eligible = [link for link in pending
                         if type(link.get("series_id")) is int and link["series_id"] > 0
-                        and type(link.get("revision")) is int and link["revision"] == config["revision"]
                         and sum(other["tvdb_id"] == link["tvdb_id"] for other in pending) == 1]
             quality = config["resources"].get("quality_profile_id")
             if not eligible or type(quality) is not int or quality <= 0:
@@ -352,14 +368,23 @@ def resume_pending():
                         if (not series or series.get("qualityProfileId") != quality
                                 or series.get("id") != link["series_id"]):
                             continue
+                        # Older profiles did not record the start of mutations.
+                        # A paused series with another active link can be left
+                        # behind by an interrupted write on those profiles.
+                        if (link.get("revision") != config["revision"] and link.get("monitoring_started") is not True
+                                and (series.get("monitored") is not False or not any(
+                                    row is not link and row["tvdb_id"] == link["tvdb_id"]
+                                    and row["phase"] == "active" for row in links
+                                ))):
+                            continue
                         _reconcile(call, profile, links, link, series)
                         if link["phase"] in ("adding", "removing"):
                             retry = True
+                    except (MonitoringUnconfirmed, SonarrDiagnosticError):
+                        retry = True
                     except (SubscriptionError, OSError, ValueError, RuntimeError):
                         # A changed series or invalid folder needs a manual check.
                         continue
-                    except SonarrDiagnosticError:
-                        retry = True
             if not retry:
                 pending_changes.clear()
     except DownloadConfigurationError:
@@ -621,7 +646,14 @@ def subscribe(source, choice):
                 return _show(link)
             if choice and (source.get("anilist_id") or source.get("mal_id")):
                 link["aliases"] = [title for title in source["titles"] if title != source.get("local_name")]
-            link.update(phase="adding", since=datetime.now(timezone.utc).isoformat(), revision=config["revision"])
+            if link.get("phase") == "active":
+                _subscription_cutoff(link)
+            else:
+                link["since"] = datetime.now(timezone.utc).isoformat()
+            link.update(phase="adding", revision=config["revision"])
+            _save(profile, links)
+        elif link.get("revision") != config["revision"]:
+            link["revision"] = config["revision"]
             _save(profile, links)
 
         if not series:
