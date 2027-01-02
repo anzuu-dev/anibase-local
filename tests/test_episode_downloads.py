@@ -202,6 +202,20 @@ class ExplicitDownloadTests(test_subscription_episodes.EpisodePreviewFixture):
         self.assertEqual(self.status(idempotency_key="gone")["episodes"][0]["reason"], "search_unsupported")
         self.assertEqual(self.grabs, [])
 
+    def test_replacing_the_saved_series_rejects_previous_episode_selection(self):
+        body = self.selection()
+        subscriptions._save(self.profile, [{**self.link, "tvdb_id": self.tvdb + 1, "series_id": 9}])
+        self.assertEqual(self.submit(body, "replaced-series").status_code, 409)
+        self.assertEqual(episode_download_store.pending(self.profile), [])
+
+    def test_archive_selection_includes_the_gap_but_excludes_an_unaired_episode(self):
+        (self.season_folder / "Example Show - S01E06.mkv").unlink()
+        self.sonarr_rows[5]["hasFile"] = False
+        self.sonarr_rows[11]["airDateUtc"] = self.future
+        result = self.read(self.save_active())
+        self.assertEqual([row["number"] for row in result["episodes"] if row["selectable"]], [6, 11])
+        self.assertEqual(result["episodes"][11]["state"], "unaired")
+
     def test_status_fences_delayed_submission_after_timeout(self):
         body = self.selection()
         response = self.status(idempotency_key="delayed")
@@ -365,6 +379,26 @@ class ExplicitDownloadTests(test_subscription_episodes.EpisodePreviewFixture):
         self.assertTrue(result["episodes"][1]["selectable"])
         self.assertEqual(result["episodes"][2]["reason"], "search_unavailable")
         self.assertEqual(result["episodes"][3]["reason"], "source_not_checked")
+
+    def test_rss_episode_found_on_later_page_can_be_retried(self):
+        saved = self.save_active()
+        self.configure_rss_fixture()
+        with patch.object(episode_sources, "search", side_effect=lambda *args: self.source if args[-1] == 12 else set()):
+            first = self.read(saved)
+            later = self.read({**saved, "source_cursor": first["source_cursor"]})
+            episode_id = later["episodes"][11]["episode_id"]
+            body = {"context": later["context"], "episode_ids": [episode_id]}
+            self.assertEqual(self.submit(body, "late-page").status_code, 202)
+            with patch.object(episode_sources, "search", side_effect=episode_sources.SourceUnavailable):
+                episode_downloads.run_pending()
+            failed = self.status(idempotency_key="late-page")["episodes"][0]
+            self.assertEqual((failed["reason"], failed["retryable"]), ("search_unavailable", True))
+            self.assertEqual(self.grabs, [])
+            self.assertEqual(self.submit({**body, "context": first["context"]}, "first-page", route="/retry").status_code, 409)
+            self.assertEqual(self.submit(body, "retry-late-page", route="/retry").status_code, 202)
+            episode_downloads.run_pending()
+            episode_downloads.run_pending()
+            self.assertEqual(self.grabs, [{"guid": "test-12", "indexerId": 9}])
 
     def test_rss_expired_cursor_rechecks_coverage_and_rejects_tampering(self):
         saved = self.save_active()

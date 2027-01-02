@@ -428,6 +428,7 @@ class DownloadSetupTests(unittest.TestCase):
         app.config.update(TESTING=True)
         client = app.test_client()
         with patch("anibase.web.helpers.is_setup_complete", return_value=True), \
+             patch.object(configuration, "get_user_data_dir", return_value=str(self.base)), \
              patch("anibase.web.helpers.load_settings", return_value=self.settings), \
              patch("anibase.settings.get_action_token", return_value="local-token"), \
              patch("anibase.web.api.subscription_routes.companion_bundle", return_value=self.base), \

@@ -250,3 +250,29 @@ class EpisodeDialogBrowserTests(unittest.TestCase):
                 self.assertEqual(page.evaluate("requests.find(r => r.action === 'episode-downloads/retry').body.episode_ids"),
                                  [EPISODE_12])
                 self.assertEqual(page.evaluate("requests.filter(r => r.action === 'episode-downloads').length"), 1)
+
+    def test_retry_uses_the_preview_that_found_the_episode_on_a_later_rss_page(self):
+        page = self.open_dialog(mode="active", source="rss_window")
+        first = json.loads(json.dumps(RSS))
+        first.update(context="first-page-context", source_status="partial", source_cursor="signed-cursor")
+        first["episodes"][1]["reason"] = "source_not_checked"
+        page.evaluate("data => { window.previewOverride = data; }", first)
+        page.get_by_role("button", name="Check Status", exact=True).click()
+        self.expect(page.get_by_text("Source Not Checked", exact=True)).to_be_visible()
+
+        later = {**first, "context": "later-page-context", "source_status": "checked"}
+        del later["source_cursor"]
+        later["episodes"] = [first["episodes"][0], {
+            "episode_id": EPISODE_12, "number": 12, "state": "missing", "selectable": True,
+        }]
+        page.evaluate("data => { window.previewOverride = data; }", later)
+        page.get_by_role("button", name="Check More Episodes").click()
+        page.get_by_role("checkbox", name="Episode 12").check()
+        page.get_by_role("button", name="Download Selected (1)").click()
+        page.evaluate("window.advance = true; window.previewOverride = null;")
+        page.get_by_role("button", name="Check Status", exact=True).click()
+        page.get_by_role("button", name="Retry Episode 12").click()
+        self.expect(page.get_by_text("Searching", exact=True)).to_be_visible()
+        self.assertEqual(page.evaluate("requests.find(r => r.action === 'episode-downloads/retry').body"),
+                         {"context": "later-page-context", "episode_ids": [EPISODE_12]})
+        self.assertEqual(page.evaluate("requests.filter(r => r.action === 'episodes').length"), 3)

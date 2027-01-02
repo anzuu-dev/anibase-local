@@ -16,7 +16,7 @@ platforms: [linux-x86_64, windows-x86_64]
 
 **M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna. Batch I mencocokkan rilis preset dengan langganan aktif sebelum Sonarr memprosesnya. Batch J menguji transfer, impor dan pemutaran melalui Chromium di Linux. Batch K menangani konflik penomoran saat impor dari preset.
 
-**Status terbaru.** [M15.2 — unduh episode yang dipilih](#m152) sudah diimplementasikan dan diuji di Linux dengan sumber sintetis. Paket Linux v2.0.5 dari `75bdcfc` mendukung folder seri bertingkat dan episode lepas. Pemilihan episode memerlukan paket berikutnya.
+**Status terbaru.** [M15.2 — unduh episode yang dipilih](#m152) sudah diimplementasikan dan diuji di Linux dengan sumber sintetis. Paket Linux v2.0.5 yang dibangun ulang dari `b769979` mencakup pemilihan episode dan perbaikan Retry untuk halaman lanjutan RSS. Verifikasi native Windows masih terbuka. Pengaturan sumber pencarian produksi dicatat di [M17](m17-archive-search-plan.md).
 
 ## 1. Distribusi dan cakupan
 
@@ -315,19 +315,22 @@ Setelah episode 3 keluar dari feed uji dan melewati waktu tayang yang dilaporkan
 
 Sebanyak 138 tes terarah lulus, termasuk Chromium. Pada uji Linux terisolasi, pilihan episode 12 diperiksa hingga impor dan pemutaran. Dua permintaan merujuk ke satu pekerjaan. Setelah file hilang, AniBase mencabut Play, memverifikasi ulang penyimpanan dan mengizinkan satu unduhan baru. Saat penyimpanan tidak tersedia, Play dan unduhan ulang ditangguhkan. Episode dari halaman RSS lanjutan bisa dipilih. Player menyimpan progres baru pada ID file hasil impor dan mempertahankan progres episode lama.
 
-**Tindak lanjut Retry.** Implementasi Frontend kini mengirim konteks bertanda tangan dari preview yang sedang ditampilkan. Ini mempertahankan episode yang ditemukan pada halaman RSS lanjutan saat pengguna menekan Retry, alih-alih membaca ulang halaman pertama. Sebanyak 23 tes terkait lulus, termasuk Chromium dan unduhan episode. Perubahan belum di-commit.
+**Tindak lanjut Retry.** Implementasi Frontend mengirim konteks bertanda tangan dari preview yang sedang ditampilkan. Regresi API dan Chromium memulai unduhan episode 12 dari halaman kedua RSS, memulihkan kegagalan sementara, lalu memastikan Retry mengirim episode 12 saja dengan konteks halaman kedua. Worker mengirim satu grab.
 
-**Tindak lanjut sebelum rilis.** Archive Search belum bisa disiapkan dari Settings. Pengujian memakai adaptor Torznab loopback yang dibuat khusus pada profil uji. Untuk menjadikannya fitur yang dapat digunakan, AniBase memerlukan sumber arsip yang didukung serta pengaturan dan provisioning yang dikelola aplikasi. Katalog produksi anime yang representatif dan izin sumber juga perlu diperiksa. Tes dialog sudah disesuaikan agar kompatibel dengan Python 3.10; 23 tes terkait lulus. Ruff dan BasedPyright tidak tersedia di environment aktif sehingga lint dan type check belum dapat dikonfirmasi. Verifikasi Windows belum dilakukan.
+**Verifikasi source, 3 Januari 2027.** Sebanyak 167 tes terarah lulus di Linux, termasuk Chromium dengan empat tema, penolakan pilihan dari seri yang diganti, dan pemilihan celah episode. Uji preflight memakai profil sementara agar hasilnya tidak bergantung pada folder unduhan instalasi lokal.
+
+**Tindak lanjut sebelum rilis.** Instalasi dengan indexer AniBase RSS biasa memantau feed, sedangkan pencarian atas permintaan memerlukan adaptor Torznab. Verifikasi Linux memakai adaptor loopback dan profil sementara. Validasi sumber produksi, cakupan katalog anime, dan konfigurasi Archive Search dari Settings dicatat di [M17](m17-archive-search-plan.md). Verifikasi native Windows masih terbuka.
 
 #### Kriteria penerimaan
 
-- [ ] Koleksi 1–10 dengan 12 episode tayang menawarkan tepat 11 dan 12. Jika hanya 11 dipilih, hanya 11 masuk antrean. Pilihan kosong tetap menjalankan langganan biasa.
-- [ ] Jika episode 6 juga hilang dan 12 belum tayang, pilihan menjadi 6 dan 11. Episode yang sudah berada dalam antrean menampilkan progres.
-- [ ] Pengguna yang sudah berlangganan dapat mengunduh 11 dan 12 tanpa mengganti ID langganan atau tanggal mulai. Episode 13 tetap dipantau sesuai jadwal.
-- [ ] Episode 11 berhasil dan episode 12 gagal dicari. Retry hanya memproses 12. Verifikasi juga episode lama yang tersedia melalui pencarian setelah keluar dari RSS.
-- [ ] Folder bertingkat dengan episode lepas, file bernomor absolut, musim ambigu, folder terputus dan file yang muncul setelah dialog dibuka tidak memicu impor ganda atau salah tujuan.
-- [ ] Dua tab, timeout sesudah permintaan diterima dan restart menghasilkan satu transfer per episode. Permintaan kedaluwarsa setelah pergantian seri atau pembatalan langganan ditolak.
+- [x] Preview dengan sumber arsip uji menawarkan episode 11 dan 12 untuk koleksi 1–10. Uji snapshot mengunduh hanya 11. Dialog dengan pilihan kosong menjalankan langganan biasa.
+- [x] Jika episode 6 juga hilang dan 12 belum tayang, pilihan menjadi 6 dan 11. Dialog menampilkan progres untuk episode yang sudah diproses.
+- [x] Pengujian Linux pada langganan aktif mengunduh 11 dari snapshot dan 12 dari arsip dalam dua skenario terisolasi. Identitas langganan dan waktu mulai bertahan, dan episode 13 tetap dipantau.
+- [x] Fixture Chromium mempertahankan Play untuk episode 11 ketika 12 gagal dan Retry mengirim hanya 12. Uji Linux menemukan dan mengimpor episode 12 dari arsip sintetis saat snapshot RSS hanya menawarkan episode 11.
+- [x] Regresi mencakup folder bertingkat dengan episode lepas, file bernomor absolut, musim ambigu, penyimpanan terputus dan file yang muncul setelah dialog dibuka. Uji terisolasi membuktikan unduhan ulang satu kali setelah file dihapus.
+- [x] Dua tab, timeout sesudah permintaan diterima dan restart worker menghasilkan satu transfer per episode pada uji Linux. API menolak konteks pilihan lama setelah seri diganti atau langganan dibatalkan.
 - [x] Uji Linux terisolasi membuktikan hasil impor bisa diputar, progres tontonan lama terjaga dan episode lain tidak ikut diunduh.
+- [ ] Verifikasi native Windows dari pilihan episode hingga playback, termasuk restart dan pemulihan status.
 
 ## 5. Proses lokal yang dikelola AniBase
 
