@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from flask import render_template
 
-from anibase.desktop import download_configuration, subscription_matching, subscriptions
+from anibase.desktop import companions, download_configuration, subscription_matching, subscriptions
 from anibase.integrations import anime_ids
 from anibase.integrations.sonarr import SonarrDiagnosticError
 from anibase.web import create_app, subscription_detail
@@ -500,6 +500,101 @@ class SubscriptionFlowTests(unittest.TestCase):
     def test_empty_episode_confirmation_leaves_subscription_pending(self):
         self.assert_empty_episode_read_leaves_subscription_pending(complete_reads=2)
 
+    def test_repeated_partial_episode_reads_stay_pending_across_restart(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original_call = self.call
+        episode_views = iter(({11, 12}, {12}))
+        visible = {12}
+
+        def reply(endpoint, **kwargs):
+            result = original_call(endpoint, **kwargs)
+            if endpoint == "episode":
+                ids = next(episode_views, visible)
+                return [row for row in result if row["id"] in ids]
+            return result
+
+        def assert_pending():
+            link, = subscriptions._read(self.profile)
+            self.assertEqual(link["phase"], "adding")
+            self.assertEqual(link["series_id"], 8)
+            self.assertFalse(self.show["monitored"])
+            self.assertTrue(subscriptions.pending_changes.is_set())
+            self.assertEqual(self.posts, 1)
+
+        def run_pending_job(group, key, limit, job):
+            if group == "subscriptions":
+                job()
+
+        with patch.object(self, "call", side_effect=reply):
+            subscriptions.resume_pending()
+            assert_pending()
+            self.assertEqual(subscriptions._read(self.profile)[0]["monitoring_episode_ids"], {"1": [11, 12]})
+            with patch.object(subscriptions, "pending_changes", Event()), \
+                 patch.object(companions, "_STOP", spec=Event) as stop, \
+                 patch.object(companions, "start", return_value=True), \
+                 patch("anibase.background.start_background_job", side_effect=run_pending_job) as start_job:
+                stop.wait.side_effect = [False, True]
+                stop.is_set.return_value = False
+                companions._monitor()
+                self.assertIn("subscriptions", [call.args[0] for call in start_job.call_args_list])
+                assert_pending()
+                subscriptions.resume_pending()
+                assert_pending()
+                visible = set()
+                subscriptions.resume_pending()
+                assert_pending()
+                visible = {11, 12}
+                subscriptions.resume_pending()
+                self.assertFalse(subscriptions.pending_changes.is_set())
+
+        link, = subscriptions._read(self.profile)
+        self.assertEqual(link["phase"], "active")
+        self.assertEqual(link["series_id"], 8)
+        self.assertNotIn("monitoring_episode_ids", link)
+        self.assertTrue(self.show["monitored"])
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+
+    def test_retry_keeps_episode_first_seen_in_monitoring_confirmation(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original_call = self.call
+        episode_reads = 0
+        hide_new_episode = False
+
+        def reply(endpoint, **kwargs):
+            nonlocal episode_reads
+            if endpoint == "episode":
+                episode_reads += 1
+                if episode_reads == 3:
+                    self.episodes.append(dict(self.episodes[2], id=13, episodeNumber=3, monitored=True))
+                rows = original_call(endpoint, **kwargs)
+                return [row for row in rows if row["id"] != 13] if hide_new_episode else rows
+            if endpoint == "episode/monitor" and 13 in kwargs["data"]["episodeIds"] and episode_reads == 3:
+                raise SonarrDiagnosticError("sonarr_setup_timeout")
+            return original_call(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=reply):
+            subscriptions.resume_pending()
+            link, = subscriptions._read(self.profile)
+            self.assertEqual(link["phase"], "adding")
+            self.assertEqual(link["monitoring_episode_ids"], {"1": [11, 12, 13]})
+            hide_new_episode = True
+            subscriptions.resume_pending()
+            self.assertEqual(subscriptions._read(self.profile)[0], link)
+            self.assertFalse(self.show["monitored"])
+            hide_new_episode = False
+            subscriptions.resume_pending()
+
+        self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "active")
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+
     def test_retry_monitoring_keeps_original_cutoff_and_episodes_that_aired(self):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         link, = subscriptions._read(self.profile)
@@ -535,6 +630,7 @@ class SubscriptionFlowTests(unittest.TestCase):
                 self.assertTrue(links[1]["monitoring_started"])
                 if legacy:
                     links[1].pop("monitoring_started")
+                    links[1].pop("monitoring_episode_ids")
                     subscriptions._save(self.profile, links)
                 self.config["revision"] += 1
                 with patch.dict(self.show, qualityProfileId=99):

@@ -44,6 +44,13 @@ class MonitoringUnconfirmed(SubscriptionError):
     """Sonarr has not confirmed the requested change yet."""
 
 
+def _valid_monitoring_episode_ids(value):
+    return isinstance(value, dict) and all(
+        isinstance(ids, list) and all(type(episode_id) is int and episode_id > 0 for episode_id in ids)
+        for ids in value.values()
+    )
+
+
 def _read(profile):
     try:
         document = json.loads((profile / _FILENAME).read_text(encoding="utf-8"))
@@ -53,7 +60,9 @@ def _read(profile):
                 isinstance(row, dict) and row.get("phase") in _PHASES and isinstance(row.get("keys"), list)
                 and all(isinstance(key, str) for key in row["keys"])
                 and isinstance(row.get("path"), str) and isinstance(row.get("title"), str)
-                and type(row.get("tvdb_id")) is int and type(row.get("season")) is int for row in links
+                and type(row.get("tvdb_id")) is int and type(row.get("season")) is int
+                and _valid_monitoring_episode_ids(row.get("monitoring_episode_ids", {}))
+                for row in links
             ):
                 return links
     except FileNotFoundError:
@@ -260,23 +269,19 @@ def _future(episode, cutoff):
     return date is not None and date >= cutoff
 
 
-def _set_episodes(call, identifier, season, cutoff, expected_ids):
-    rows = _episodes(call, identifier, season)
+def _set_episodes(call, cutoff, read_episodes):
+    rows = read_episodes()
     for _ in range(3):
-        # An empty or partial read cannot confirm episodes seen before the write.
-        if not expected_ids.issubset(row["id"] for row in rows):
-            break
         desired = {row["id"]: cutoff is not None and not row.get("hasFile") and _future(row, cutoff)
                    for row in rows}
         for value in (False, True):
             ids = [row["id"] for row in rows if desired[row["id"]] is value and row.get("monitored") is not value]
             for start in range(0, len(ids), 200):
                 call("episode/monitor", method="PUT", data={"episodeIds": ids[start:start + 200], "monitored": value})
-        rows = _episodes(call, identifier, season)
+        rows = read_episodes()
         confirmed = {_record_id(row): row.get("monitored") for row in rows}
         if confirmed == desired:
             return
-        expected_ids = set(desired)
     raise MonitoringUnconfirmed("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
 
 
@@ -297,6 +302,7 @@ def _reconcile(call, profile, links, link, series):
             return _show(link, "adding")
         link["phase"] = "inactive"
         link.pop("monitoring_started", None)
+        link.pop("monitoring_episode_ids", None)
         _save(profile, links)
         return _show(link)
     identifier = _owned(series, link)
@@ -315,7 +321,8 @@ def _reconcile(call, profile, links, link, series):
     # Unsubscribe keeps the other seasons' current flags. Re-enabling a season
     # would also enable its old episodes, even if Sonarr cannot list them.
     selected = other | {season} if adding else other & prior
-    if season not in other or prior != selected or bool(series.get("monitored")) != bool(selected):
+    if (season not in other or prior != selected or bool(series.get("monitored")) != bool(selected)
+            or link.get("monitoring_started")):
         if not selected <= set(seasons(series)):
             raise SubscriptionError("This season is no longer listed in Sonarr.")
         cutoffs = {}
@@ -326,12 +333,30 @@ def _reconcile(call, profile, links, link, series):
                 cutoff = _subscription_cutoff(row)
                 cutoffs[number] = min(cutoffs.get(number, cutoff), cutoff)
         affected_seasons = selected if adding else ({season} if season not in other else set())
-        expected_episodes = {}
-        for number in sorted(affected_seasons):
+
+        def read_episodes(number):
             rows = _episodes(call, identifier, number)
-            if adding and not rows:
-                return _show(link)
-            expected_episodes[number] = {row["id"] for row in rows}
+            seen = {row["id"] for row in rows}
+            saved_ids = link.get("monitoring_episode_ids", {})
+            known = set(saved_ids.get(str(number), ()))
+            # Keep the union on disk before any monitoring write. Retry and
+            # restart may both see a partial list, including newly added IDs.
+            if seen - known:
+                link["monitoring_episode_ids"] = {**saved_ids, str(number): sorted(known | seen)}
+                _save(profile, links)
+            if not known <= seen:
+                raise MonitoringUnconfirmed("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
+            return rows
+
+        affected_seasons = sorted(affected_seasons)
+        try:
+            for number in affected_seasons:
+                if not read_episodes(number) and adding:
+                    return _show(link)
+        except MonitoringUnconfirmed:
+            if link.get("monitoring_started") and series.get("monitored"):
+                _set_series(call, series, False, prior)
+            return _show(link)
         # Changing a season flag in Sonarr also changes all its episode flags.
         # Record the in-flight mutation before pausing so it can finish after a
         # restart or a feed change with the same owned series and destination.
@@ -340,11 +365,12 @@ def _reconcile(call, profile, links, link, series):
             _save(profile, links)
         series = _set_series(call, series, False, prior)
         series = _set_series(call, series, False, selected)
-        for number, expected_ids in expected_episodes.items():
-            _set_episodes(call, identifier, number, cutoffs.get(number), expected_ids)
+        for number in affected_seasons:
+            _set_episodes(call, cutoffs.get(number), lambda: read_episodes(number))
         _set_series(call, series, bool(selected), selected)
     link["phase"] = "active" if adding else "inactive"
     link.pop("monitoring_started", None)
+    link.pop("monitoring_episode_ids", None)
     _save(profile, links)
     return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
 
@@ -713,6 +739,8 @@ def subscribe(source, choice):
         if not series:
             if link.get("series_id") is not None:
                 link["series_id"] = None
+                link.pop("monitoring_started", None)
+                link.pop("monitoring_episode_ids", None)
                 _save(profile, links)
             data = {
                 "title": target["title"], "tvdbId": tvdb, "qualityProfileId": quality,
