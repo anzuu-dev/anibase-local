@@ -1,5 +1,6 @@
 ---
 status: implemented-through-batch-e
+m15_2: implemented-verified-with-linux-fixtures-release-pending
 batch_a: partial
 batch_e: verified-on-linux
 batch_f: deferred
@@ -14,6 +15,8 @@ platforms: [linux-x86_64, windows-x86_64]
 **Status M15 awal.** Implementasi sampai [Batch E](#implementasi-batch-e) sudah masuk cabang `public` pada commit `bdd444d`. Alur langganan, transfer, impor, dan pemilihan subtitle diverifikasi di Linux dengan media sintetis. **Batch F untuk paket rilis ditunda**, termasuk build paket kandidat, uji native Windows, dan validasi updater. [Hasil Batch A](#9-hasil-batch-a) tetap menjadi catatan studi awal, termasuk uji Windows melalui Wine dan kandidat sumber RSS.
 
 **M15.1** melanjutkan penyederhanaan Automatic Downloads. Batch E (`f449951`) mencakup aktivasi dari Subscribe. Batch F mencakup dialog langganan, progres episode dan Settings. Batch G menguji integrasi dari kode sumber di Linux dan memeriksa prasyarat kedua platform. Batch H menambahkan preset RSS yang dipilih sendiri oleh pengguna. Batch I mencocokkan rilis preset dengan langganan aktif sebelum Sonarr memprosesnya. Batch J menguji transfer, impor dan pemutaran melalui Chromium di Linux. Batch K menangani konflik penomoran saat impor dari preset.
+
+**Status terbaru.** [M15.2 — unduh episode yang dipilih](#m152) sudah diimplementasikan dan diuji di Linux dengan sumber sintetis. Paket Linux v2.0.5 dari `75bdcfc` mendukung folder seri bertingkat dan episode lepas. Pemilihan episode memerlukan paket berikutnya.
 
 ## 1. Distribusi dan cakupan
 
@@ -281,6 +284,49 @@ Setelah episode 3 keluar dari feed uji dan melewati waktu tayang yang dilaporkan
 
 **Regresi.** Sebanyak 373 tes terarah lulus dengan Chromium aktif, termasuk regresi ketika episode yang sudah tayang belum tersedia sementara episode sebelumnya bisa diputar. Status dan tombol Play lolos pemeriksaan keyboard dan tampilan di empat tema pada lebar 320 dan 1440 piksel.
 
+<a id="m152"></a>
+
+### M15.2 — Putaran 10, unduh episode yang dipilih
+
+**Tujuan pengguna.** Jika Season 1 sudah tayang sampai episode 12 dan koleksi berisi 1–10, dialog **Subscribe** menawarkan **Episode 11** dan **Episode 12**. Pengguna dapat memilih salah satu atau keduanya. Langganan aktif menawarkan pilihan yang sama melalui **Download Missing Episodes** tanpa perlu berlangganan ulang.
+
+#### Alur pengguna
+
+1. Setelah identitas seri dan musim jelas, tampilkan episode yang sudah tayang dan belum dimiliki. Cocokkan musim TVDB, nomor episode, file lokal yang masih tersedia, data Sonarr dan antrean. Periksa juga celah di tengah musim. Tampilkan status pemeriksaan bila identitas, tanggal tayang atau akses disk belum pasti.
+2. Mulai dengan pilihan kosong. **Subscribe** tetap memantau episode mendatang. Jika ada pilihan, tampilkan **Subscribe & Download (2)** sesuai jumlahnya. Pada langganan aktif gunakan **Download Selected (2)**. Sediakan pilihan per episode dan **Select All** untuk episode yang memenuhi syarat.
+3. Saat dikonfirmasi, segera cari rilis untuk setiap episode terpilih. Tampilkan hasil per episode, termasuk **Searching**, **Queued**, **Downloading**, **Importing**, **Ready to Play**, **No matching release**, **Search unavailable** atau **Retry**. Konfirmasi antrean dari Sonarr sebelum menampilkan **Queued**. Tampilkan kegagalan sebagian secara terpisah dari status langganan.
+4. Membuka ulang dialog menampilkan progres terbaru. Retry memeriksa kembali file dan antrean. Episode yang sudah selesai tetap bisa diputar selama episode lain diproses.
+
+#### Urutan implementasi
+
+| Tahap | Penanggung jawab | Hasil yang harus dibuktikan |
+| --- | --- | --- |
+| A. Sumber dan katalog | Backend + Lead | Uji dua kasus dengan media sintetis. Episode 11 masih ada di RSS, episode 12 hanya ada di arsip pencarian. Buktikan satu rilis dapat diambil atas permintaan dan diimpor oleh Sonarr. Catat dukungan pencarian, kredensial, batas permintaan dan hasil jika sumber kosong. |
+| B. Kontrak episode | Backend + Frontend | Sepakati daftar episode sebelum Subscribe dan saat langganan aktif, termasuk sumber data sebelum seri dikenal Sonarr. Bedakan episode tersedia lokal, sedang diproses, belum tayang, hilang dan belum terverifikasi. Membuka dialog hanya membaca data. |
+| C. Permintaan unduhan | Backend | Gunakan rute POST khusus host dengan action token. Ikat pilihan ke seri, musim, episode dan revisi konfigurasi. Validasi ulang saat konfirmasi. Simpan hasil per episode agar klik ganda, timeout, dua tab dan restart dapat dipulihkan tanpa transfer ganda. |
+| D. Dialog | Frontend | Gunakan dialog bersama pada detail lokal dan eksternal. Pertahankan pilihan saat status diperbarui untuk seri dan musim yang sama. Kosongkan pilihan saat identitas berubah. Dukung keyboard, empat tema dan lebar 320–1440 piksel. |
+| E. Verifikasi | Lead | Uji dari pemilihan sampai playback, termasuk restart, pause, unsubscribe, kegagalan sebagian dan perlindungan file lama. Catat hasil Linux dan Windows secara terpisah. |
+
+**Sumber dan konfigurasi.** Pemantauan rutin tetap memakai RSS. Uji Linux membuktikan unduhan atas permintaan melalui adaptor Torznab loopback yang sudah disiapkan untuk snapshot RSS dan arsip sintetis. Snapshot RSS hanya mencakup entri yang masih tersedia. Dialog membedakan episode di luar feed, belum diperiksa, dan kegagalan sumber. Pemilihan penyedia produksi dan konfigurasi **Archive Search** lewat Settings masih terbuka.
+
+**Batas unduhan.** Pertahankan waktu mulai langganan dan filter episode mendatang untuk pemantauan rutin. Permintaan eksplisit hanya berlaku untuk nomor yang dipilih pada musim terkonfirmasi. Hindari pencarian seluruh musim, paket multi-episode, dan penggantian file lama. Gunakan aturan kualitas dan preferensi subtitle yang sudah ada. Sonarr mengimpor ke folder seri yang tervalidasi. Watchdog mengindeks file sebelum tombol Play tersedia.
+
+#### Hasil review Putaran 10.1
+
+Sebanyak 138 tes terarah lulus, termasuk Chromium. Pada uji Linux terisolasi, pilihan episode 12 diperiksa hingga impor dan pemutaran. Dua permintaan merujuk ke satu pekerjaan. Setelah file hilang, AniBase mencabut Play, memverifikasi ulang penyimpanan dan mengizinkan satu unduhan baru. Saat penyimpanan tidak tersedia, Play dan unduhan ulang ditangguhkan. Episode dari halaman RSS lanjutan bisa dipilih. Player menyimpan progres baru pada ID file hasil impor dan mempertahankan progres episode lama.
+
+Rilis menunggu konfigurasi arsip dari instalasi bersih dan perbaikan Retry untuk episode dari halaman RSS lanjutan. Retry saat ini mengambil konteks halaman pertama sehingga permintaan episode di luar halaman tersebut mendapat HTTP 409. Satu temuan Ruff dan satu temuan BasedPyright masih ada di tes dialog. Verifikasi Windows belum dilakukan.
+
+#### Kriteria penerimaan
+
+- [ ] Koleksi 1–10 dengan 12 episode tayang menawarkan tepat 11 dan 12. Jika hanya 11 dipilih, hanya 11 masuk antrean. Pilihan kosong tetap menjalankan langganan biasa.
+- [ ] Jika episode 6 juga hilang dan 12 belum tayang, pilihan menjadi 6 dan 11. Episode yang sudah berada dalam antrean menampilkan progres.
+- [ ] Pengguna yang sudah berlangganan dapat mengunduh 11 dan 12 tanpa mengganti ID langganan atau tanggal mulai. Episode 13 tetap dipantau sesuai jadwal.
+- [ ] Episode 11 berhasil dan episode 12 gagal dicari. Retry hanya memproses 12. Verifikasi juga episode lama yang tersedia melalui pencarian setelah keluar dari RSS.
+- [ ] Folder bertingkat dengan episode lepas, file bernomor absolut, musim ambigu, folder terputus dan file yang muncul setelah dialog dibuka tidak memicu impor ganda atau salah tujuan.
+- [ ] Dua tab, timeout sesudah permintaan diterima dan restart menghasilkan satu transfer per episode. Permintaan kedaluwarsa setelah pergantian seri atau pembatalan langganan ditolak.
+- [x] Uji Linux terisolasi membuktikan hasil impor bisa diputar, progres tontonan lama terjaga dan episode lain tidak ikut diunduh.
+
 ## 5. Proses lokal yang dikelola AniBase
 
 ### Paket pendamping
@@ -303,7 +349,7 @@ Setelah episode 3 keluar dari feed uji dan melewati waktu tayang yang dilaporkan
 - Gunakan kunci sumber ber-namespace AniList atau MAL, identitas musim bila ada dan pemetaan yang sudah dikonfirmasi pengguna. Evaluasi snapshot [Kometa Anime IDs](https://github.com/Kometa-Team/Anime-IDs) untuk menjembatani ID AniList/MAL ke TVDB. Verifikasi hak distribusi data, tanggal snapshot dan cakupan judul baru. TVDB ID ini mengidentifikasi seri. Beberapa musim bisa berbagi ID yang sama.
 - Validasi kandidat terhadap lookup Sonarr dan metadata judul, tahun serta musim. Kecocokan ID tunggal yang konsisten atau pilihan lama yang tervalidasi mengaktifkan satu klik. Judul fuzzy, remake, split cour, data hilang atau perbedaan tahun yang belum terjelaskan memerlukan konfirmasi di AniBase. Simpan keputusan untuk pemakaian berikutnya.
 - Simpan relasi sumber, `tvdbId`, `seriesId`, folder dan revisi profil di penyimpanan privat terpisah dari pemetaan metadata dan antrean MAL. Sonarr menjadi acuan monitoring. Saat tautan terakhir dihapus, hentikan monitoring seri. Jika ada tautan lain yang masih aktif, jelaskan bahwa seri masih dipantau melalui tautan tersebut.
-- Untuk serial lokal, pastikan folder tepat berada di root yang dipilih, cocok dengan seri dan memakai pola musim yang kompatibel. Uji penambahan dengan path seri yang sudah ada dan pemindaian episode lama sebelum mengaktifkan monitoring. Jangan memindahkan atau mengganti nama file lama. Blokir duplikasi folder ketika nama bertabrakan atau struktur bercampur. Sediakan pilihan folder tervalidasi di AniBase.
+- Untuk serial lokal, gunakan folder seri yang ditemukan pemindai di bawah root terpilih, termasuk folder bertingkat seperti `Onggoing/Example`. Pertahankan episode lepas di tempatnya dan impor episode baru ke `Season NN`. Verifikasi lokasi kanonis, identitas seri dan kompatibilitas folder musim. Tolak pengalihan lewat symlink dan konflik tujuan.
 
 ### Rute yang terdaftar
 

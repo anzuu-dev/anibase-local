@@ -376,14 +376,19 @@ def update_release_profile(port, api_key, profile, profile_id, deadline):
         _update_configuration(call, "config/mediamanagement", {"downloadPropersAndRepacks": "doNotPrefer"})
 
 
-def suspend_legacy_rss(port, api_key, profile, deadline):
+def suspend_legacy_rss(port, api_key, profile, deadline, *, episode_source=None, episode_indexer_id=None, client_id=None):
     """Disable the previous managed indexer before the download client starts."""
+    from anibase.desktop import episode_sources
+
     flags = ("enableRss", "enableAutomaticSearch", "enableInteractiveSearch")
     with _configuration_api(port, api_key, deadline) as (call, _):
         _verify_identity(call("system/status"), profile)
         indexers = _records(call("indexer"))
         current = _managed_record(indexers, "AniBase RSS")
-        if any(row is not current and any(row.get(flag) for flag in flags) for row in indexers):
+        if any(row is not current and any(row.get(flag) for flag in flags) and not (
+            row.get("id") == episode_indexer_id and episode_sources.owned_indexer(row, episode_source, client_id)
+            and tuple(row.get(flag) for flag in flags) == (False, False, True)
+        ) for row in indexers):
             raise SonarrDiagnosticError("sonarr_setup_conflict")
         if not current or not any(current.get(flag) for flag in flags):
             return
@@ -397,7 +402,7 @@ def suspend_legacy_rss(port, api_key, profile, deadline):
 
 
 def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_username,
-                     qbit_password, category, deadline, record_progress, *, next_feed=None):
+                     qbit_password, category, deadline, record_progress, *, next_feed=None, episode_source=None):
     """Reconcile owned entries. An uncertain write is discovered by the next attempt."""
     with _configuration_api(port, api_key, deadline) as (call, upsert):
         version = _verify_identity(call("system/status"), profile)
@@ -437,6 +442,10 @@ def configure_sonarr(port, api_key, profile, folders, rss_url, qbit_port, qbit_u
 
         indexer_id = _configure_rss(call, upsert, client_id, rss_url, next_feed)
         record_progress("indexer_id", indexer_id)
+        if episode_source:
+            from anibase.desktop import episode_sources
+
+            record_progress("episode_indexer_id", episode_sources.install(call, upsert, episode_source, client_id))
         return {"version": version, "health": _health_counts(call("health"))}
 
 

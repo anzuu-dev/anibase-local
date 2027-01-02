@@ -1493,7 +1493,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
                     const data = action === 'lookup' ? {
                         candidates: [{tvdb_id: 9, title: 'Fixture Show', seasons: [1, 2],
                                       suggested_season: null, choice: 'signed'}],
-                    } : saved;
+                    } : action === 'episodes' ? {catalog_complete: false, episodes: []} : saved;
                     return {ok: true, json: async () => ({ok: true, ...data})};
                 };
             }""")
@@ -1504,10 +1504,12 @@ class SubscriptionBrowserTests(unittest.TestCase):
             page.get_by_label("Search by title or TVDB ID").fill("9")
             page.get_by_role("button", name="Search", exact=True).click()
             page.get_by_label("TVDB season").select_option("2")
+            page.get_by_role("dialog").get_by_role("button", name="Continue", exact=True).click()
             page.get_by_role("dialog").get_by_role("button", name="Subscribe", exact=True).click()
             expect(page.locator("[data-subscription-label]")).to_have_text("Subscribed")
             self.assertEqual(page.evaluate("actions"), [
                 ["lookup", {"detail": "fixture", "query": "9"}],
+                ["episodes", {"detail": "fixture", "choice": "signed", "season": 2}],
                 ["subscribe", {"detail": "fixture", "choice": "signed", "season": 2}],
             ])
 

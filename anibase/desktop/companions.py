@@ -9,8 +9,8 @@ import threading
 import time
 from pathlib import Path
 
-from anibase.desktop.companion_manifest import BUNDLE_DIR, EXECUTABLES, load_manifest
 from anibase.crypto import decrypt_auth_payload, encrypt_auth_payload
+from anibase.desktop.companion_manifest import BUNDLE_DIR, EXECUTABLES, load_manifest
 from anibase.integrations.qbittorrent import USERNAME, password_setting
 from anibase.integrations.sonarr import SonarrDiagnosticError, probe_sonarr
 from anibase.utils import (
@@ -354,7 +354,7 @@ def _prepare_qbittorrent(profile):
 
 def _monitor():
     from anibase.background import start_background_job
-    from anibase.desktop import import_recovery, subscriptions
+    from anibase.desktop import episode_downloads, import_recovery, subscriptions
 
     subscriptions.pending_changes.set()
     next_check = 0
@@ -364,6 +364,7 @@ def _monitor():
             if start() and not _STOP.is_set():
                 if subscriptions.pending_changes.is_set():
                     start_background_job("subscriptions", "pending", 1, subscriptions.resume_pending)
+                episode_downloads.schedule()
                 if time.monotonic() >= next_check:
                     start_background_job("import-recovery", "queue", 1, import_recovery.check_pending)
                     next_check = time.monotonic() + import_recovery.CHECK_INTERVAL

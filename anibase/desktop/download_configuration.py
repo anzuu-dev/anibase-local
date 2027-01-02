@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from anibase import constants
 from anibase.background import start_background_job
-from anibase.desktop import companions, rss_bridge, rss_sources
+from anibase.desktop import companions, episode_sources, rss_bridge, rss_sources
 from anibase.desktop.download_setup import (
     DownloadPathError,
     inspect_download_paths,
@@ -223,7 +223,12 @@ def guard_legacy_rss(profile, port, key):
     try:
         deadline = time.monotonic() + 25
         _wait_for_sonarr(port, key, profile, min(deadline, time.monotonic() + 20))
-        suspend_legacy_rss(port, key, profile, deadline)
+        options = {}
+        if source := episode_sources.configured(profile.parent):
+            resources = _read_state(profile.parent).get("resources", {})
+            options = {"episode_source": source, "episode_indexer_id": resources.get("episode_indexer_id"),
+                       "client_id": resources.get("download_client_id")}
+        suspend_legacy_rss(port, key, profile, deadline, **options)
     except (DownloadConfigurationError, SonarrDiagnosticError) as error:
         message = "Could not suspend the previous RSS source. Retry Automatic Downloads setup."
         _set_progress("error", message)
@@ -478,11 +483,13 @@ def _configure(options):
             return rss_bridge.ensure(profile, sonarr_port, key, alternate)
 
         url = rss_bridge.ensure(profile, sonarr_port, key, source)
+        episode_source = episode_sources.configured(profile)
         try:
             configure_sonarr(
                 sonarr_port, key, sonarr_profile, folders, url, qbit_port, USERNAME,
                 password, CATEGORY, deadline, record_progress,
                 next_feed=fallback if options.get("rss_source") == rss_sources.AUTO else None,
+                **({"episode_source": episode_source} if episode_source else {}),
             )
         except (SonarrDiagnosticError, rss_sources.SourceError) as error:
             # Restore only on a definitive feed rejection, never an uncertain write.

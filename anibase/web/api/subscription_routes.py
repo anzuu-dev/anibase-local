@@ -1,9 +1,19 @@
 """Host-only setup diagnostics for Automatic Downloads."""
 
-from flask import jsonify, url_for
-from itsdangerous import BadData
+import re
+import sqlite3
 
-from anibase.desktop import rss_sources, subscriptions
+from flask import jsonify, request, url_for
+from itsdangerous import BadData
+from werkzeug.exceptions import NotFound
+
+from anibase.desktop import (
+    episode_download_store,
+    episode_downloads,
+    rss_sources,
+    subscription_episodes,
+    subscriptions,
+)
 from anibase.desktop.companions import companion_bundle, sonarr_status
 from anibase.desktop.download_configuration import (
     DownloadConfigurationError,
@@ -22,12 +32,19 @@ from anibase.web.helpers import (
     json_error,
     require_action_token,
 )
+from anibase.web.indexed_media import indexed_anime_path
 from anibase.web.subscription_detail import (
     read_choice,
     read_detail,
+    read_episode_context,
+    read_episode_preview,
     read_saved_subscription,
+    read_source_cursor,
     sign_choice,
+    sign_episode_context,
+    sign_episode_preview,
     sign_saved_subscription,
+    sign_source_cursor,
 )
 
 
@@ -167,6 +184,8 @@ def _detail_operation(operation, body):
     if bundle_error:
         return bundle_error
     try:
+        if operation == "episodes":
+            return _episode_preview(body)
         if "subscription" in body:
             return _saved_operation(operation, body)
         token = body.get("detail")
@@ -177,7 +196,9 @@ def _detail_operation(operation, body):
             query = body.get("query", "")
             if not isinstance(query, str) or len(query) > 180 or any(ord(char) < 32 for char in query):
                 raise ValueError("Invalid Sonarr search")
-            result = subscriptions.lookup(source, query.strip())
+            result = subscriptions.lookup(source, query.strip(), include_preview=True)
+            if reference := result.pop("preview_reference", None):
+                result["saved"]["preview"] = sign_episode_preview(source, reference)
             for candidate in result.get("candidates", ()):
                 candidate["choice"] = sign_choice(source, candidate["tvdb_id"], candidate["seasons"], result["revision"])
         elif operation == "subscribe":
@@ -227,6 +248,179 @@ def _add_play_url(result):
                                         episode=available.pop("episode_path"), file_id=available.pop("file_id"))
 
 
+def _episode_preview(body):
+    body = dict(body)
+    cursor = read_source_cursor(body.pop("source_cursor")) if "source_cursor" in body else None
+    if set(body) == {"subscription"}:
+        reference = read_saved_subscription(body["subscription"])
+        if not isinstance(reference, dict) or reference.get("phase") != "active":
+            raise subscriptions.StaleSavedSubscription("Open the active subscription to check its episodes.")
+        result, context = subscription_episodes.read_preview(reference=reference, cursor=cursor)
+    else:
+        token = body.get("detail")
+        if not isinstance(token, str) or len(token) > 4096:
+            raise ValueError("Invalid detail context")
+        source = read_detail(token)
+        if set(body) == {"detail", "preview"}:
+            reference = read_episode_preview(source, body["preview"])
+            result, context = subscription_episodes.read_preview(source=source, reference=reference, cursor=cursor)
+        elif set(body) == {"detail", "choice", "season"}:
+            choice = body["choice"]
+            if not isinstance(choice, str) or len(choice) > 4096:
+                raise ValueError("Invalid series choice")
+            result, context = subscription_episodes.read_preview(
+                source=source, choice=read_choice(source, choice, body["season"]), cursor=cursor,
+            )
+        else:
+            raise ValueError("Expected a signed series or subscription choice")
+    if continuation := result.get("source_cursor"):
+        result["source_cursor"] = sign_source_cursor(continuation)
+    profile = episode_downloads.profile_path()
+    try:
+        recent = episode_download_store.retrieve(profile, context=context)
+    except sqlite3.Error:
+        return json_error("episode_storage_error", "Could not read saved episode requests.", 503)
+    if recent and recent[2]:
+        library = episode_downloads.saved_library(profile)
+        storage_unavailable = result.get("storage_state") == "unavailable"
+        jobs = {job["episode_id"]: _public_episode(job, None if storage_unavailable else library) for job in recent[2]}
+        if storage_unavailable:
+            result["episodes"] = [{**job, "selectable": False} for job in jobs.values()]
+        for row in result["episodes"]:
+            existing = jobs.get(row["episode_id"])
+            if not existing:
+                continue
+            row["operation"] = existing
+            if existing["state"] == "storage_unavailable":
+                context["selectable"] = [number for number in context["selectable"] if number != row["number"]]
+            if existing["state"] not in ("cancelled", "missing", "unverified"):
+                row.pop("reason", None)
+                row.update(existing, selectable=False)
+    return jsonify(ok=True, context=sign_episode_context(context), **result)
+
+
+_REQUEST_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_EPISODE_ID = re.compile(r"[a-f0-9]{32}")
+
+
+def _public_episode(job, library):
+    job = episode_downloads.completion(job, library)
+    details = job["details"]
+    result = {"episode_id": job["episode_id"], "number": job["number"], "state": job["state"],
+              "retryable": episode_downloads.retryable(job)}
+    for name in ("reason", "progress_percent"):
+        if name in details:
+            result[name] = details[name]
+    if job["state"] == "ready" and not details.get("file_id"):
+        result["state"] = "indexing"
+    elif job["state"] == "ready":
+        try:
+            indexed_anime_path(details["file_id"], details["anime_name"], details["episode_path"])
+        except NotFound:
+            latest = episode_downloads.completion(job, library)
+            result.update(state=latest["state"] if latest["state"] != "ready" else "indexing")
+            if reason := latest["details"].get("reason"):
+                result["reason"] = reason
+        else:
+            result["play_url"] = url_for("player", anime_name=details["anime_name"],
+                                        episode=details["episode_path"], file_id=details["file_id"])
+    return result
+
+
+def _download_result(profile, result, status):
+    batch, _, jobs = result
+    library = episode_downloads.saved_library(profile) if jobs else None
+    response = {"ok": True, "batch_id": batch, "request_state": "saved",
+                "episodes": [_public_episode(job, library) for job in jobs]}
+    if jobs:
+        context = jobs[0]["context"]
+        try:
+            link = episode_downloads._current_link(profile, context)
+        except (episode_downloads.SelectionChanged, subscriptions.SubscriptionError):
+            link = None
+        if link:
+            response["subscription"] = {"state": link["phase"]}
+            if link["phase"] == "active":
+                response["context"] = sign_episode_context({
+                    **context, "mode": "active", "keys": link["keys"],
+                    "subscription": subscriptions.saved_action_reference(link),
+                })
+        elif context["mode"] == "subscribe" and status == 202:
+            response["subscription"] = {"state": "adding"}
+    return jsonify(response), status
+
+
+def _episode_download_operation(action):
+    body, error = get_json_body()
+    if body is None:
+        return error
+    try:
+        profile = episode_downloads.profile_path()
+        if action == "status":
+            if set(body) == {"batch_id"} and isinstance(body["batch_id"], str) and _EPISODE_ID.fullmatch(body["batch_id"]):
+                result = episode_download_store.retrieve(profile, batch_id=body["batch_id"])
+            elif (set(body) == {"idempotency_key"} and isinstance(body["idempotency_key"], str)
+                  and _REQUEST_KEY.fullmatch(body["idempotency_key"])):
+                key = body["idempotency_key"]
+                result = episode_download_store.retrieve(profile, key=key)
+                if result is None and profile.is_dir():
+                    result = episode_download_store.close_unaccepted(profile, key)
+                    if result is None:
+                        return jsonify(ok=True, batch_id=None, request_state="not_accepted", episodes=[])
+            elif set(body) == {"context"}:
+                context = read_episode_context(body["context"])
+                result = episode_download_store.retrieve(profile, context=context) or (None, None, [])
+            else:
+                raise ValueError
+            if result is None:
+                return json_error("episode_batch_not_found", "No saved episode request was found.", 404)
+            episode_downloads.schedule()
+            return _download_result(profile, result, 200)
+        if error := _require_companion_bundle():
+            return error
+        key = request.headers.get("Idempotency-Key", "")
+        if set(body) != {"context", "episode_ids"} or not _REQUEST_KEY.fullmatch(key):
+            raise ValueError
+        episodes = body["episode_ids"]
+        retry = action == "retry"
+        if (not isinstance(episodes, list) or not 1 <= len(episodes) <= (1 if retry else 100)
+                or any(not isinstance(item, str) or not _EPISODE_ID.fullmatch(item) for item in episodes)
+                or len(set(episodes)) != len(episodes)):
+            raise ValueError
+        context = read_episode_context(body["context"])
+        return _download_result(profile, episode_downloads.submit(profile, context, episodes, key, retry=retry), 202)
+    except BadData:
+        return json_error("selection_changed", "Check missing episodes again before downloading.", 409)
+    except ValueError:
+        return json_error("invalid_episode_request", "Check the episode request and try again.", 400)
+    except (episode_downloads.SelectionChanged, subscriptions.StaleSavedSubscription, DownloadConfigurationError):
+        return json_error("selection_changed", "Check missing episodes again before downloading.", 409)
+    except episode_downloads.StorageUnavailable:
+        return json_error("storage_unavailable", "Reconnect the library folder before downloading.", 409)
+    except episode_download_store.BatchConflict:
+        return json_error("idempotency_conflict", "Check the previous episode request before retrying.", 409)
+    except (OSError, sqlite3.Error, subscriptions.SubscriptionError):
+        return json_error("episode_storage_error", "Could not access saved episode requests.", 503)
+
+
+@host_only
+@require_action_token
+def api_episode_downloads():
+    return _episode_download_operation("submit")
+
+
+@host_only
+@require_action_token
+def api_episode_download_status():
+    return _episode_download_operation("status")
+
+
+@host_only
+@require_action_token
+def api_episode_download_retry():
+    return _episode_download_operation("retry")
+
+
 def _saved_operation(operation, body):
     if any(key in body for key in ("detail", "choice", "season")) or operation not in ("status", "subscribe", "unsubscribe"):
         raise ValueError("Expected a saved subscription")
@@ -253,6 +447,13 @@ def _saved_operation(operation, body):
 def api_subscription_lookup():
     body, error = get_json_body()
     return error if error is not None else _detail_operation("lookup", body)
+
+
+@host_only
+@require_action_token
+def api_subscription_episodes():
+    body, error = get_json_body()
+    return error if error is not None else _detail_operation("episodes", body)
 
 
 @host_only

@@ -313,8 +313,12 @@ from anibase.web.api.desktop_tracker_routes import (
     api_desktop_update_status,
 )
 from anibase.web.api.subscription_routes import (
+    api_episode_download_retry,
+    api_episode_download_status,
+    api_episode_downloads,
     api_subscription_disable,
     api_subscription_enable,
+    api_subscription_episodes,
     api_subscription_list,
     api_subscription_lookup,
     api_subscription_preflight,
@@ -335,6 +339,10 @@ def register_api_routes(app):
                      view_func=api_subscription_enable, methods=["POST"])
     app.add_url_rule("/api/subscriptions/disable", view_func=api_subscription_disable, methods=["POST"])
     app.add_url_rule("/api/subscriptions/lookup", view_func=api_subscription_lookup, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/episodes", view_func=api_subscription_episodes, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/episode-downloads", view_func=api_episode_downloads, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/episode-downloads/status", view_func=api_episode_download_status, methods=["POST"])
+    app.add_url_rule("/api/subscriptions/episode-downloads/retry", view_func=api_episode_download_retry, methods=["POST"])
     app.add_url_rule("/api/subscriptions/subscribe", view_func=api_subscription_subscribe, methods=["POST"])
     app.add_url_rule("/api/subscriptions/unsubscribe", view_func=api_subscription_unsubscribe, methods=["POST"])
     app.add_url_rule("/settings/backup/export", endpoint="export_settings_backup", view_func=export_settings_backup, methods=["GET", "POST"])

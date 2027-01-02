@@ -777,11 +777,14 @@ def uses_managed_subtitles(video_path):
     return Path(video_path).parent in managed_season_paths()
 
 
-def lookup(source, query=""):
+def lookup(source, query="", *, include_preview=False):
     with subscription_read() as (profile, config, connection):
         link = _link_for(_read(profile), source)
         if link and not query:
-            return {"saved": _show(link), "revision": config["revision"]}
+            result = {"saved": _show(link), "revision": config["revision"]}
+            if include_preview and link["phase"] in ("active", "inactive"):
+                result["preview_reference"] = saved_action_reference(link)
+            return result
         with series_api(*connection) as call:
             candidates, resolved = find_candidates(call, source, query)
         return {"candidates": candidates, "resolved": resolved, "revision": config["revision"]}
@@ -795,13 +798,22 @@ def retry_subscribe_saved(reference):
     return _subscribe(None, None, reference=reference)
 
 
-def _subscribe(source, choice, *, reference=None):
+def _subscribe(source, choice, *, reference=None, episode_selection=None):
     with subscription_operation() as (profile, config, connection), ExitStack() as stack:
         links = _read(profile)
         if reference is not None:
             link = _saved_link(links, reference, allowed_phases={"adding"})
         else:
             link = _link_for(links, source)
+        if episode_selection is not None:
+            expected = episode_selection["subscription"]
+            marker = episode_selection["marker"]
+            if link and link.get("episode_request") == marker and link["phase"] in ("adding", "active"):
+                return _show(link)
+            if (link is not None or expected is not None) and (
+                link is None or saved_action_reference(link) != expected or link["phase"] != "inactive"
+            ):
+                raise StaleSavedSubscription("The saved subscription changed. Check the season again.")
         if choice is not None and choice["revision"] != config["revision"]:
             raise SubscriptionError("Download settings changed. Look up the series again.")
         if link and link["phase"] == "removing":
@@ -862,6 +874,12 @@ def _subscribe(source, choice, *, reference=None):
             raise SubscriptionError("Check the series and season folders before subscribing.")
         if local_path is not None and local_path != path:
             raise SubscriptionError("This subscription uses a different local folder.")
+        if episode_selection is not None:
+            from anibase.desktop.subscription_episodes import destination_key
+
+            if destination_key(path) != episode_selection["destination"]:
+                raise StaleSavedSubscription("The episode destination changed. Check the season again.")
+            link["episode_request"] = episode_selection["marker"]
         if replaced and local_path is not None:
             previous_ids = {row["tvdb_id"] for row in links
                             if row["tvdb_id"] != tvdb and Path(row["path"]) == path}

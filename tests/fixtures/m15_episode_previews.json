@@ -1,0 +1,40 @@
+{
+  "phase_b": {
+    "ok": true,
+    "context": "<signed selection context>",
+    "series": {"tvdb_id": 42001, "season": 1, "title": "Example Show"},
+    "revision": 3,
+    "catalog_complete": true,
+    "catalog_source": {"name": "TVmaze", "url": "https://www.tvmaze.com/", "license": "CC BY-SA"},
+    "source_scope": "none",
+    "episodes": [
+      {"episode_id": "67d1602743a689c35d1dce3d525a7a74", "number": 1, "state": "owned", "selectable": false},
+      {"episode_id": "276b461f33341b4083a507f6b2bb48b0", "number": 11, "state": "missing", "selectable": false, "reason": "outside_source_scope"},
+      {"episode_id": "4e1923f6c0a6283ac1c873452358b4b6", "number": 12, "state": "missing", "selectable": false, "reason": "outside_source_scope"},
+      {"episode_id": "362b2da793630229c6c5ce6cfb160526", "number": 13, "state": "unaired", "selectable": false}
+    ]
+  },
+  "unavailable": {
+    "ok": true,
+    "context": "<signed selection context>",
+    "series": {"tvdb_id": 42001, "season": 1, "title": "Example Show"},
+    "revision": 3,
+    "catalog_complete": false,
+    "catalog_source": null,
+    "source_scope": "none",
+    "episodes": []
+  },
+  "rss_window_ui_simulation": {
+    "ok": true,
+    "context": "<signed selection context>",
+    "series": {"tvdb_id": 42001, "season": 1, "title": "Example Show"},
+    "revision": 3,
+    "catalog_complete": true,
+    "catalog_source": null,
+    "source_scope": "rss_window",
+    "episodes": [
+      {"episode_id": "276b461f33341b4083a507f6b2bb48b0", "number": 11, "state": "missing", "selectable": true},
+      {"episode_id": "4e1923f6c0a6283ac1c873452358b4b6", "number": 12, "state": "missing", "selectable": false, "reason": "outside_source_scope"}
+    ]
+  }
+}

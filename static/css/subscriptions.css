@@ -330,3 +330,77 @@
         transition: background-color .16s ease, color .16s ease, border-color .16s ease;
     }
 }
+
+.subscription-episodes {
+    display: grid;
+    gap: .65rem;
+    margin-top: 1rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.subscription-episodes :is(h3, p, ul) {
+    margin: 0;
+}
+
+.subscription-episodes p {
+    color: var(--v2-muted);
+    font-size: .875rem;
+}
+
+.subscription-episodes ul {
+    display: grid;
+    gap: .5rem;
+    padding: 0;
+    list-style: none;
+}
+
+.subscription-episodes li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .25rem .75rem;
+    min-width: 0;
+    padding-block: .3rem;
+}
+
+.subscription-episode-choice {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    min-height: 44px;
+}
+
+.subscription-episode-choice input {
+    accent-color: var(--v2-accent-bright);
+}
+
+.subscription-episode-result {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem .55rem;
+    color: var(--v2-muted);
+    font-size: .875rem;
+}
+
+.subscription-episode-result progress {
+    max-width: 5rem;
+    accent-color: var(--v2-accent-bright);
+}
+
+.subscription-episode-result svg {
+    flex: none;
+}
+
+.subscription-episode-result[data-warning] svg {
+    color: #f97316;
+}
+
+@media (max-width: 420px) {
+    .subscription-episodes li {
+        display: grid;
+        justify-content: stretch;
+    }
+}

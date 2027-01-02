@@ -1,0 +1,38 @@
+{
+  "received": {
+    "ok": true,
+    "batch_id": "b83cb679e0994708bcfbc88f0c84f0b4",
+    "request_state": "saved",
+    "subscription": {"state": "adding"},
+    "episodes": [
+      {"episode_id": "4e1923f6c0a6283ac1c873452358b4b6", "number": 12, "state": "requested", "retryable": false}
+    ]
+  },
+  "unconfirmed_grab": {
+    "ok": true,
+    "batch_id": "b83cb679e0994708bcfbc88f0c84f0b4",
+    "request_state": "saved",
+    "subscription": {"state": "active"},
+    "context": "<signed selection context>",
+    "episodes": [
+      {"episode_id": "4e1923f6c0a6283ac1c873452358b4b6", "number": 12, "state": "unconfirmed", "retryable": false}
+    ]
+  },
+  "ready": {
+    "ok": true,
+    "batch_id": "b83cb679e0994708bcfbc88f0c84f0b4",
+    "request_state": "saved",
+    "subscription": {"state": "active"},
+    "context": "<signed selection context>",
+    "episodes": [
+      {"episode_id": "4e1923f6c0a6283ac1c873452358b4b6", "number": 12, "state": "ready", "retryable": false,
+       "play_url": "/player/Example%20Show/Season%2001/Example%20Show%20-%20S01E12.mkv?file_id=0123456789abcdef"}
+    ]
+  },
+  "not_accepted": {
+    "ok": true,
+    "batch_id": null,
+    "request_state": "not_accepted",
+    "episodes": []
+  }
+}

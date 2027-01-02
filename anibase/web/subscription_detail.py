@@ -4,7 +4,7 @@ import json
 import re
 import secrets
 
-from itsdangerous import URLSafeTimedSerializer
+from itsdangerous import SignatureExpired, URLSafeTimedSerializer
 
 from anibase.metadata import normalize_provider_id
 from anibase.web.helpers import is_local_request
@@ -69,3 +69,41 @@ def read_choice(source, token, season):
     if choice["keys"] != source["keys"] or type(season) is not int or season not in choice["seasons"]:
         raise ValueError("Invalid series and season choice")
     return {**choice, "season": season}
+
+
+def sign_episode_preview(source, reference):
+    return _signer.dumps({"detail_keys": source["keys"], "subscription": reference},
+                         salt="subscription-episode-preview")
+
+
+def read_episode_preview(source, token):
+    if not isinstance(token, str) or len(token) > 4096:
+        raise ValueError("Invalid episode preview")
+    preview = _signer.loads(token, salt="subscription-episode-preview", max_age=900)
+    if preview["detail_keys"] != source["keys"]:
+        raise ValueError("The episode preview belongs to a different detail")
+    return preview["subscription"]
+
+
+def sign_episode_context(context):
+    return _signer.dumps(context, salt="subscription-episode-selection")
+
+
+def read_episode_context(token):
+    if not isinstance(token, str) or len(token) > 16384:
+        raise ValueError("Invalid episode selection context")
+    return _signer.loads(token, salt="subscription-episode-selection", max_age=900)
+
+
+def sign_source_cursor(cursor):
+    return _signer.dumps(cursor, salt="subscription-source-cursor")
+
+
+def read_source_cursor(token):
+    if not isinstance(token, str) or len(token) > 16384:
+        raise ValueError("Invalid episode source cursor")
+    try:
+        return _signer.loads(token, salt="subscription-source-cursor", max_age=120)
+    except SignatureExpired:
+        # An expired snapshot starts a new check with the same verified detail.
+        return None

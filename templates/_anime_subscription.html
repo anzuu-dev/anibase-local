@@ -4,6 +4,8 @@
      data-retry-url="{{ url_for('api_subscription_retry') }}"
      data-folder-url="{{ url_for('pick_settings_folder') }}"
      data-lookup-url="{{ url_for('api_subscription_lookup') }}"
+     data-episodes-url="/api/subscriptions/episodes"
+     data-episode-downloads-url="/api/subscriptions/episode-downloads"
      data-subscribe-url="{{ url_for('api_subscription_subscribe') }}"
      data-unsubscribe-url="{{ url_for('api_subscription_unsubscribe') }}">
     <button type="button" class="{{ subscription_button_class }}" data-subscription-open aria-haspopup="dialog" disabled>
@@ -80,12 +82,30 @@
             <label for="subscriptionSeason">TVDB season</label>
             <select id="subscriptionSeason" name="season" required></select>
             <small>Only future episodes of this season will be monitored.</small>
-            <button type="submit" class="subscription-primary">Subscribe</button>
+            <button type="submit" class="subscription-primary">Continue</button>
         </form>
+        <section class="subscription-episodes" data-episode-panel aria-labelledby="subscriptionEpisodesHeading" hidden>
+            <h3 id="subscriptionEpisodesHeading" tabindex="-1">Missing Episodes</h3>
+            <p data-episode-note></p>
+            <a class="subscription-secondary" href="{{ url_for('settings_page') }}#settings-automatic-downloads"
+               data-episode-source-settings hidden>Open Automatic Downloads Settings</a>
+            <p data-episode-attribution hidden></p>
+            <label class="subscription-episode-choice" data-episode-select-all hidden>
+                <input type="checkbox"> Select All
+            </label>
+            <p data-episode-selection role="status"></p>
+            <ul data-episode-list></ul>
+            <div class="subscription-actions">
+                <button type="button" class="subscription-primary" data-episode-submit>Subscribe</button>
+                <button type="button" class="subscription-secondary" data-episode-refresh>Check Status</button>
+                <button type="button" class="subscription-ghost" data-episode-back>Back</button>
+            </div>
+        </section>
         <div class="subscription-actions" data-subscription-actions>
             <a class="subscription-primary" data-subscription-play hidden>Play Episode</a>
             <a class="subscription-secondary" data-subscription-manage href="{{ url_for('settings_page') }}#settings-automatic-downloads" hidden>Open Settings</a>
             <button type="button" class="subscription-secondary" data-subscription-progress hidden>Check Status</button>
+            <button type="button" class="subscription-secondary" data-subscription-episodes-open hidden>Download Missing Episodes</button>
             <button type="button" class="subscription-ghost" data-subscription-remove hidden>Unsubscribe</button>
         </div>
         <div class="subscription-actions" data-subscription-confirm hidden>
