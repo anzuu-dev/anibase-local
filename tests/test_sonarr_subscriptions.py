@@ -120,6 +120,8 @@ class SubscriptionFlowTests(unittest.TestCase):
                        "resources": {"quality_profile_id": 7}}
         self.show = None
         self.posts = 0
+        self.next_series_id = 8
+        self.tags = []
         self.lose_response = False
         self.refresh_pending = False
         self.imported_files = []
@@ -146,6 +148,11 @@ class SubscriptionFlowTests(unittest.TestCase):
         stack.enter_context(patch.object(subscriptions, "load_settings", return_value={"library_paths": [str(self.library)]}))
 
     def call(self, endpoint, query=None, method="GET", data=None):
+        if endpoint == "tag":
+            if method == "POST":
+                self.tags.append({"id": len(self.tags) + 1, **data})
+                return
+            return copy.deepcopy(self.tags)
         if endpoint == "series/lookup":
             return [candidate()]
         if endpoint == "series" and method == "GET":
@@ -156,11 +163,12 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertFalse(data["monitored"])
             self.assertFalse(data["addOptions"]["searchForMissingEpisodes"])
             self.assertFalse(data["addOptions"]["searchForCutoffUnmetEpisodes"])
-            self.show = {**data, "id": 8, "addOptions": data["addOptions"] if self.refresh_pending else None}
+            self.show = {**data, "id": self.next_series_id,
+                         "addOptions": data["addOptions"] if self.refresh_pending else None}
             if self.lose_response:
                 raise SonarrDiagnosticError("sonarr_unreachable")
             return
-        if endpoint == "series/8":
+        if self.show and endpoint == f'series/{self.show["id"]}':
             if method == "GET":
                 return copy.deepcopy(self.show)
             assert self.show is not None and data is not None
@@ -185,6 +193,12 @@ class SubscriptionFlowTests(unittest.TestCase):
                 if row["id"] in data["episodeIds"]:
                     row["monitored"] = data["monitored"]
             return
+        if endpoint.startswith("episode/"):
+            episode_id = int(endpoint.split("/")[-1])
+            for row in self.episodes:
+                if row["id"] == episode_id:
+                    return copy.deepcopy(row)
+            raise SonarrDiagnosticError("sonarr_api_error", status_code=404)
         if endpoint == "episodefile":
             return self.imported_files
         if endpoint == "queue":
@@ -355,6 +369,209 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(self.posts, 1)
         self.assertEqual(self.monitored(), [12])
 
+    def test_recreating_series_rebinds_every_season_and_preserves_local_files(self):
+        for season in (1, 2, 3):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": min(season, 2)})
+        subscriptions.unsubscribe(source(3))
+        old = subscriptions._read(self.profile)
+        video = Path(old[0]["path"]) / "Season 01" / "Example Show - S01E01.mkv"
+        video.parent.mkdir(parents=True)
+        video.write_bytes(b"original video")
+        self.show = None
+        self.next_series_id = 9
+        self.refresh_pending = True
+        self.lose_response = True
+        for row in self.episodes:
+            row.update(id=row["id"] + 100, seriesId=9, monitored=False)
+        self.assertEqual(subscriptions.subscribe(source(1), None)["state"], "adding")
+        rebound = subscriptions._read(self.profile)
+        self.assertEqual([row["series_id"] for row in rebound], [9, 9, 9])
+        self.assertEqual([row["since"] for row in rebound], [row["since"] for row in old])
+        self.assertEqual([subscriptions.link_reference(row) for row in rebound],
+                         [subscriptions.link_reference(row) for row in old])
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        subscriptions.resume_pending()
+        self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["active", "active", "inactive"])
+        self.assertEqual(self.monitored(), [112, 122])
+        self.assertEqual(self.posts, 2)
+        self.assertEqual(subscriptions.unsubscribe(source(2))["state"], "inactive")
+        self.assertEqual(self.monitored(), [112])
+        self.assertEqual(video.read_bytes(), b"original video")
+
+    def test_recovery_does_not_adopt_a_foreign_series_with_the_same_tvdb_and_path(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        foreign = {**self.show, "id": 9, "monitored": False}
+        self.show = None
+        original = self.call
+
+        def reply(endpoint, **kwargs):
+            if endpoint == "series" and kwargs.get("method") == "POST":
+                self.show = copy.deepcopy(foreign)
+                raise SonarrDiagnosticError("sonarr_setup_timeout")
+            return original(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=reply):
+            with self.assertRaisesRegex(subscriptions.SubscriptionError, "not created by the AniBase recovery"):
+                subscriptions.subscribe(source(1), None)
+        pending = subscriptions._read(self.profile)
+        subscriptions.resume_pending()
+        self.assertEqual(subscriptions._read(self.profile), pending)
+        self.assertEqual([row["series_id"] for row in pending], [8, 8])
+        self.assertEqual(self.show, foreign)
+        self.assertEqual(self.posts, 1)
+
+    def test_pending_recovery_waits_for_tagged_series_and_repairs_references_after_restart(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        self.show = None
+        self.next_series_id = 9
+        self.lose_response = True
+        for row in self.episodes:
+            row.update(id=row["id"] + 100, seriesId=9, monitored=False)
+        original = self.call
+
+        def hide_series(endpoint, **kwargs):
+            if endpoint == "series" and kwargs.get("method", "GET") == "GET":
+                return []
+            return original(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=hide_series):
+            with self.assertRaises(SonarrDiagnosticError):
+                subscriptions.subscribe(source(1), None)
+            pending, sibling = subscriptions._read(self.profile)
+            self.assertIn("series_recovery_tag", pending)
+            self.assertEqual((pending["series_id"], sibling["series_id"]), (8, 8))
+            with patch.object(subscriptions, "pending_changes", Event()) as retry:
+                retry.set()
+                subscriptions.resume_pending()
+                self.assertTrue(retry.is_set())
+
+        with patch.object(subscriptions, "pending_changes", Event()):
+            subscriptions.resume_pending()
+            self.assertFalse(subscriptions.pending_changes.is_set())
+        links = subscriptions._read(self.profile)
+        self.assertEqual([(row["series_id"], row["phase"]) for row in links], [(9, "active"), (9, "active")])
+        self.assertNotIn("series_recovery_tag", links[0])
+        self.assertEqual(self.monitored(), [112, 122])
+        self.assertEqual(self.posts, 2)
+
+    def test_unsubscribe_during_series_recovery_restores_only_remaining_season(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        self.show = None
+        self.next_series_id = 9
+        self.refresh_pending = True
+        for row in self.episodes:
+            row.update(id=row["id"] + 100, seriesId=9, monitored=False)
+        self.assertEqual(subscriptions.subscribe(source(1), None)["state"], "adding")
+        self.assertEqual(subscriptions.unsubscribe(source(1))["state"], "removing")
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+
+        subscriptions.resume_pending()
+
+        self.assertEqual([(row["series_id"], row["phase"]) for row in subscriptions._read(self.profile)],
+                         [(9, "inactive"), (9, "active")])
+        self.assertEqual(self.monitored(), [122])
+        self.assertEqual(self.posts, 2)
+
+    def test_other_series_can_save_without_losing_recovery_tag_for_invalid_sibling_folder(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        self.show = None
+        self.next_series_id = 9
+        for row in self.episodes:
+            row.update(id=row["id"] + 100, seriesId=9, monitored=False)
+        original_call = self.call
+
+        def hide_series(endpoint, **kwargs):
+            if endpoint == "series" and kwargs.get("method", "GET") == "GET":
+                return []
+            return original_call(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=hide_series):
+            self.assertEqual(subscriptions.subscribe(source(1), None)["state"], "adding")
+        recovering, sibling = subscriptions._read(self.profile)
+        self.assertIn("series_recovery_tag", recovering)
+        other = {**sibling, "keys": ["anilist:99"], "phase": "removing", "series_id": 10,
+                 "tvdb_id": 42002, "path": str(self.library / "Other Show")}
+        subscriptions._save(self.profile, [recovering, sibling, other])
+        other_series = {**self.show, "id": 10, "tvdbId": 42002, "path": other["path"], "tags": []}
+        validate_destination = subscriptions.valid_destination
+
+        def call(endpoint, **kwargs):
+            query = kwargs.get("query") or {}
+            if endpoint == "series" and query.get("tvdbId") == 42002:
+                return [copy.deepcopy(other_series)]
+            if endpoint == "episode" and query.get("seriesId") == 10:
+                return []
+            return original_call(endpoint, **kwargs)
+
+        def unavailable_sibling(link, library):
+            return link["keys"] != sibling["keys"] and validate_destination(link, library)
+
+        with patch.object(self, "call", side_effect=call):
+            with patch.object(subscriptions, "valid_destination", side_effect=unavailable_sibling):
+                subscriptions.resume_pending()
+            saved_recovering, saved_sibling, saved_other = subscriptions._read(self.profile)
+            self.assertEqual(saved_other, {**other, "phase": "inactive"})
+            self.assertEqual(saved_recovering, recovering)
+            self.assertEqual(saved_sibling, sibling)
+            self.assertFalse(self.show["monitored"])
+
+            # Startup schedules the worker with a fresh event and the same saved profile.
+            with patch.object(subscriptions, "pending_changes", Event()) as pending:
+                pending.set()
+                subscriptions.resume_pending()
+                self.assertFalse(pending.is_set())
+
+        settled = subscriptions._read(self.profile)
+        self.assertEqual([(row["series_id"], row["phase"]) for row in settled],
+                         [(9, "active"), (9, "active"), (10, "inactive")])
+        self.assertNotIn("series_recovery_tag", settled[0])
+        self.assertTrue(self.show["monitored"])
+        self.assertEqual(self.monitored(), [112, 122])
+        self.assertEqual(self.posts, 2)
+
+    def test_failed_rebind_write_keeps_shared_and_saved_references_unchanged(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        links = subscriptions._read(self.profile)
+        links[0].update(phase="adding", series_recovery_tag="anibase-recovery-fixture",
+                        monitoring_episode_ids={"1": [11, 12]})
+        subscriptions._save(self.profile, links)
+        self.tags = [{"id": 1, "label": links[0]["series_recovery_tag"]}]
+        replacement = {**self.show, "id": 9, "monitored": False, "tags": [1]}
+        expected = copy.deepcopy(links)
+
+        with patch.object(subscriptions, "atomic_write_json_file", side_effect=OSError("Cannot save profile")):
+            with self.assertRaises(OSError):
+                subscriptions._bind_recovered_series(
+                    self.call, self.profile, links, links[0], replacement, self.library, 7,
+                )
+
+        self.assertEqual(links, expected)
+        self.assertEqual(subscriptions._read(self.profile), expected)
+
+    def test_legacy_pending_recovery_repairs_old_sibling_id_using_saved_owner(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        links = subscriptions._read(self.profile)
+        links[0].update(phase="adding", series_id=9)
+        subscriptions._save(self.profile, links)
+        self.show.update(id=9, monitored=False)
+        for row in self.episodes:
+            row.update(id=row["id"] + 100, seriesId=9, monitored=row["seasonNumber"] in (1, 2))
+
+        subscriptions.resume_pending()
+
+        self.assertEqual([(row["series_id"], row["phase"]) for row in subscriptions._read(self.profile)],
+                         [(9, "active"), (9, "active")])
+        self.assertEqual(self.monitored(), [112, 122])
+        self.assertEqual(self.posts, 1)
+
     def test_pending_add_finishes_without_another_browser_request(self):
         self.refresh_pending = True
         choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
@@ -499,6 +716,63 @@ class SubscriptionFlowTests(unittest.TestCase):
 
     def test_empty_episode_confirmation_leaves_subscription_pending(self):
         self.assert_empty_episode_read_leaves_subscription_pending(complete_reads=2)
+
+    def test_retry_releases_deleted_ids_but_keeps_episodes_omitted_from_the_list(self):
+        self.refresh_pending = True
+        subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
+        self.refresh_pending = False
+        self.show["addOptions"] = None
+        original = self.call
+        views = iter(({11, 12}, {12}))
+        lookup_error = False
+
+        def reply(endpoint, **kwargs):
+            if endpoint == "episode/11" and lookup_error:
+                raise SonarrDiagnosticError("sonarr_api_error", status_code=503)
+            rows = original(endpoint, **kwargs)
+            if endpoint == "episode":
+                ids = next(views, {12})
+                return [row for row in rows if row["id"] in ids]
+            return rows
+
+        with patch.object(self, "call", side_effect=reply):
+            subscriptions.resume_pending()
+            subscriptions.resume_pending()
+            self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "adding")
+            self.assertFalse(self.show["monitored"])
+            self.episodes = [row for row in self.episodes if row["id"] != 11]
+            lookup_error = True
+            subscriptions.resume_pending()
+            self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "adding")
+            self.assertFalse(self.show["monitored"])
+            lookup_error = False
+            subscriptions.resume_pending()
+
+        self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "active")
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+
+    def test_unsubscribe_releases_deleted_episode_ids_and_preserves_other_season(self):
+        for season in (1, 2):
+            subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
+        original = self.call
+
+        def interrupted(endpoint, **kwargs):
+            if endpoint == "series/8" and kwargs.get("method") == "PUT":
+                raise SonarrDiagnosticError("sonarr_setup_timeout")
+            return original(endpoint, **kwargs)
+
+        with patch.object(self, "call", side_effect=interrupted):
+            with self.assertRaises(SonarrDiagnosticError):
+                subscriptions.unsubscribe(source(1))
+        self.episodes = [row for row in self.episodes if row["seasonNumber"] != 1]
+        subscriptions.resume_pending()
+
+        removed, sibling = subscriptions._read(self.profile)
+        self.assertEqual((removed["phase"], sibling["phase"]), ("inactive", "active"))
+        self.assertNotIn("monitoring_episode_ids", removed)
+        self.assertTrue(self.show["monitored"])
+        self.assertEqual(self.monitored(), [22])
 
     def test_repeated_partial_episode_reads_stay_pending_across_restart(self):
         self.refresh_pending = True

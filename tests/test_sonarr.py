@@ -31,6 +31,7 @@ from anibase.integrations.sonarr import (
     _managed_record,
     probe_sonarr,
     queue_records,
+    series_api,
 )
 from anibase.web import create_app
 
@@ -144,6 +145,17 @@ class SonarrDiagnosticsTests(unittest.TestCase):
                     probe_sonarr(port, _KEY, self.profile)
                 self.assertEqual(caught.exception.code, expected)
                 self.assertEqual(len(calls), 1)
+
+    def test_episode_lookup_preserves_not_found_and_service_error_status(self):
+        replies = [json_reply(self.status), (404, {}, b""), (503, {}, b"")]
+        with sonarr_server(replies) as (port, calls), series_api(port, _KEY, self.profile) as call:
+            for status in (404, 503):
+                with self.assertRaises(SonarrDiagnosticError) as caught:
+                    call("episode/11")
+                self.assertEqual(caught.exception.code, "sonarr_api_error")
+                self.assertEqual(caught.exception.status_code, status)
+        self.assertEqual([path for path, _ in calls],
+                         ["/api/v3/system/status", "/api/v3/episode/11", "/api/v3/episode/11"])
 
     def test_timeout_reports_unreachable_without_request_details(self):
         with patch.object(requests.Session, "get", side_effect=requests.Timeout(_KEY)):

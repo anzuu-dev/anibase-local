@@ -35,6 +35,19 @@
     let syncSource;
     let dialogRevision = 0;
     let readRequest;
+    let statusRequired = false;
+    let progressAction = 'status';
+
+    async function change(action, payload) {
+        const signal = AbortSignal.timeout(28000);
+        try {
+            return await post(action, payload, signal);
+        } catch (error) {
+            if (!signal.aborted && typeof error.code === 'string') throw error;
+            statusRequired = true;
+            throw new Error('Could not confirm the change. Select Check Status before trying again.');
+        }
+    }
 
     async function post(action, payload = {}, signal) {
         let response, data;
@@ -86,7 +99,7 @@
     }
 
     function watchTransfer(retryDelay = 0) {
-        if (!dialog.open || document.hidden || !confirmation.hidden) return;
+        if (statusRequired || !dialog.open || document.hidden || !confirmation.hidden) return;
         const pending = state === 'adding' || state === 'removing';
         if (!pending && state !== 'active') return;
         const stage = lastData?.import_status?.state;
@@ -160,10 +173,12 @@
         settings.hidden = true;
         manage.hidden = true;
         setup.hidden = true;
-        progress.hidden = !['active', 'adding', 'removing', 'needs_attention', 'inactive'].includes(state);
+        progress.hidden = !['active', 'adding', 'removing', 'needs_attention', 'inactive', 'idle'].includes(state);
+        progressAction = ['adding', 'removing', 'needs_attention', 'inactive', 'idle'].includes(state) ? state : 'status';
         progress.textContent = state === 'removing' ? 'Retry Unsubscribe'
             : state === 'inactive' ? 'Resubscribe'
-            : ['adding', 'needs_attention'].includes(state) ? 'Retry Subscribe' : 'Check Status';
+            : ['adding', 'needs_attention'].includes(state) ? 'Retry Subscribe'
+                : state === 'idle' ? 'Subscribe' : 'Check Status';
         remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
         play.hidden = true;
         play.removeAttribute('href');
@@ -257,7 +272,7 @@
         } else if (state === 'disabled') {
             renderSetup(data);
         } else {
-            announce('Looking for a matching series…');
+            announce(state === 'idle' ? 'Choose Subscribe to look up the series.' : 'Check the subscription status to continue.');
         }
         watchTransfer(startedWaiting ? 5000 : 0);
     }
@@ -293,7 +308,7 @@
     }
 
     async function subscribe(payload, current) {
-        const data = await post('subscribe', payload);
+        const data = await change('subscribe', payload);
         if (!current()) return;
         render(data);
         if (data.state === 'active') {
@@ -316,19 +331,20 @@
     async function checkStatus(current) {
         const data = await read('status', { include_import: true });
         if (!current()) return;
+        statusRequired = false;
         render(data);
         return data;
     }
 
-    async function refreshSetup(current, attempts = 40) {
+    async function refreshSetup(current, attempts = 40, subscribeWhenReady = !statusRequired) {
         const data = await checkStatus(current);
         if (!data) return;
-        if (data.state === 'idle') {
+        if (data.state === 'idle' && subscribeWhenReady) {
             await lookup('', current);
         } else if (data.state === 'disabled' && ['setting_up', 'starting', 'pausing'].includes(setupState)) {
             if (attempts > 0) {
                 poll = window.setTimeout(() => {
-                    if (current()) run(next => refreshSetup(next, attempts - 1));
+                    if (current()) run(next => refreshSetup(next, attempts - 1, subscribeWhenReady));
                 }, 1500);
             } else {
                 announce('Setup is still running. Check its status to continue.');
@@ -361,7 +377,18 @@
             confirmation.hidden = true;
             actions.hidden = false;
             progress.hidden = false;
-            if (error.code?.startsWith('sonarr_') || error.code === 'subscription_conflict') manage.hidden = false;
+            progressAction = 'status';
+            progress.textContent = 'Check Status';
+            if (statusRequired) {
+                stopPolling();
+                remove.hidden = true;
+                search.hidden = true;
+                choice.hidden = true;
+                setup.hidden = true;
+                return;
+            }
+            if (typeof error.code === 'string'
+                    && (error.code.startsWith('sonarr_') || error.code === 'subscription_conflict')) manage.hidden = false;
             if (error.code !== 'invalid_detail_choice') watchTransfer(error.code === 'subscription_read_busy' ? 2000 : 5000);
             if (['idle', 'inactive'].includes(lastData?.state) && state !== 'unavailable') search.hidden = false;
         } finally {
@@ -370,10 +397,7 @@
             syncSource?.();
             busy = false;
             if (dialog.open && !current()) {
-                run(async next => {
-                    const data = await checkStatus(next);
-                    if (data && ['idle', 'inactive'].includes(data.state)) progress.hidden = false;
-                });
+                run(checkStatus);
             } else if (current()) {
                 if (!choice.hidden) choice.elements.series.focus();
                 else if (!search.hidden && candidates.length === 0) search.elements.query.focus();
@@ -386,7 +410,8 @@
         dialogRevision += 1;
         dialog.showModal();
         announce('Checking subscription…');
-        run(refreshSetup);
+        const subscribeWhenReady = !statusRequired && ['idle', 'disabled'].includes(state);
+        run(current => refreshSetup(current, 40, subscribeWhenReady));
     });
     dialog.addEventListener('close', () => {
         if (dialog.open) return;
@@ -406,7 +431,7 @@
         const payload = window.AniBaseRssSources.payload(setup);
         run(async current => {
             const action = ['error', 'incomplete'].includes(setupState) ? 'retry' : 'enable';
-            await post(action, payload);
+            await change(action, payload);
             if (!current()) return;
             announce('Setting up Automatic Downloads…');
             await refreshSetup(current);
@@ -439,21 +464,22 @@
     });
     stop.addEventListener('click', () => run(async current => {
         announce('Stopping your subscription…');
-        const data = await post('unsubscribe');
+        const data = await change('unsubscribe');
         if (!current()) return;
         render(data);
         dialog.querySelector('.subscription-dialog-close').focus();
     }));
     progress.addEventListener('click', () => run(async current => {
-        if (state === 'disabled') return refreshSetup(current);
+        const requestedAction = progressAction;
+        if (statusRequired || state === 'disabled') return refreshSetup(current, 40, false);
         const data = await checkStatus(current);
-        if (!data) return;
-        if (data.state === 'removing') {
-            const next = await post('unsubscribe');
+        if (requestedAction === 'status' || data?.state !== requestedAction) return;
+        if (requestedAction === 'removing') {
+            const next = await change('unsubscribe');
             if (current()) render(next);
-        } else if (['adding', 'needs_attention'].includes(data.state)) {
+        } else if (['adding', 'needs_attention'].includes(requestedAction)) {
             await subscribe({}, current);
-        } else if (['idle', 'inactive'].includes(data.state)) {
+        } else if (['idle', 'inactive'].includes(requestedAction)) {
             await lookup('', current);
         }
     }));

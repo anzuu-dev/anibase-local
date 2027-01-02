@@ -20,6 +20,8 @@
     let listRequest;
     let confirmation;
     let changing = false;
+    let unconfirmedRemoval;
+    const removalStatusMessage = 'Could not confirm the unsubscribe. Check Status or Refresh List before trying again.';
 
     async function post(action, body, signal) {
         let response, data;
@@ -33,7 +35,9 @@
             data = await response.json();
         } catch (error) {
             if (signal?.aborted) throw error;
-            throw new Error('Could not reach AniBase. Try again.');
+            const unavailable = new Error('Could not reach AniBase. Try again.');
+            unavailable.code = 'transport';
+            throw unavailable;
         }
         if (!response.ok || !data.ok) throw new Error(data.message || 'Could not check subscriptions. Try again.');
         return data;
@@ -51,9 +55,9 @@
         for (const row of list.children) {
             const disabled = !ready || row.getAttribute('aria-busy') === 'true';
             row.querySelector('[data-subscription-check]').disabled = disabled;
-            row.querySelector('[data-subscription-cancel-link]').disabled = disabled || changing;
+            row.querySelector('[data-subscription-cancel-link]').disabled = disabled || changing || Boolean(unconfirmedRemoval);
         }
-        confirm.disabled = !ready || changing;
+        confirm.disabled = !ready || changing || Boolean(unconfirmedRemoval);
         confirm.textContent = changing ? 'Unsubscribing…' : 'Unsubscribe';
     }
 
@@ -148,8 +152,14 @@
         more.disabled = true;
         list.setAttribute('aria-busy', 'true');
         try {
+            const pending = unconfirmedRemoval;
+            if (pending) page = 1;
+            const status = pending
+                ? await post('status', { subscription: pending.subscription }, controller.signal)
+                : null;
             const data = await post('list', { page }, controller.signal);
             if (listRequest !== controller) return;
+            if (status) verifyRemoval(pending, status);
             setupState = data.setup_state;
             const rows = data.subscriptions.map(makeRow);
             if (page === 1) list.replaceChildren(...rows);
@@ -158,7 +168,9 @@
             more.hidden = !nextPage;
             empty.hidden = list.children.length !== 0;
             updateControls();
-            if (!keepFeedback) {
+            if (unconfirmedRemoval) {
+                announce(removalStatusMessage, true);
+            } else if (!keepFeedback) {
                 const guidance = {
                     paused: 'Resume Automatic Downloads to check or change subscriptions.',
                     setting_up: 'Wait for Automatic Downloads setup to finish.',
@@ -181,19 +193,33 @@
         }
     }
 
+    function verifyRemoval(record, data) {
+        if (unconfirmedRemoval !== record) return;
+        if (data.state === 'disabled') {
+            throw new Error('Resume Automatic Downloads, then check the subscription status.');
+        }
+        unconfirmedRemoval = undefined;
+        updateControls();
+    }
+
     async function checkStatus(row, record) {
+        const pending = unconfirmedRemoval;
         row.setAttribute('aria-busy', 'true');
         updateControls();
         announce(`Checking ${record.title}…`);
         try {
             const data = await post('status', { subscription: record.subscription }, AbortSignal.timeout(28000));
             if (!row.isConnected) return;
+            if (pending === record) verifyRemoval(record, data);
             if (data.state === 'inactive') {
+                row.remove();
+                empty.hidden = list.children.length !== 0;
                 await loadList();
                 return;
             }
             renderRowState(row, data);
-            announce();
+            if (unconfirmedRemoval) announce(removalStatusMessage, true);
+            else announce();
         } catch (error) {
             if (row.isConnected) announce(error.message, true);
         } finally {
@@ -209,7 +235,7 @@
         confirmError.hidden = true;
         updateControls();
         try {
-            const data = await post('unsubscribe', { subscription: record.subscription });
+            const data = await post('unsubscribe', { subscription: record.subscription }, AbortSignal.timeout(28000));
             if (dialog.open) dialog.close();
             if (data.state === 'removing') {
                 if (row.isConnected) renderRowState(row, data);
@@ -221,7 +247,12 @@
                 refresh.focus();
             }
         } catch (error) {
-            if (dialog.open) {
+            if (error.name === 'TimeoutError' || error.code === 'transport') {
+                unconfirmedRemoval = record;
+                if (dialog.open) dialog.close();
+                announce(removalStatusMessage, true);
+                refresh.focus();
+            } else if (dialog.open) {
                 confirmErrorText.textContent = error.message;
                 confirmError.hidden = false;
             } else {

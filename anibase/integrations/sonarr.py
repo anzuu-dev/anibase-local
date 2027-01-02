@@ -54,8 +54,9 @@ _ERROR_MESSAGES = {
 
 
 class SonarrDiagnosticError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, *, status_code=None):
         self.code = code
+        self.status_code = status_code
         super().__init__(_ERROR_MESSAGES[code])
 
 
@@ -77,7 +78,7 @@ def _exchange(session, url, *, method="GET", data=None, deadline=None, expect_js
                     and re.search(r"/api/v3/indexer(?:/test|/\d+)?$", url)):
                 raise SonarrDiagnosticError("sonarr_rss_rejected")
             if not 200 <= response.status_code < 300:
-                raise SonarrDiagnosticError("sonarr_api_error")
+                raise SonarrDiagnosticError("sonarr_api_error", status_code=response.status_code)
             if not expect_json:
                 return None
             payload = bytearray()

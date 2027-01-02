@@ -7,6 +7,7 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from anibase.constants import VIDEO_EXTENSIONS
 from anibase.db import db_connection
@@ -164,6 +165,64 @@ def valid_destination(link, library):
         return False
 
 
+def _recovery_links(links, link, library):
+    related = [row for row in links if row["tvdb_id"] == link["tvdb_id"]]
+    folder = Path(link["path"])
+    if any(row.get("phase") != "inactive" and (
+        Path(row["path"]) != folder or not valid_destination(row, library)
+    ) for row in related):
+        raise SubscriptionError("The subscriptions for this Sonarr series use different or unavailable folders.")
+    return [row for row in related if Path(row["path"]) == folder]
+
+
+def _recovery_tag_id(call, label):
+    tags = [row for row in _records(call("tag")) if row.get("label") == label]
+    if len(tags) > 1:
+        raise SubscriptionError("Sonarr returned conflicting tags for this series recovery.")
+    return _record_id(tags[0]) if tags else None
+
+
+def _bind_recovered_series(call, profile, links, link, series, library, quality):
+    identifier = _owned(series, {**link, "series_id": None})
+    tag_id = _recovery_tag_id(call, link["series_recovery_tag"])
+    if (series.get("qualityProfileId") != quality or tag_id is None
+            or not isinstance(series.get("tags"), list) or tag_id not in series["tags"]):
+        raise SubscriptionError("This Sonarr series was not created by the AniBase recovery.")
+    related = _recovery_links(links, link, library)
+    _rebind_series_references(profile, links, link, related, identifier)
+
+
+def _rebind_series_references(profile, links, link, related, identifier):
+    replacements = {id(row): dict(row) for row in related}
+    for updated in replacements.values():
+        if updated.get("series_id") != identifier:
+            updated["series_id"] = identifier
+            updated.pop("monitoring_episode_ids", None)
+            updated.pop("monitoring_started", None)
+    recovered = replacements[id(link)]
+    recovered.pop("series_recovery_tag", None)
+    recovered["monitoring_started"] = True
+    recovered["series_rebuilt"] = True
+    # A worker may continue to another series after a save failure. Keep the
+    # shared records unchanged until the replacement has been saved.
+    _save(profile, [replacements.get(id(row), row) for row in links])
+    for row in related:
+        row.clear()
+        row.update(replacements[id(row)])
+
+
+def _repair_stale_series_references(profile, links, link, series, library):
+    """Repair a legacy mixed-ID group only if a saved reference already owns the series."""
+    related = _recovery_links(links, link, library)
+    identifier = _record_id(series)
+    if not any(row.get("series_id") != identifier for row in related):
+        return
+    owner = next((row for row in related if row.get("series_id") == identifier), None)
+    if owner is not None:
+        _owned(series, owner)
+        _rebind_series_references(profile, links, link, related, identifier)
+
+
 def active_in_library(profile, library):
     return [link for link in _read(profile) if link["phase"] == "active" and valid_destination(link, library)]
 
@@ -254,6 +313,19 @@ def _episodes(call, identifier, season):
     return rows
 
 
+def _deleted_episode_ids(call, missing):
+    deleted = set()
+    # Bound the number of lookups per retry, so a long season can make
+    # progress without spending the entire Sonarr session on deleted IDs.
+    for episode_id in sorted(missing)[:16]:
+        try:
+            call(f"episode/{episode_id}")
+        except SonarrDiagnosticError as error:
+            if error.code == "sonarr_api_error" and error.status_code == 404:
+                deleted.add(episode_id)
+    return deleted
+
+
 def _airtime(episode):
     try:
         date = datetime.fromisoformat(episode.get("airDateUtc", "").replace("Z", "+00:00"))
@@ -303,6 +375,8 @@ def _reconcile(call, profile, links, link, series):
         link["phase"] = "inactive"
         link.pop("monitoring_started", None)
         link.pop("monitoring_episode_ids", None)
+        link.pop("series_recovery_tag", None)
+        link.pop("series_rebuilt", None)
         _save(profile, links)
         return _show(link)
     identifier = _owned(series, link)
@@ -318,9 +392,14 @@ def _reconcile(call, profile, links, link, series):
                 and row["phase"] == "active"]
     other = {row["season"] for row in siblings}
     prior = {number for number, enabled in _season_flags(series).items() if enabled}
+    restore_siblings = not adding and link.get("series_rebuilt")
     # Unsubscribe keeps the other seasons' current flags. Re-enabling a season
     # would also enable its old episodes, even if Sonarr cannot list them.
-    selected = other | {season} if adding else other & prior
+    selected = set(other)
+    if adding:
+        selected.add(season)
+    elif not restore_siblings:
+        selected &= prior
     if (season not in other or prior != selected or bool(series.get("monitored")) != bool(selected)
             or link.get("monitoring_started")):
         if not selected <= set(seasons(series)):
@@ -328,31 +407,33 @@ def _reconcile(call, profile, links, link, series):
         cutoffs = {}
         for row in siblings + ([link] if adding else []):
             _owned(series, row)
-            if adding:
+            if adding or restore_siblings:
                 number = row["season"]
                 cutoff = _subscription_cutoff(row)
                 cutoffs[number] = min(cutoffs.get(number, cutoff), cutoff)
-        affected_seasons = selected if adding else ({season} if season not in other else set())
+        affected_seasons = set(cutoffs)
+        if not adding and season not in other:
+            affected_seasons.add(season)
 
         def read_episodes(number):
             rows = _episodes(call, identifier, number)
             seen = {row["id"] for row in rows}
             saved_ids = link.get("monitoring_episode_ids", {})
             known = set(saved_ids.get(str(number), ()))
-            # Keep the union on disk before any monitoring write. Retry and
-            # restart may both see a partial list, including newly added IDs.
-            if seen - known:
-                link["monitoring_episode_ids"] = {**saved_ids, str(number): sorted(known | seen)}
+            # A season listing may be partial. Remove an ID only when the
+            # direct episode endpoint confirms that it no longer exists.
+            expected = (known | seen) - _deleted_episode_ids(call, known - seen)
+            if expected != known:
+                link["monitoring_episode_ids"] = {**saved_ids, str(number): sorted(expected)}
                 _save(profile, links)
-            if not known <= seen:
+            if not expected <= seen or (number in cutoffs and not rows):
                 raise MonitoringUnconfirmed("Sonarr did not confirm episode monitoring. Check the subscription to retry.")
             return rows
 
         affected_seasons = sorted(affected_seasons)
         try:
             for number in affected_seasons:
-                if not read_episodes(number) and adding:
-                    return _show(link)
+                read_episodes(number)
         except MonitoringUnconfirmed:
             if link.get("monitoring_started") and series.get("monitored"):
                 _set_series(call, series, False, prior)
@@ -371,6 +452,8 @@ def _reconcile(call, profile, links, link, series):
     link["phase"] = "active" if adding else "inactive"
     link.pop("monitoring_started", None)
     link.pop("monitoring_episode_ids", None)
+    link.pop("series_recovery_tag", None)
+    link.pop("series_rebuilt", None)
     _save(profile, links)
     return _show(link, also_monitored=not adding and bool(other), same_season=not adding and season in other)
 
@@ -386,7 +469,8 @@ def resume_pending():
             links = _read(profile)
             pending = [link for link in links if link["phase"] in ("adding", "removing")]
             eligible = [link for link in pending
-                        if type(link.get("series_id")) is int and link["series_id"] > 0
+                        if ((type(link.get("series_id")) is int and link["series_id"] > 0)
+                            or link.get("series_recovery_tag"))
                         and sum(other["tvdb_id"] == link["tvdb_id"] for other in pending) == 1]
             quality = config["resources"].get("quality_profile_id")
             if not eligible or type(quality) is not int or quality <= 0:
@@ -403,8 +487,17 @@ def resume_pending():
                         continue
                     try:
                         series = _existing(call, link["tvdb_id"])
-                        if (not series or series.get("qualityProfileId") != quality
-                                or series.get("id") != link["series_id"]):
+                        if not series:
+                            if link.get("series_recovery_tag"):
+                                retry = True
+                            continue
+                        if series.get("qualityProfileId") != quality:
+                            continue
+                        if link.get("series_recovery_tag"):
+                            _bind_recovered_series(call, profile, links, link, series, Path(paths["library_path"]), quality)
+                        elif link["phase"] == "adding":
+                            _repair_stale_series_references(profile, links, link, series, Path(paths["library_path"]))
+                        if series.get("id") != link["series_id"]:
                             continue
                         # Older profiles did not record the start of mutations.
                         # A paused series with another active link can be left
@@ -684,7 +777,7 @@ def subscribe(source, choice):
                      owners[0] if owners else None)
         if series and not (link or owner):
             raise SubscriptionError("This series already exists in Sonarr outside AniBase subscriptions.")
-        if series and owner:
+        if series and owner and not (link and link.get("series_recovery_tag")):
             _owned(series, owner)
         if series and series.get("qualityProfileId") != quality:
             raise SubscriptionError("The series quality profile differs from the profile selected in Settings.")
@@ -718,6 +811,9 @@ def subscribe(source, choice):
                 previous = _existing(call, previous_id)
                 if previous and Path(previous.get("path") or "").resolve() == path:
                     raise SubscriptionError("A different Sonarr series still uses this folder. Choose a different series.")
+        recreating = not series and any(
+            row.get("series_id") is not None for row in _recovery_links(links, link, root)
+        )
         if link.get("phase") != "adding":
             if link.get("phase") == "active" and series and series.get("monitored") and _season_flags(series).get(season):
                 _owned(series, link)
@@ -737,10 +833,8 @@ def subscribe(source, choice):
             _save(profile, links)
 
         if not series:
-            if link.get("series_id") is not None:
-                link["series_id"] = None
-                link.pop("monitoring_started", None)
-                link.pop("monitoring_episode_ids", None)
+            if recreating and not link.get("series_recovery_tag"):
+                link["series_recovery_tag"] = f"anibase-recovery-{uuid4().hex}"
                 _save(profile, links)
             data = {
                 "title": target["title"], "tvdbId": tvdb, "qualityProfileId": quality,
@@ -750,6 +844,14 @@ def subscribe(source, choice):
                 "addOptions": {"monitor": "none", "searchForMissingEpisodes": False,
                                "searchForCutoffUnmetEpisodes": False},
             }
+            if label := link.get("series_recovery_tag"):
+                tag_id = _recovery_tag_id(call, label)
+                if tag_id is None:
+                    call("tag", method="POST", data={"label": label})
+                    tag_id = _recovery_tag_id(call, label)
+                if tag_id is None:
+                    raise SubscriptionError("Sonarr did not confirm the tag for series recovery.")
+                data["tags"] = [tag_id]
             try:
                 call("series", method="POST", data=data)
             except SonarrDiagnosticError as error:
@@ -760,6 +862,10 @@ def subscribe(source, choice):
                     raise error
             else:
                 series = _existing(call, tvdb)
+        if series and link.get("series_recovery_tag"):
+            _bind_recovered_series(call, profile, links, link, series, root, quality)
+        elif series and owner and owner["series_id"] == series.get("id"):
+            _repair_stale_series_references(profile, links, link, series, root)
         return _reconcile(call, profile, links, link, series)
 
 
@@ -782,7 +888,11 @@ def _unsubscribe(select):
             raise SubscriptionError("Finish the pending subscription change for this series first.")
         series = _existing(call, link["tvdb_id"])
         if series:
-            _owned(series, link)
+            if link.get("series_recovery_tag"):
+                root = Path(config["options"]["library_path"])
+                _bind_recovered_series(call, profile, links, link, series, root, config["resources"].get("quality_profile_id"))
+            else:
+                _owned(series, link)
         link.update(phase="removing", revision=config["revision"])
         _save(profile, links)
         return _reconcile(call, profile, links, link, series)

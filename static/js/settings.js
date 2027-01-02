@@ -36,15 +36,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
         async function post(url, payload = {}) {
             let response, data;
+            const signal = AbortSignal.timeout(28000);
             try {
                 response = await fetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Action-Token': getSettingsActionToken() },
                     body: JSON.stringify(payload),
+                    signal,
                 });
                 data = await response.json();
             } catch {
-                throw new Error('Could not reach AniBase. Check your connection and try again.');
+                const error = new Error(signal.aborted ? 'Automatic Downloads took too long to respond.'
+                    : 'Could not reach AniBase. Check your connection and try again.');
+                error.code = 'transport';
+                throw error;
             }
             if (!response.ok || !data.ok) throw new Error(data.message || 'The request could not be completed.');
             return data;
@@ -132,8 +137,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 await post(url, payload);
                 await refresh();
             } catch (error) {
-                setBusy(false);
-                announce(error.message || 'Automatic Downloads could not be updated.', true);
+                const uncertain = error.code === 'transport';
+                setBusy(uncertain);
+                checkAgain.hidden = !uncertain;
+                announce(uncertain ? 'Could not confirm the change. Select Check Again before trying again.'
+                    : error.message || 'Automatic Downloads could not be updated.', true);
             }
         }
 
