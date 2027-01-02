@@ -205,6 +205,28 @@ def post_anilist_graphql(url, *, json, timeout, deadline=None):
     return response
 
 
+def finished_tv_episode_count(anilist_id, *, mal_id=None):
+    """Read the episode count for a completed TV entry by exact provider ID."""
+    query = "query ($id: Int!) { Media(id: $id, type: ANIME) { id idMal format status episodes } }"
+    try:
+        with post_anilist_graphql(_constants.ANILIST_API_URL,
+                                  json={"query": query, "variables": {"id": anilist_id}}, timeout=4) as response:
+            if response.status_code != 200:
+                return None
+            data = response.json()
+    except (requests.RequestException, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("errors") or not isinstance(data.get("data"), dict):
+        return None
+    media = data["data"].get("Media")
+    if (not isinstance(media, dict) or media.get("id") != anilist_id
+            or (mal_id and media.get("idMal") != mal_id)
+            or media.get("format") not in ("TV", "TV_SHORT") or media.get("status") != "FINISHED"):
+        return None
+    count = media.get("episodes")
+    return count if type(count) is int and count > 0 else None
+
+
 def refresh_anilist_metadata(anime_name, mapped_anilist_id=None):
     """Refresh one metadata cache in a worker without replacing a good fallback."""
     try:

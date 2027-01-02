@@ -63,3 +63,24 @@ def tvdb_candidates(anilist_id, mal_id):
         if (anilist_id and anilist_ids and not matches_anilist) or (mal_id and mal_ids and not matches_mal):
             conflict = True
     return candidates, conflict
+
+
+def single_anilist_season(tvdb, season, *, anilist_id, mal_id):
+    """Resolve a detail to one AniList entry covering the selected TVDB season."""
+    candidates, conflict = tvdb_candidates(anilist_id, mal_id)
+    if conflict or candidates != {(tvdb, season)}:
+        return None
+
+    entries = {
+        (frozenset(_ids(row.get("anilist_id"))), frozenset(_ids(row.get("mal_id"))))
+        for row in _records()
+        if row.get("tvdb_id") == tvdb and row.get("tvdb_season") == season
+    }
+    if len(entries) != 1:
+        return None
+    anilist_ids, mal_ids = entries.pop()
+    if (len(anilist_ids) != 1 or len(mal_ids) > 1
+            or (anilist_id and str(anilist_id) not in anilist_ids)
+            or (mal_id and str(mal_id) not in mal_ids)):
+        return None
+    return int(next(iter(anilist_ids)))

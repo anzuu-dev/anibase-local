@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from anibase.desktop import download_configuration, subscription_episodes, subscriptions
-from anibase.integrations import tvmaze
+from anibase.integrations import anime_ids, tvmaze
 from anibase.web import create_app, subscription_detail
 from tests import test_data_sync_b3
 
@@ -167,6 +167,28 @@ class EpisodePreviewTests(EpisodePreviewFixture):
         self.assertFalse(unavailable["catalog_complete"])
         self.assertEqual(unavailable["episodes"], [])
         self.assert_contract("unavailable", unavailable)
+
+    def test_missing_public_order_uses_only_an_exact_single_season_mapping(self):
+        self.public_orders.clear()
+        mapping = {"anilist_id": 41, "tvdb_id": self.tvdb, "tvdb_season": 1}
+        for path in self.season_folder.iterdir():
+            number = int(path.stem.split("E")[-1])
+            path.rename(self.folder / f"[Group]_Example_Show_S1_-_{number:02d}_[1080p].mkv")
+        with patch.object(anime_ids, "_records", return_value=[mapping]) as records, \
+             patch.object(subscription_episodes, "finished_tv_episode_count", return_value=13) as count:
+            preview = self.read()
+            self.assertTrue(preview["catalog_complete"])
+            self.assertEqual([row["state"] for row in preview["episodes"]],
+                             ["owned"] * 10 + ["missing", "missing", "unaired"])
+            count.assert_called_once_with(41, mal_id=None)
+
+            count.return_value = 14
+            self.assertFalse(self.read()["catalog_complete"])
+
+            count.reset_mock()
+            records.return_value = [mapping, {**mapping, "anilist_id": 42}]
+            self.assertFalse(self.read()["catalog_complete"])
+            count.assert_not_called()
 
     def test_sonarr_total_and_unmapped_queue_fail_closed(self):
         saved = self.save_active()

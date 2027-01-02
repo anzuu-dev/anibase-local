@@ -21,7 +21,9 @@ class EpisodeDialogBrowserTests(unittest.TestCase):
         from playwright.sync_api import expect, sync_playwright
 
         self.expect = expect
-        playwright = self.enterContext(sync_playwright())
+        playwright_context = sync_playwright()
+        playwright = playwright_context.__enter__()
+        self.addCleanup(playwright_context.__exit__, None, None, None)
         executable = os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH")
         self.browser = playwright.chromium.launch(**({"executable_path": executable} if executable else {}))
         self.addCleanup(self.browser.close)

@@ -80,6 +80,7 @@ Downloads/
 *.code-workspace
 .agents/
 .codex/
+/docs/.obsidian/
 
 # =========================
 # Windows system files

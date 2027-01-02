@@ -315,7 +315,9 @@ Setelah episode 3 keluar dari feed uji dan melewati waktu tayang yang dilaporkan
 
 Sebanyak 138 tes terarah lulus, termasuk Chromium. Pada uji Linux terisolasi, pilihan episode 12 diperiksa hingga impor dan pemutaran. Dua permintaan merujuk ke satu pekerjaan. Setelah file hilang, AniBase mencabut Play, memverifikasi ulang penyimpanan dan mengizinkan satu unduhan baru. Saat penyimpanan tidak tersedia, Play dan unduhan ulang ditangguhkan. Episode dari halaman RSS lanjutan bisa dipilih. Player menyimpan progres baru pada ID file hasil impor dan mempertahankan progres episode lama.
 
-Rilis menunggu konfigurasi arsip dari instalasi bersih dan perbaikan Retry untuk episode dari halaman RSS lanjutan. Retry saat ini mengambil konteks halaman pertama sehingga permintaan episode di luar halaman tersebut mendapat HTTP 409. Satu temuan Ruff dan satu temuan BasedPyright masih ada di tes dialog. Verifikasi Windows belum dilakukan.
+**Tindak lanjut Retry.** Implementasi Frontend kini mengirim konteks bertanda tangan dari preview yang sedang ditampilkan. Ini mempertahankan episode yang ditemukan pada halaman RSS lanjutan saat pengguna menekan Retry, alih-alih membaca ulang halaman pertama. Sebanyak 23 tes terkait lulus, termasuk Chromium dan unduhan episode. Perubahan belum di-commit.
+
+**Tindak lanjut sebelum rilis.** Archive Search belum bisa disiapkan dari Settings. Pengujian memakai adaptor Torznab loopback yang dibuat khusus pada profil uji. Untuk menjadikannya fitur yang dapat digunakan, AniBase memerlukan sumber arsip yang didukung serta pengaturan dan provisioning yang dikelola aplikasi. Katalog produksi anime yang representatif dan izin sumber juga perlu diperiksa. Tes dialog sudah disesuaikan agar kompatibel dengan Python 3.10; 23 tes terkait lulus. Ruff dan BasedPyright tidak tersedia di environment aktif sehingga lint dan type check belum dapat dikonfirmasi. Verifikasi Windows belum dilakukan.
 
 #### Kriteria penerimaan
 

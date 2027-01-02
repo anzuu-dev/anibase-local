@@ -15,7 +15,9 @@ from anibase import constants, library_folders
 from anibase.desktop import episode_sources, episode_storage, subscriptions
 from anibase.desktop.download_configuration import subscription_read
 from anibase.desktop.download_setup import DownloadPathError, inspect_download_paths
-from anibase.desktop.subscription_matching import lookup_series, seasons
+from anibase.desktop.subscription_matching import lookup_series, seasons, split_cour
+from anibase.integrations.anilist import finished_tv_episode_count
+from anibase.integrations.anime_ids import single_anilist_season
 from anibase.integrations.sonarr import (
     SonarrDiagnosticError,
     _record_id,
@@ -29,6 +31,12 @@ from anibase.media import parse_episode_identity
 from anibase.settings import load_settings
 
 _SEASON = re.compile(r"(?:season[ ._-]*|s)([0-9]+)", re.I)
+# Some releases use `S3 - 09` instead of `S03E09` before the metadata tags.
+_SEASON_RELEASE_EPISODE = re.compile(
+    r"(?<![A-Za-z0-9])s([0-9]{1,3})[ ._]*-[ ._]*([0-9]{1,5})"
+    r"(?:v[0-9]{1,2})?(?=[ ._]*(?:[\[(]|$))",
+    re.I,
+)
 _MAX_ENTRIES = 4000
 _REPARSE_POINT = stat.FILE_ATTRIBUTE_REPARSE_POINT
 _RSS_PAGE_SIZE = 8
@@ -89,7 +97,13 @@ def _matches_local_episode(path, info, folder_season, by_number, absolute, seaso
             return None, True
         if parsed["kind"] == "episode":
             number = parsed["number"]
-            resolved_season = parsed.get("season", folder_season)
+            resolved_season = parsed.get("season")
+            if resolved_season is None:
+                tags = list(_SEASON_RELEASE_EPISODE.finditer(path.stem))
+                if len(tags) == 1 and int(tags[0][2]) == number:
+                    resolved_season = int(tags[0][1])
+                else:
+                    resolved_season = folder_season
     if resolved_season is not None and folder_season is not None and resolved_season != folder_season:
         return None, False
     if resolved_season is None:
@@ -258,14 +272,22 @@ def _sonarr_owned(call, series_id, season, root, folder, by_number, owned):
     return absent
 
 
-def _read_preview(call, *, series, series_id, tvdb, season, root, folder, episode_rows=None, local_files=None):
+def _read_preview(call, *, series, series_id, tvdb, season, root, folder, source=None,
+                  episode_rows=None, local_files=None):
     attribution = None
     if series_id:
         all_rows, by_number, complete = episode_rows or _sonarr_catalogue(call, series, series_id, season)
     else:
         public = episode_catalog(tvdb)
         all_rows, orders, attribution = public if public else ([], {}, None)
-        by_number, complete = _catalogue(all_rows, season, from_sonarr=False, total=orders.get(season))
+        total = orders.get(season)
+        by_number, complete = _catalogue(all_rows, season, from_sonarr=False, total=total)
+        if total is None and by_number and source and not any(split_cour(title) for title in source["titles"]):
+            anilist_id = single_anilist_season(tvdb, season, anilist_id=source["anilist_id"],
+                                               mal_id=source["mal_id"])
+            if anilist_id is not None:
+                total = finished_tv_episode_count(anilist_id, mal_id=source["mal_id"])
+                by_number, complete = _catalogue(all_rows, season, from_sonarr=False, total=total)
     queue = {}
     if series_id:
         try:
@@ -416,7 +438,8 @@ def read_preview(*, source=None, choice=None, reference=None, cursor=None):
                 raise subscriptions.SubscriptionError("Choose a local folder for this season.")
             if not subscriptions.valid_destination({"path": folder, "season": season}, root):
                 raise subscriptions.SubscriptionError("Check the series and season folders before continuing.")
-            result = _read_preview(call, series=series, series_id=series_id, tvdb=tvdb, season=season, root=root, folder=folder)
+            result = _read_preview(call, series=series, series_id=series_id, tvdb=tvdb,
+                                   season=season, root=root, folder=folder, source=source)
             provider = episode_sources.active(call, profile, config)
 
         missing = [row for row in result["episodes"] if row["state"] == "missing"]

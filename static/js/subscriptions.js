@@ -624,20 +624,6 @@
     async function requestEpisodes(current, episode) {
         const view = episodeView;
         if (!view.context || view.pending || (!episode && view.selected.size > episodeRequestLimit)) return;
-        if (episode) {
-            const result = await read('lookup', { query: '' });
-            if (!current()) return;
-            if (!result.saved?.preview || result.saved.state !== 'active') {
-                throw new Error('Could not verify this active subscription. Check Status and try again.');
-            }
-            const context = await read('episodes', { preview: result.saved.preview });
-            if (!current()) return;
-            if (context.series?.tvdb_id !== view.series?.tvdb_id || context.series?.season !== view.series?.season) {
-                throw new Error('The subscription changed. Reopen the dialog before trying again.');
-            }
-            view.context = context.context;
-            view.active = true;
-        }
         const key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             byte => byte.toString(16).padStart(2, '0')).join('');
         const payload = {
