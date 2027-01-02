@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Event
+from typing import Any, TypedDict
 from unittest.mock import patch
 
 from flask import render_template
@@ -22,7 +23,25 @@ from anibase.integrations.sonarr import SonarrDiagnosticError
 from anibase.web import create_app, subscription_detail
 
 
-def source(anilist=41, **overrides):
+class BrowserLaunchOptions(TypedDict, total=False):
+    headless: bool
+    executable_path: str
+    channel: str
+
+
+def require_object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise AssertionError(f"Expected an object, got {value!r}")
+    return value
+
+
+def require_episode_rows(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise AssertionError(f"Expected episode rows, got {value!r}")
+    return [require_object(row) for row in value]
+
+
+def source(anilist: int | None = 41, **overrides):
     return {
         "keys": [f"anilist:{anilist}"], "anilist_id": anilist, "mal_id": None,
         "local_name": None, "local_season": None, "local_season_number": None,
@@ -123,14 +142,14 @@ class SubscriptionFlowTests(unittest.TestCase):
             path.mkdir()
         self.config = {"revision": 3, "options": {"library_path": str(self.library), "working_path": str(self.working)},
                        "resources": {"quality_profile_id": 7}}
-        self.show = None
+        self.show: dict[str, Any] | None = None
         self.posts = 0
         self.next_series_id = 8
         self.tags = []
         self.lose_response = False
         self.refresh_pending = False
         self.imported_files = []
-        self.queue = []
+        self.queue: list[dict[str, Any]] = []
         self.episodes = [
             {"id": season * 10 + number, "episodeNumber": number, "seriesId": 8,
              "seasonNumber": season, "airDateUtc": date, "monitored": False}
@@ -152,15 +171,21 @@ class SubscriptionFlowTests(unittest.TestCase):
         stack.enter_context(patch.object(subscriptions, "series_api", api))
         stack.enter_context(patch.object(subscriptions, "load_settings", return_value={"library_paths": [str(self.library)]}))
 
+    @property
+    def current_show(self) -> dict[str, Any]:
+        return require_object(self.show)
+
     def call(self, endpoint, query=None, method="GET", data=None):
         if endpoint == "tag":
             if method == "POST":
+                assert data is not None
                 self.tags.append({"id": len(self.tags) + 1, **data})
                 return
             return copy.deepcopy(self.tags)
         if endpoint == "series/lookup":
             return [candidate()]
         if endpoint == "series" and method == "GET":
+            assert query is not None
             return [copy.deepcopy(self.show)] if self.show and self.show["tvdbId"] == query["tvdbId"] else []
         if endpoint == "series" and method == "POST":
             assert data is not None
@@ -207,6 +232,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         if endpoint == "episodefile":
             return self.imported_files
         if endpoint == "queue":
+            assert query is not None
             self.assertEqual(query["seriesIds"], 8)
             return {"records": self.queue, "totalRecords": len(self.queue)}
         self.fail(f"Unexpected Sonarr operation {method} {endpoint}")
@@ -244,7 +270,7 @@ class SubscriptionFlowTests(unittest.TestCase):
              patch.object(subscriptions, "_read", return_value=subscriptions._read(self.profile)), \
              patch.object(subscriptions, "_indexed_import_id", return_value=None) as indexed:
             def read_status():
-                return subscriptions.status(source(), include_import=True)["import_status"]
+                return require_object(subscriptions.status(source(), include_import=True)["import_status"])
 
             self.assertEqual(read_status(), {"state": "waiting", "next_episode": 2,
                                              "airs_at": "2099-01-01T00:00:00+00:00"})
@@ -395,7 +421,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual([subscriptions.link_reference(row) for row in rebound],
                          [subscriptions.link_reference(row) for row in old])
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         subscriptions.resume_pending()
         self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["active", "active", "inactive"])
         self.assertEqual(self.monitored(), [112, 122])
@@ -407,7 +433,7 @@ class SubscriptionFlowTests(unittest.TestCase):
     def test_recovery_does_not_adopt_a_foreign_series_with_the_same_tvdb_and_path(self):
         for season in (1, 2):
             subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
-        foreign = {**self.show, "id": 9, "monitored": False}
+        foreign = {**self.current_show, "id": 9, "monitored": False}
         self.show = None
         original = self.call
 
@@ -473,7 +499,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(subscriptions.subscribe(source(1), None)["state"], "adding")
         self.assertEqual(subscriptions.unsubscribe(source(1))["state"], "removing")
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
 
         subscriptions.resume_pending()
 
@@ -503,7 +529,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         other = {**sibling, "keys": ["anilist:99"], "phase": "removing", "series_id": 10,
                  "tvdb_id": 42002, "path": str(self.library / "Other Show")}
         subscriptions._save(self.profile, [recovering, sibling, other])
-        other_series = {**self.show, "id": 10, "tvdbId": 42002, "path": other["path"], "tags": []}
+        other_series = {**self.current_show, "id": 10, "tvdbId": 42002, "path": other["path"], "tags": []}
         validate_destination = subscriptions.valid_destination
 
         def call(endpoint, **kwargs):
@@ -524,7 +550,7 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(saved_other, {**other, "phase": "inactive"})
             self.assertEqual(saved_recovering, recovering)
             self.assertEqual(saved_sibling, sibling)
-            self.assertFalse(self.show["monitored"])
+            self.assertFalse(self.current_show["monitored"])
 
             # Startup schedules the worker with a fresh event and the same saved profile.
             with patch.object(subscriptions, "pending_changes", Event()) as pending:
@@ -536,7 +562,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual([(row["series_id"], row["phase"]) for row in settled],
                          [(9, "active"), (9, "active"), (10, "inactive")])
         self.assertNotIn("series_recovery_tag", settled[0])
-        self.assertTrue(self.show["monitored"])
+        self.assertTrue(self.current_show["monitored"])
         self.assertEqual(self.monitored(), [112, 122])
         self.assertEqual(self.posts, 2)
 
@@ -548,7 +574,7 @@ class SubscriptionFlowTests(unittest.TestCase):
                         monitoring_episode_ids={"1": [11, 12]})
         subscriptions._save(self.profile, links)
         self.tags = [{"id": 1, "label": links[0]["series_recovery_tag"]}]
-        replacement = {**self.show, "id": 9, "monitored": False, "tags": [1]}
+        replacement = {**self.current_show, "id": 9, "monitored": False, "tags": [1]}
         expected = copy.deepcopy(links)
 
         with patch.object(subscriptions, "atomic_write_json_file", side_effect=OSError("Cannot save profile")):
@@ -566,7 +592,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         links = subscriptions._read(self.profile)
         links[0].update(phase="adding", series_id=9)
         subscriptions._save(self.profile, links)
-        self.show.update(id=9, monitored=False)
+        self.current_show.update(id=9, monitored=False)
         for row in self.episodes:
             row.update(id=row["id"] + 100, seriesId=9, monitored=row["seasonNumber"] in (1, 2))
 
@@ -586,7 +612,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertTrue(subscriptions.pending_changes.is_set())
         self.assertEqual(subscriptions._read(self.profile), [before])
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         subscriptions.resume_pending()
         subscriptions.resume_pending()
         self.assertEqual(subscriptions._read(self.profile), [{**before, "phase": "active"}])
@@ -598,8 +624,8 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.refresh_pending = True
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         self.refresh_pending = False
-        self.show["addOptions"] = None
-        original = self.show.copy()
+        self.current_show["addOptions"] = None
+        original = self.current_show.copy()
         for change in ({"id": 9}, {"qualityProfileId": 42}, {"path": str(self.working)}):
             self.show = {**original, **change}
             subscriptions.resume_pending()
@@ -617,10 +643,10 @@ class SubscriptionFlowTests(unittest.TestCase):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         link = subscriptions._read(self.profile)[0]
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         conflict = {**link, "tvdb_id": 42002, "series_id": 9, "keys": ["anilist:998"]}
         subscriptions._save(self.profile, [conflict, link])
-        wrong = {**self.show, "tvdbId": 42002, "id": 9, "path": str(self.working)}
+        wrong = {**self.current_show, "tvdbId": 42002, "id": 9, "path": str(self.working)}
         with patch.object(subscriptions, "_existing", side_effect=[wrong, self.show]):
             subscriptions.resume_pending()
         self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["adding", "active"])
@@ -632,7 +658,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         link = subscriptions._read(self.profile)[0]
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         original = copy.deepcopy(self.show)
         for cutoff in (None, "invalid", "2027-01-01T12:00:00"):
             subscriptions._save(self.profile, [{**link, "since": cutoff}])
@@ -644,9 +670,9 @@ class SubscriptionFlowTests(unittest.TestCase):
     def test_pending_remove_preserves_another_season(self):
         for season in (1, 2):
             subscriptions.subscribe(source(season), {"revision": 3, "tvdb_id": 42001, "season": season})
-        self.show["addOptions"] = {"monitor": "none"}
+        self.current_show["addOptions"] = {"monitor": "none"}
         self.assertEqual(subscriptions.unsubscribe(source(1))["state"], "removing")
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         subscriptions.resume_pending()
         self.assertEqual([link["phase"] for link in subscriptions._read(self.profile)], ["inactive", "active"])
         self.assertEqual(self.monitored(), [22])
@@ -668,9 +694,9 @@ class SubscriptionFlowTests(unittest.TestCase):
                 raise SonarrDiagnosticError("sonarr_setup_timeout")
             return original_call(endpoint, **kwargs)
 
-        self.show["addOptions"] = {"monitor": "none"}
+        self.current_show["addOptions"] = {"monitor": "none"}
         self.assertEqual(subscriptions.unsubscribe(source(1))["state"], "removing")
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         with patch.object(self, "call", side_effect=reply):
             subscriptions.resume_pending()
             self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "removing")
@@ -680,7 +706,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(removed["phase"], "inactive")
         self.assertEqual(sibling, saved_sibling)
         self.assertFalse(subscriptions.pending_changes.is_set())
-        self.assertTrue(self.show["monitored"])
+        self.assertTrue(self.current_show["monitored"])
         self.assertEqual(subscriptions._season_flags(self.show), {0: False, 1: False, 2: True})
         self.assertEqual(self.monitored(), [22])
         self.assertEqual(subscriptions.unsubscribe(source(2))["state"], "inactive")
@@ -690,7 +716,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.refresh_pending = True
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         original_call = self.call
         episode_reads = 0
 
@@ -707,12 +733,12 @@ class SubscriptionFlowTests(unittest.TestCase):
         link, = subscriptions._read(self.profile)
         self.assertEqual(link["phase"], "adding")
         self.assertTrue(link["monitoring_started"])
-        self.assertFalse(self.show["monitored"])
+        self.assertFalse(self.current_show["monitored"])
         self.assertTrue(subscriptions.pending_changes.is_set())
 
         subscriptions.resume_pending()
         self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "active")
-        self.assertTrue(self.show["monitored"])
+        self.assertTrue(self.current_show["monitored"])
         self.assertEqual(self.monitored(), [12])
         self.assertFalse(subscriptions.pending_changes.is_set())
 
@@ -726,7 +752,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.refresh_pending = True
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         original = self.call
         views = iter(({11, 12}, {12}))
         lookup_error = False
@@ -737,19 +763,19 @@ class SubscriptionFlowTests(unittest.TestCase):
             rows = original(endpoint, **kwargs)
             if endpoint == "episode":
                 ids = next(views, {12})
-                return [row for row in rows if row["id"] in ids]
+                return [row for row in require_episode_rows(rows) if row["id"] in ids]
             return rows
 
         with patch.object(self, "call", side_effect=reply):
             subscriptions.resume_pending()
             subscriptions.resume_pending()
             self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "adding")
-            self.assertFalse(self.show["monitored"])
+            self.assertFalse(self.current_show["monitored"])
             self.episodes = [row for row in self.episodes if row["id"] != 11]
             lookup_error = True
             subscriptions.resume_pending()
             self.assertEqual(subscriptions._read(self.profile)[0]["phase"], "adding")
-            self.assertFalse(self.show["monitored"])
+            self.assertFalse(self.current_show["monitored"])
             lookup_error = False
             subscriptions.resume_pending()
 
@@ -776,14 +802,14 @@ class SubscriptionFlowTests(unittest.TestCase):
         removed, sibling = subscriptions._read(self.profile)
         self.assertEqual((removed["phase"], sibling["phase"]), ("inactive", "active"))
         self.assertNotIn("monitoring_episode_ids", removed)
-        self.assertTrue(self.show["monitored"])
+        self.assertTrue(self.current_show["monitored"])
         self.assertEqual(self.monitored(), [22])
 
     def test_repeated_partial_episode_reads_stay_pending_across_restart(self):
         self.refresh_pending = True
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         original_call = self.call
         episode_views = iter(({11, 12}, {12}))
         visible = {12}
@@ -792,14 +818,14 @@ class SubscriptionFlowTests(unittest.TestCase):
             result = original_call(endpoint, **kwargs)
             if endpoint == "episode":
                 ids = next(episode_views, visible)
-                return [row for row in result if row["id"] in ids]
+                return [row for row in require_episode_rows(result) if row["id"] in ids]
             return result
 
         def assert_pending():
             link, = subscriptions._read(self.profile)
             self.assertEqual(link["phase"], "adding")
             self.assertEqual(link["series_id"], 8)
-            self.assertFalse(self.show["monitored"])
+            self.assertFalse(self.current_show["monitored"])
             self.assertTrue(subscriptions.pending_changes.is_set())
             self.assertEqual(self.posts, 1)
 
@@ -833,7 +859,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(link["phase"], "active")
         self.assertEqual(link["series_id"], 8)
         self.assertNotIn("monitoring_episode_ids", link)
-        self.assertTrue(self.show["monitored"])
+        self.assertTrue(self.current_show["monitored"])
         self.assertEqual(self.monitored(), [12])
         self.assertEqual(self.posts, 1)
 
@@ -841,7 +867,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.refresh_pending = True
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         original_call = self.call
         episode_reads = 0
         hide_new_episode = False
@@ -853,7 +879,7 @@ class SubscriptionFlowTests(unittest.TestCase):
                 if episode_reads == 3:
                     self.episodes.append(dict(self.episodes[2], id=13, episodeNumber=3, monitored=True))
                 rows = original_call(endpoint, **kwargs)
-                return [row for row in rows if row["id"] != 13] if hide_new_episode else rows
+                return [row for row in require_episode_rows(rows) if row["id"] != 13] if hide_new_episode else rows
             if endpoint == "episode/monitor" and 13 in kwargs["data"]["episodeIds"] and episode_reads == 3:
                 raise SonarrDiagnosticError("sonarr_setup_timeout")
             return original_call(endpoint, **kwargs)
@@ -866,7 +892,7 @@ class SubscriptionFlowTests(unittest.TestCase):
             hide_new_episode = True
             subscriptions.resume_pending()
             self.assertEqual(subscriptions._read(self.profile)[0], link)
-            self.assertFalse(self.show["monitored"])
+            self.assertFalse(self.current_show["monitored"])
             hide_new_episode = False
             subscriptions.resume_pending()
 
@@ -880,7 +906,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         link["since"] = "2005-01-01T00:00:00+00:00"
         subscriptions._save(self.profile, [link])
         self.episodes[3].update(airDateUtc="2010-01-01T00:00:00Z", monitored=False)
-        self.show["monitored"] = False
+        self.current_show["monitored"] = False
 
         self.assertEqual(subscriptions.subscribe(source(), None)["state"], "active")
         self.assertEqual(subscriptions._read(self.profile), [link])
@@ -904,7 +930,7 @@ class SubscriptionFlowTests(unittest.TestCase):
                 revision = self.config["revision"]
                 with patch.object(self, "call", side_effect=interrupted), self.assertRaises(SonarrDiagnosticError):
                     subscriptions.subscribe(source(2), {"revision": revision, "tvdb_id": 42001, "season": 2})
-                self.assertFalse(self.show["monitored"])
+                self.assertFalse(self.current_show["monitored"])
                 links = subscriptions._read(self.profile)
                 self.assertTrue(links[1]["monitoring_started"])
                 if legacy:
@@ -914,12 +940,12 @@ class SubscriptionFlowTests(unittest.TestCase):
                 self.config["revision"] += 1
                 with patch.dict(self.show, qualityProfileId=99):
                     subscriptions.resume_pending()
-                    self.assertFalse(self.show["monitored"])
+                    self.assertFalse(self.current_show["monitored"])
                     self.assertEqual(subscriptions._read(self.profile), links)
                 subscriptions.resume_pending()
                 subscriptions.resume_pending()
 
-                self.assertTrue(self.show["monitored"])
+                self.assertTrue(self.current_show["monitored"])
                 self.assertEqual(self.monitored(), [12, 22])
                 settled = subscriptions._read(self.profile)
                 self.assertEqual([row["phase"] for row in settled], ["active", "active"])
@@ -931,7 +957,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.refresh_pending = True
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
         self.refresh_pending = False
-        self.show["addOptions"] = None
+        self.current_show["addOptions"] = None
         original_call = self.call
 
         def drop_episode_updates(endpoint, **kwargs):
@@ -941,10 +967,10 @@ class SubscriptionFlowTests(unittest.TestCase):
         with patch.object(self, "call", side_effect=drop_episode_updates):
             subscriptions.resume_pending()
         self.assertTrue(subscriptions.pending_changes.is_set())
-        self.assertFalse(self.show["monitored"])
+        self.assertFalse(self.current_show["monitored"])
         subscriptions.resume_pending()
         self.assertEqual(self.monitored(), [12])
-        self.assertTrue(self.show["monitored"])
+        self.assertTrue(self.current_show["monitored"])
         self.assertFalse(subscriptions.pending_changes.is_set())
 
     def test_queue_order_cannot_hide_a_newer_episode(self):
@@ -1003,11 +1029,12 @@ class SubscriptionFlowTests(unittest.TestCase):
             with patch.dict(self.config["options"], library_path=str(other)):
                 status = subscriptions.saved_status(reference)
                 self.assertEqual(status["import_status"], {"state": "library_mismatch"})
-            self.assertEqual(subscriptions.saved_status(reference)["import_status"]["next_episode"], 2)
+            import_status = require_object(subscriptions.saved_status(reference)["import_status"])
+            self.assertEqual(import_status["next_episode"], 2)
             self.assertEqual(subscriptions._read(self.profile), links)
             with patch.dict(self.config["options"], library_path=str(other)):
                 self.assertEqual(subscriptions.unsubscribe_saved(reference)["state"], "inactive")
-            self.assertFalse(self.show["monitored"])
+            self.assertFalse(self.current_show["monitored"])
 
     def test_unsubscribe_preserves_other_links_and_resubscribe_skips_backlog(self):
         first, part, second = source(41), source(42), source(43)
@@ -1097,26 +1124,26 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(client.post(route, json={}).status_code, 403)
             self.assertEqual(client.post(route, json={}, headers=headers,
                                          environ_overrides={"REMOTE_ADDR": "192.168.0.10"}).status_code, 403)
-            rows = client.post(route, json={}, headers=headers).json["subscriptions"]
+            rows = require_object(client.post(route, json={}, headers=headers).json)["subscriptions"]
             self.assertEqual([row["detail_url"] for row in rows], ["/anime/external/41", "/anime/external/42"])
             self.assertNotIn(str(self.library), json.dumps(rows))
             first = {"subscription": rows[0]["subscription"]}
             response = client.post("/api/subscriptions/status", json=first, headers=headers)
-            self.assertEqual(response.json["state"], "active")
+            self.assertEqual(require_object(response.json)["state"], "active")
             stop_url = "/api/subscriptions/unsubscribe"
             self.assertEqual(client.post(stop_url, json={"subscription": "bad"}, headers=headers).status_code, 400)
-            self.assertTrue(client.post(stop_url, json=first, headers=headers).json["same_season"])
+            self.assertTrue(require_object(client.post(stop_url, json=first, headers=headers).json)["same_season"])
             self.assertEqual(self.monitored(), [12])
-            remaining = client.post(route, json={}, headers=headers).json["subscriptions"]
+            remaining = require_object(client.post(route, json={}, headers=headers).json)["subscriptions"]
             self.assertEqual([row["detail_url"] for row in remaining], ["/anime/external/42"])
-            self.assertEqual(client.post(stop_url, json=first, headers=headers).json["error"], "stale_saved_subscription")
+            self.assertEqual(require_object(client.post(stop_url, json=first, headers=headers).json)["error"], "stale_saved_subscription")
             subscriptions.subscribe(source(41), None)
             self.assertEqual(client.post(stop_url, json=first, headers=headers).status_code, 409)
             self.assertEqual([row["phase"] for row in subscriptions._read(self.profile)], ["active", "active"])
 
     def test_settings_retry_uses_signed_season_and_current_phase(self):
         subscriptions.subscribe(source(41), {"revision": 3, "tvdb_id": 42001, "season": 1})
-        self.show["addOptions"] = {"monitor": "none"}
+        self.current_show["addOptions"] = {"monitor": "none"}
         self.assertEqual(
             subscriptions.subscribe(source(42), {"revision": 3, "tvdb_id": 42001, "season": 2})["state"], "adding",
         )
@@ -1128,7 +1155,7 @@ class SubscriptionFlowTests(unittest.TestCase):
              patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
              patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}):
             client = app.test_client()
-            rows = client.post("/api/subscriptions/list", json={}, headers=headers).json["subscriptions"]
+            rows = require_object(client.post("/api/subscriptions/list", json={}, headers=headers).json)["subscriptions"]
             by_season = {row["season"]: row for row in rows}
             self.assertEqual(by_season[2]["phase"], "adding")
             payload = {"subscription": by_season[2]["subscription"]}
@@ -1137,11 +1164,12 @@ class SubscriptionFlowTests(unittest.TestCase):
             self.assertEqual(client.post(retry, json=payload, headers=headers,
                                          environ_overrides={"REMOTE_ADDR": "192.168.0.10"}).status_code, 403)
             self.assertEqual(client.post(retry, json={**payload, "season": 1}, headers=headers).status_code, 400)
-            self.show["addOptions"] = None
+            self.current_show["addOptions"] = None
             result = client.post(retry, json=payload, headers=headers)
             self.assertEqual(result.status_code, 200, result.json)
-            self.assertEqual((result.json["season"], result.json["phase"]), (2, "active"))
-            renewed = subscription_detail.read_saved_subscription(result.json["subscription"])
+            result_body = require_object(result.json)
+            self.assertEqual((result_body["season"], result_body["phase"]), (2, "active"))
+            renewed = subscription_detail.read_saved_subscription(result_body["subscription"])
             self.assertEqual(renewed["phase"], "active")
             self.assertEqual(renewed["keys"], ["anilist:42"])
             self.assertEqual(self.monitored(), [12, 22])
@@ -1150,11 +1178,12 @@ class SubscriptionFlowTests(unittest.TestCase):
             with patch.object(subscriptions, "series_api") as sonarr:
                 for operation in ("subscribe", "unsubscribe"):
                     stale = client.post(f"/api/subscriptions/{operation}", json=payload, headers=headers)
-                    self.assertEqual((stale.status_code, stale.json["error"]), (409, "stale_saved_subscription"))
+                    self.assertEqual((stale.status_code, require_object(stale.json)["error"]), (409, "stale_saved_subscription"))
                 sonarr.assert_not_called()
 
             checked = client.post("/api/subscriptions/status", json=payload, headers=headers)
-            self.assertEqual((checked.json["state"], checked.json["phase"]), ("active", "active"))
+            checked_body = require_object(checked.json)
+            self.assertEqual((checked_body["state"], checked_body["phase"]), ("active", "active"))
 
     def test_settings_status_distinguishes_replaced_link_from_sonarr_failure(self):
         choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
@@ -1173,22 +1202,22 @@ class SubscriptionFlowTests(unittest.TestCase):
             status = "/api/subscriptions/status"
             with patch.object(subscriptions, "series_api", side_effect=SonarrDiagnosticError("sonarr_unreachable")):
                 unavailable = client.post(status, json=payload, headers=headers)
-            self.assertEqual((unavailable.status_code, unavailable.json["error"]), (503, "sonarr_unreachable"))
+            self.assertEqual((unavailable.status_code, require_object(unavailable.json)["error"]), (503, "sonarr_unreachable"))
 
             subscriptions.unsubscribe(source())
             subscriptions.subscribe(source(), {**choice, "season": 2})
             with patch.object(subscriptions, "series_api") as sonarr:
                 for operation in ("status", "subscribe", "unsubscribe"):
                     stale = client.post(f"/api/subscriptions/{operation}", json=payload, headers=headers)
-                    self.assertEqual((stale.status_code, stale.json["error"]), (409, "stale_saved_subscription"))
+                    self.assertEqual((stale.status_code, require_object(stale.json)["error"]), (409, "stale_saved_subscription"))
                 sonarr.assert_not_called()
-            rows = client.post("/api/subscriptions/list", json={}, headers=headers).json["subscriptions"]
+            rows = require_object(client.post("/api/subscriptions/list", json={}, headers=headers).json)["subscriptions"]
             self.assertEqual([(row["season"], row["phase"]) for row in rows], [(2, "active")])
             self.assertEqual(self.monitored(), [22])
 
     def test_settings_retry_unsubscribe_requires_current_removing_token(self):
         subscriptions.subscribe(source(), {"revision": 3, "tvdb_id": 42001, "season": 1})
-        self.show["addOptions"] = {"monitor": "none"}
+        self.current_show["addOptions"] = {"monitor": "none"}
         headers = {"X-Action-Token": "host-token"}
         with patch.object(subscriptions.companions, "profile_path", return_value=self.profile), \
              patch("anibase.web.helpers.is_setup_complete", return_value=True), \
@@ -1196,23 +1225,24 @@ class SubscriptionFlowTests(unittest.TestCase):
              patch("anibase.web.api.subscription_routes.companion_bundle", return_value=Path(".")), \
              patch("anibase.web.api.subscription_routes.configuration_status", return_value={"state": "configured"}):
             client = create_app().test_client()
-            (row,) = client.post("/api/subscriptions/list", json={}, headers=headers).json["subscriptions"]
+            (row,) = require_object(client.post("/api/subscriptions/list", json={}, headers=headers).json)["subscriptions"]
             old = {"subscription": row["subscription"]}
             stop = "/api/subscriptions/unsubscribe"
             first = client.post(stop, json=old, headers=headers)
-            self.assertEqual((first.status_code, first.json["phase"]), (200, "removing"))
-            self.show["addOptions"] = None
+            self.assertEqual((first.status_code, require_object(first.json)["phase"]), (200, "removing"))
+            self.current_show["addOptions"] = None
             late = client.post(stop, json=old, headers=headers)
-            self.assertEqual((late.status_code, late.json["error"]), (409, "stale_saved_subscription"))
+            self.assertEqual((late.status_code, require_object(late.json)["error"]), (409, "stale_saved_subscription"))
             self.assertEqual(self.monitored(), [12])
             with patch.object(subscriptions, "subscription_read", download_configuration.subscription_read), \
                  patch.object(download_configuration, "_SUBSCRIPTION_ACTIVE", True):
                 busy = client.post("/api/subscriptions/status", json=old, headers=headers)
-            self.assertEqual((busy.status_code, busy.json["error"]), (409, "subscription_read_busy"))
+            self.assertEqual((busy.status_code, require_object(busy.json)["error"]), (409, "subscription_read_busy"))
             checked = client.post("/api/subscriptions/status", json=old, headers=headers)
-            self.assertEqual(checked.json["phase"], "removing")
-            fresh = {"subscription": checked.json["subscription"]}
-            self.assertEqual(client.post(stop, json=fresh, headers=headers).json["phase"], "inactive")
+            checked_body = require_object(checked.json)
+            self.assertEqual(checked_body["phase"], "removing")
+            fresh = {"subscription": checked_body["subscription"]}
+            self.assertEqual(require_object(client.post(stop, json=fresh, headers=headers).json)["phase"], "inactive")
             self.assertEqual(self.monitored(), [])
 
     def test_settings_list_is_paginated_and_available_while_paused(self):
@@ -1228,10 +1258,10 @@ class SubscriptionFlowTests(unittest.TestCase):
             client = create_app().test_client()
             route = "/api/subscriptions/list"
             headers = {"X-Action-Token": "host-token"}
-            first = client.post(route, json={}, headers=headers).json
+            first = require_object(client.post(route, json={}, headers=headers).json)
             self.assertEqual(first["setup_state"], "paused")
             self.assertEqual(len(first["subscriptions"]), 30)
-            second = client.post(route, json={"page": first["next_page"]}, headers=headers).json
+            second = require_object(client.post(route, json={"page": first["next_page"]}, headers=headers).json)
             self.assertIsNone(second["next_page"])
             self.assertEqual([row["title"] for row in second["subscriptions"]], ["Anime 31"])
             self.assertEqual(client.post(route, json={"page": True}, headers=headers).status_code, 400)
@@ -1396,7 +1426,7 @@ class SubscriptionRoutesTests(unittest.TestCase):
                     client = create_app().test_client()
                     pause = client.post("/api/subscriptions/disable", json={}, headers={"X-Action-Token": "host-token"})
                     self.assertEqual(pause.status_code, 202)
-                    self.assertEqual(pause.json["state"], "pausing")
+                    self.assertEqual(require_object(pause.json)["state"], "pausing")
                     enqueue.assert_called_once()
                     self.assertFalse(download_configuration.request_setup({}))
                 finally:
@@ -1413,7 +1443,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
         with create_app().test_request_context():
             html = render_template("_anime_subscription.html", subscription_title="Fixture Show",
                                    subscription_detail="fixture", action_token="host-token")
-        launch = {"headless": True}
+        launch: BrowserLaunchOptions = {"headless": True}
         if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
             launch["executable_path"] = executable
         elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
@@ -1455,7 +1485,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
 
         with create_app().test_request_context():
             html = render_template("_settings_subscriptions.html", action_token="host-token")
-        launch = {"headless": True}
+        launch: BrowserLaunchOptions = {"headless": True}
         if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
             launch["executable_path"] = executable
         elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
@@ -1507,7 +1537,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
         with create_app().test_request_context():
             html = render_template("_anime_subscription.html", subscription_title="Test Show",
                                    subscription_detail="fixture", action_token="host-token")
-        launch = {"headless": True}
+        launch: BrowserLaunchOptions = {"headless": True}
         if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
             launch["executable_path"] = executable
         elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
@@ -1543,7 +1573,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
         with create_app().test_request_context():
             html = render_template("_anime_subscription.html", subscription_title="Test Show",
                                    subscription_detail="fixture", action_token="host-token")
-        launch = {"headless": True}
+        launch: BrowserLaunchOptions = {"headless": True}
         if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
             launch["executable_path"] = executable
         elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
@@ -1594,7 +1624,7 @@ class SubscriptionBrowserTests(unittest.TestCase):
         with create_app().test_request_context():
             html = render_template("_anime_subscription.html", subscription_title="Test Show",
                                    subscription_detail="fixture", action_token="host-token")
-        launch = {"headless": True}
+        launch: BrowserLaunchOptions = {"headless": True}
         if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
             launch["executable_path"] = executable
         elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):

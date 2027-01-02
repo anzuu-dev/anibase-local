@@ -77,7 +77,9 @@ def _saved_detail_url(keys):
         for key in keys:
             name, _, value = key.partition(":")
             if name == provider and value.isascii() and value.isdecimal() and 0 < len(value) <= 10 and int(value):
-                return url_for("external_anime_detail", **{f"{provider}_id": int(value)})
+                if provider == "anilist":
+                    return url_for("external_anime_detail", anilist_id=int(value))
+                return url_for("external_anime_detail", mal_id=int(value))
     return None
 
 
