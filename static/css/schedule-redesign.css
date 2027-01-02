@@ -157,7 +157,7 @@ body.schedule-v2-body main {
     padding: 14px 16px 16px;
     border-radius: 16px;
     overflow: hidden;
-    background: #0a0d11;
+    background: var(--v2-canvas);
     border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow:
         0 20px 48px rgba(0, 0, 0, 0.6),

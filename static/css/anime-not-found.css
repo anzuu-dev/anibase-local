@@ -6,7 +6,7 @@
 
 body.anibase-error-body {
     background: var(--v2-canvas);
-    color: #f4f4f5;
+    color: var(--v2-ink);
     font-family: 'Neue Montreal', var(--font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
 }
 
@@ -76,7 +76,7 @@ body.anibase-error-body {
     border-radius: 6px;
     background: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.09);
-    color: #f4f4f5;
+    color: var(--v2-ink);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px;
     word-break: break-word;
@@ -136,9 +136,9 @@ body.anibase-error-body {
 }
 
 .v2-error-btn-primary {
-    background: #f4f4f5;
-    color: #09090b;
-    border: 1px solid #f4f4f5;
+    background: var(--v2-ink);
+    color: var(--v2-ink-dark);
+    border: 1px solid var(--v2-ink);
 }
 
 .v2-error-btn-primary:hover {

@@ -9,7 +9,7 @@
     --gmp-pill-bg: rgba(8, 10, 14, 0.62);
     --gmp-border: rgba(255, 255, 255, 0.11);
     --gmp-border-hover: rgba(255, 255, 255, 0.2);
-    --gmp-ink: #f4f4f5;
+    --gmp-ink: var(--v2-ink);
     --gmp-muted: rgba(244, 244, 245, 0.68);
     --gmp-accent: var(--v2-accent, #3b82f6);
     --gmp-accent-border: var(--v2-accent-border, rgba(59, 130, 246, 0.35));
@@ -282,7 +282,7 @@
     position: relative;
     width: 0%;
     height: 100%;
-    background: #f4f4f5;
+    background: var(--v2-ink);
     border-radius: 999px;
     transition: width 0.1s linear;
 }
@@ -353,8 +353,8 @@
     width: 26px;
     height: 26px;
     margin: 0 2px;
-    background: #f4f4f5;
-    color: #090b0f;
+    background: var(--v2-ink);
+    color: var(--v2-ink-dark);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
 }
 

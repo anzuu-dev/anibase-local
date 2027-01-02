@@ -377,7 +377,7 @@ body.player-body .plyr {
     --plyr-video-range-track-background: rgba(255, 255, 255, 0.20);
     --plyr-video-progress-buffered-background: rgba(255, 255, 255, 0.30);
     --plyr-tooltip-background: rgba(12, 15, 19, 0.92);
-    --plyr-tooltip-color: #f4f4f5;
+    --plyr-tooltip-color: var(--v2-ink);
     --plyr-tooltip-radius: 8px;
     --plyr-menu-background: rgba(12, 15, 19, 0.94);
     --plyr-menu-color: rgba(244, 244, 245, 0.90);
@@ -1813,7 +1813,7 @@ body.player-body .player-drawer-thumb-wrap {
     aspect-ratio: 16 / 9;
     border-radius: 9px;
     overflow: hidden;
-    background: #0c1014;
+    background: var(--v2-canvas);
     border: 1px solid rgba(255, 255, 255, 0.08);
     flex-shrink: 0;
 }

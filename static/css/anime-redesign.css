@@ -945,7 +945,7 @@ body.anime-detail-body.anime-v2 .thumbnail-wrapper {
     aspect-ratio: 16 / 9;
     overflow: hidden;
     border-radius: 11px;
-    background: #0c1014;
+    background: var(--v2-canvas);
     border: 1px solid rgba(255, 255, 255, .075);
     box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .82);
     transition: border-color .26s ease, transform .34s cubic-bezier(.16, 1, .3, 1), box-shadow .3s ease;

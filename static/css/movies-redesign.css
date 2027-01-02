@@ -314,7 +314,7 @@ html.is-webkitgtk-shell .movies-v2 .movies-stage-bleed {
             rgba(255, 255, 255, 0.015) 55%,
             rgba(255, 255, 255, 0.04) 100%
         ),
-        #0a0e13;
+        var(--v2-canvas);
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
@@ -1121,7 +1121,7 @@ body.movies-v2.movies-motion-ready .movies-px-reveal.is-revealed {
     aspect-ratio: 2.25 / 1;
     border-radius: 11px;
     border: 1px solid rgba(255, 255, 255, 0.085);
-    background: #0c1014;
+    background: var(--v2-canvas);
     overflow: hidden;
     box-shadow:
         0 14px 32px -16px rgba(0, 0, 0, 0.88),
@@ -1201,9 +1201,9 @@ body.movies-v2.movies-motion-ready .movies-px-reveal.is-revealed {
 .movies-v2 .movie-still-frame.is-loading {
     background: linear-gradient(
         110deg,
-        #0b0f14 25%,
-        #151c24 50%,
-        #0b0f14 75%
+        var(--v2-canvas) 25%,
+        var(--v2-surface) 50%,
+        var(--v2-canvas) 75%
     );
     background-size: 220% 100%;
     animation: moviesStillShimmer 1.5s ease-in-out infinite;
@@ -1211,7 +1211,7 @@ body.movies-v2.movies-motion-ready .movies-px-reveal.is-revealed {
 
 .movies-v2 .movie-still-frame.is-broken,
 .movies-v2 .movies-preview-media.is-broken {
-    background-color: #0b0f14;
+    background-color: var(--v2-canvas);
     background-image:
         url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='rgba(244,244,245,0.22)' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='2.5'/%3E%3Cpath d='M7 4v16M17 4v16M2 9h5M2 15h5M17 9h5M17 15h5'/%3E%3C/svg%3E"),
         radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.05), color-mix(in srgb, var(--v2-canvas) 40%, transparent) 100%);
@@ -1509,7 +1509,7 @@ body.movies-v2.movies-motion-ready .movies-px-reveal.is-revealed {
     aspect-ratio: 16 / 9;
     border-radius: 6px;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    background: #0c1014;
+    background: var(--v2-canvas);
     overflow: hidden;
     flex-shrink: 0;
 }
@@ -1653,7 +1653,7 @@ body.movies-v2.movies-motion-ready .movies-px-reveal.is-revealed {
     position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
-    background: #0d1117;
+    background: var(--v2-canvas);
     overflow: hidden;
 }
 
