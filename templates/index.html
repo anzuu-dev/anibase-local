@@ -65,7 +65,7 @@
                                     {% set resume_item = (continue_watching or [])|selectattr('name', 'equalto', slide.anime.name)|first %}
                                     <div class="home-hero-actions">
                                         {% if resume_item %}
-                                        <a class="home-primary-action v2-flow-btn" href="{{ url_for('player', anime_name=resume_item.name, episode=resume_item.episode) }}">
+                                        <a class="home-primary-action v2-flow-btn" href="{{ url_for('player', anime_name=resume_item.name, episode=resume_item.episode, file_id=resume_item.file_id|default(none)) }}">
                                             <svg class="v2-flow-arr v2-flow-arr--left home-play-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
                                             <span class="v2-flow-text">Resume</span>
                                             <span class="v2-flow-circle" aria-hidden="true"></span>
@@ -132,7 +132,7 @@
     <div class="home-resume-strip" id="continueGrid">
         {% for item in continue_watching %}
         <div class="home-resume-card" data-history-key="{{ item.history_key }}">
-            <a href="{{ url_for('player', anime_name=item.name, episode=item.episode) }}" class="home-resume-link">
+            <a href="{{ url_for('player', anime_name=item.name, episode=item.episode, file_id=item.file_id|default(none)) }}" class="home-resume-link">
                 <div class="home-resume-thumb">
                     <img src="{{ item.image_url }}" alt="{{ item.display_name }}" loading="lazy" decoding="async" width="280" height="158">
                     <span class="home-resume-play" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"></polygon></svg></span>
@@ -149,7 +149,7 @@
                     </p>
                 </div>
             </a>
-            <button type="button" class="home-resume-remove" data-history-key="{{ item.history_key }}" aria-label="Remove from watch history" title="Remove">&times;</button>
+            <button type="button" class="home-resume-remove" data-history-key="{{ item.history_key }}" {% if item.file_id %}data-file-id="{{ item.file_id }}"{% endif %} aria-label="{{ 'Remove from Continue Watching' if item.file_id else 'Remove from watch history' }}" title="Remove">&times;</button>
         </div>
         {% endfor %}
     </div>
@@ -478,5 +478,5 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/home-motion.js', v='10') }}"></script>
 <script src="{{ url_for('static', filename='js/home-scatter.js', v='33') }}"></script>
-<script src="{{ url_for('static', filename='js/home.js', v='6') }}"></script>
+<script src="{{ url_for('static', filename='js/home.js', v='7') }}"></script>
 {% endblock %}

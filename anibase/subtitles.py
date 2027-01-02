@@ -200,6 +200,23 @@ def find_external_subtitle(video_path):
                                           row['name']))['path']
 
 
+def _subtitle_sidecar(video_path, track_id):
+    if not track_id:
+        return find_external_subtitle(video_path)
+    if not track_id.startswith("sidecar:"):
+        return None
+    folder = os.path.dirname(os.path.abspath(video_path))
+    candidate = os.path.join(folder, track_id[len("sidecar:"):])
+    if os.path.isfile(candidate) and is_resolved_path_inside(os.path.realpath(folder), os.path.realpath(candidate)):
+        return candidate
+    return None
+
+
+def _sidecar_identity(path):
+    info = os.stat(path)
+    return [os.path.realpath(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
 def find_all_external_subtitles(video_path):
     """List all valid same-episode sidecar subtitles."""
     folder = os.path.dirname(os.path.abspath(video_path))
@@ -471,8 +488,9 @@ def get_ass_subtitle_assets(video_path, cache_root, track_id=None):
     else:
         external = find_external_subtitle(video_path)
 
-    identity = [(os.path.realpath(path), media_source_fingerprint(path))
-                for path in (video_path, external) if path]
+    identity = [(os.path.realpath(video_path), media_source_fingerprint(video_path))]
+    if external:
+        identity.append(_sidecar_identity(external))
     if track_id:
         identity.append(('track', track_id))
     cache_key = hashlib.sha256(json.dumps(identity).encode('utf-8')).hexdigest()
@@ -616,35 +634,19 @@ def subtitle_cache_is_current(video_path, vtt_path, track_id=None):
     if not is_valid_cache_file(vtt_path):
         return False
     try:
-        if track_id and track_id.startswith('sidecar:'):
-            sidecar_name = track_id[len('sidecar:'):]
-            folder = os.path.dirname(os.path.abspath(video_path))
-            external = os.path.join(folder, sidecar_name)
-            if (
-                not os.path.isfile(external)
-                or not is_resolved_path_inside(os.path.realpath(folder), os.path.realpath(external))
-            ):
+        external = _subtitle_sidecar(video_path, track_id)
+        if track_id and track_id.startswith("sidecar:") and not external:
+            return False
+        meta_path = vtt_path + ".meta.json"
+        if external or (not track_id and os.path.isfile(meta_path)):
+            with open(meta_path, encoding="utf-8") as handle:
+                meta = json.load(handle)
+            if not isinstance(meta, dict) or meta.get("external", "") != (os.path.realpath(external) if external else ""):
                 return False
-            sources = (video_path, external)
-        elif track_id:
-            sources = (video_path,)
-        else:
-            external = find_external_subtitle(video_path)
-            meta_path = vtt_path + ".meta.json"
-            if os.path.isfile(meta_path):
-                try:
-                    with open(meta_path, encoding="utf-8") as handle:
-                        meta = json.load(handle)
-                    recorded_external = meta.get("external") or ""
-                    current_external = os.path.realpath(external) if external else ""
-                    if recorded_external != current_external:
-                        return False
-                except (OSError, ValueError, TypeError):
-                    return False
-            sources = (video_path, external)
-        newest = max(os.stat(path).st_mtime_ns for path in sources if path)
-        return os.stat(vtt_path).st_mtime_ns >= newest
-    except OSError:
+            if external and meta.get("sidecar_identity") != _sidecar_identity(external):
+                return False
+        return os.stat(vtt_path).st_mtime_ns >= os.stat(video_path).st_mtime_ns
+    except (OSError, ValueError, TypeError):
         return False
 
 
@@ -669,18 +671,13 @@ def generate_subtitle_vtt_result(video_path, vtt_path, track_id=None):
     failure_key = ("subtitle", vtt_path, fingerprint)
     if track_id:
         failure_key += (track_id,)
-    external = None
-    if track_id and track_id.startswith('sidecar:'):
-        sidecar_name = track_id[len('sidecar:'):]
-        folder = os.path.dirname(os.path.abspath(video_path))
-        candidate = os.path.join(folder, sidecar_name)
-        if os.path.isfile(candidate) and is_resolved_path_inside(os.path.realpath(folder), os.path.realpath(candidate)):
-            external = candidate
-    elif not track_id:
-        external = find_external_subtitle(video_path)
-
-    if external:
-        failure_key += (external, media_source_fingerprint(external))
+    external = _subtitle_sidecar(video_path, track_id)
+    try:
+        sidecar_identity = _sidecar_identity(external) if external else None
+    except OSError:
+        return make_media_generation_result(False, "", "not_found", "Sidecar subtitle file not found.")
+    if sidecar_identity:
+        failure_key += (tuple(sidecar_identity),)
     cached_failure = get_ffmpeg_failure_cache(failure_key)
     if cached_failure:
         return cached_failure
@@ -752,14 +749,17 @@ def generate_subtitle_vtt_result(video_path, vtt_path, track_id=None):
         if last_result["ok"] and is_valid_cache_file(temp_path):
             cue_count = clean_generated_subtitle_vtt(temp_path)
             if cue_count and is_valid_cache_file(temp_path):
+                if external and _sidecar_identity(external) != sidecar_identity:
+                    return make_media_generation_result(False, "", "busy", "The subtitle changed during conversion. Try again.")
                 os.replace(temp_path, vtt_path)
-                if not track_id:
+                if not track_id or external:
                     meta_path = vtt_path + ".meta.json"
                     temp_meta = temporary_media_cache_path(meta_path, ".json")
                     try:
                         with open(temp_meta, "w", encoding="utf-8") as handle:
                             json.dump({
                                 "external": os.path.realpath(external) if external else "",
+                                "sidecar_identity": sidecar_identity,
                             }, handle)
                         os.replace(temp_meta, meta_path)
                     except OSError:

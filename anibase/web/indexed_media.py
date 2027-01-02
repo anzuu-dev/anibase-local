@@ -1,11 +1,14 @@
 """Resolve playback requests to an exact indexed file."""
 
 import os
+from pathlib import Path
 
 from flask import abort, request
+from werkzeug.exceptions import NotFound
 
 from anibase import constants, library_folders
 from anibase.db import db_connection
+from anibase.desktop.subscriptions import managed_season_paths
 from anibase.library_identity import matches_indexed_file
 from anibase.scanner import get_valid_anime_paths
 from anibase.utils import normalize_library_path
@@ -71,6 +74,36 @@ def playback_path(find_media_path, anime_name, episode):
     if file_id is None:
         return find_media_path(anime_name)
     return indexed_anime_path(file_id, anime_name, episode)
+
+
+def managed_resume_items(limit):
+    seasons = managed_season_paths()
+    if not seasons:
+        return []
+    with db_connection() as conn:
+        rows = conn.execute("""
+            SELECT f.id, f.root, f.relative_path, w.current_seconds, w.duration, w.updated_at
+            FROM library_watch_progress w JOIN library_files f ON f.id = w.file_id
+            WHERE w.continue_watching = 1 AND w.current_seconds > 0 AND f.available = 1 AND f.retired = 0
+            ORDER BY w.updated_at DESC, f.id
+        """).fetchall()
+    items = []
+    shown = set()
+    for file_id, root, relative, seconds, duration, updated in rows:
+        path = Path(root, relative)
+        folder = path.parent.parent
+        if path.parent not in seasons or folder in shown:
+            continue
+        try:
+            if file_target(file_id) != (root, relative):
+                continue
+        except NotFound:
+            continue
+        shown.add(folder)
+        items.append((file_id, folder, path.relative_to(folder).as_posix(), seconds, duration, updated))
+        if len(items) == limit:
+            break
+    return items
 
 
 def indexed_episode_rows(episode_dir, current_id):

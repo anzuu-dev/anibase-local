@@ -103,12 +103,30 @@ class ImportedPlaybackTests(test_data_sync_b3._IsolatedScannerBase):
                 self.assertIn(b"blue caption", subtitle.data)
             tracks = client.get(f"/api/media/{anime}/{relative.as_posix()}/subtitles?{query}").json
             self.assertEqual(tracks["default_track_id"], f"sidecar:{video.with_suffix('.ind.srt').name}")
+            sidecar = video.with_suffix(".ind.srt")
+            refreshed = sidecar.with_suffix(".part")
+            refreshed.write_text("1\n00:00:01,000 --> 00:00:02,000\nnew! caption\n", encoding="utf-8")
+            os.utime(refreshed, (1, 1))
+            refreshed.replace(sidecar)
+            with client.get(f"/subtitle/{anime}/{relative.as_posix()}?{query}") as subtitle:
+                self.assertIn(b"new! caption", subtitle.data)
+                self.assertNotIn(b"blue caption", subtitle.data)
             self.assertEqual(client.get(f"/stream/{anime}/{older.as_posix()}?{query}").status_code, 404)
             response = client.post(f"/library/file/{file_id}/progress", headers=headers,
                                    json={"seconds": 1.5, "duration": 4})
             self.assertEqual(response.status_code, 200, response.data)
             self.assertIn(b'data-resume-time="1.5"', client.get(expected_url).data)
             self.assertIn(b'data-resume-time="0"', client.get(f"/player/{anime}/{relative.as_posix()}").data)
+            with client.get("/") as home:
+                self.assertIn(f'data-file-id="{file_id}"'.encode(), home.data)
+                self.assertIn(f'file_id={file_id}'.encode(), home.data)
+            constants.ANIME_PATHS = [self.library_b, self.library_a]
+            self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+            self.assertIn(b'data-resume-time="1.5"', client.get(f"/player/{anime}/{relative.as_posix()}").data)
+            self.assertEqual(client.post("/api/watch-history/remove", json={"file_id": file_id}).status_code, 403)
+            self.assertTrue(client.post("/api/watch-history/remove", headers=headers, json={"file_id": file_id}).json["ok"])
+            self.assertNotIn(f'data-file-id="{file_id}"'.encode(), client.get("/").data)
+            self.assertIn(b'data-resume-time="1.5"', client.get(expected_url).data)
             self.assertEqual(subscriptions._read(profile), saved_links)
             stream_url = f"/stream/{anime}/{relative.as_posix()}?{query}"
             if os.name != "nt":

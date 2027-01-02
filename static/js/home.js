@@ -407,8 +407,8 @@ document.addEventListener('DOMContentLoaded', function() {
             e.preventDefault();
             e.stopPropagation();
 
-            const historyKey = this.dataset.historyKey;
-            if (!historyKey) {
+            const { historyKey, fileId } = this.dataset;
+            if (!fileId && !historyKey) {
                 return;
             }
 
@@ -422,7 +422,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         'Content-Type': 'application/json',
                         'X-AniBase-Action-Token': window.ANIBASE_ACTION_TOKEN || ''
                     },
-                    body: JSON.stringify({ history_key: historyKey })
+                    body: JSON.stringify(fileId ? { file_id: fileId } : { history_key: historyKey })
                 });
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok || !data.ok) {

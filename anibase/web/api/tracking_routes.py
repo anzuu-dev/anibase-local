@@ -5,6 +5,7 @@ from functools import wraps
 import math
 import os
 import secrets
+import sqlite3
 from threading import Lock
 import time
 from urllib.parse import quote_plus
@@ -14,6 +15,7 @@ from flask import jsonify, redirect, request, url_for
 
 from anibase.background import start_background_job
 from anibase.integrations import mal
+from anibase.library_watch import dismiss_resume
 from anibase.utils import is_shutdown_requested
 from anibase.watch import WatchStorageError
 from anibase.web.api._compat import routes_api as _api
@@ -681,6 +683,16 @@ def api_remove_watch_history_entry():
     api = _api()
     payload = request.get_json(silent=True) or request.form or {}
     history_key = payload.get("history_key") if isinstance(payload, dict) else None
+
+    if isinstance(payload, dict) and "file_id" in payload:
+        file_id = payload["file_id"]
+        if history_key or not isinstance(file_id, str) or len(file_id) != 32:
+            return json_error("invalid_file_id", "Choose a valid episode.", 400)
+        try:
+            removed = dismiss_resume(file_id)
+        except sqlite3.Error:
+            return json_error("watch_storage_unavailable", "Could not update Continue Watching. Try again.", 503)
+        return jsonify(ok=removed, removed=removed)
 
     if not history_key:
         return json_error("missing_history_key", "Missing history_key.", 400)

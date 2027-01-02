@@ -32,6 +32,14 @@ class SubtitleImprovementsTests(unittest.TestCase):
             self.assertEqual(main.find_external_subtitle(str(video)), str(sidecar))
             cache = Path(folder, 'cache.vtt')
             cache.write_text('WEBVTT\n')
+            self.assertFalse(main.subtitle_cache_is_current(str(video), str(cache)))
+
+            def convert(args, **_kwargs):
+                Path(args[-1]).write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nDialogue\n")
+                return {"ok": True}
+
+            with patch.object(main, "run_ffmpeg_command", side_effect=convert):
+                self.assertTrue(main.generate_subtitle_vtt_result(str(video), str(cache))["ok"])
             self.assertTrue(main.subtitle_cache_is_current(str(video), str(cache)))
             newer = cache.stat().st_mtime_ns + 1000000000
             os.utime(sidecar, ns=(newer, newer))

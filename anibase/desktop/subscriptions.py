@@ -591,15 +591,17 @@ def _read_active_status(call, link, current, config, include_import):
     return result
 
 
-def uses_managed_subtitles(video_path):
-    """Match the exact local series and season saved for a subscription."""
-    path = Path(video_path)
+def managed_season_paths():
+    """Include previously subscribed seasons so imported episodes keep their preferences."""
     profile = companions.profile_path(get_user_data_dir())
     try:
-        return any(path.parent.name == f'Season {link["season"]:02d}' and Path(link["path"]) == path.parent.parent
-                   for link in _read(profile) if link.get("series_id"))
+        return {Path(link["path"]) / f'Season {link["season"]:02d}' for link in _read(profile) if link.get("series_id")}
     except SubscriptionError:
-        return False
+        return set()
+
+
+def uses_managed_subtitles(video_path):
+    return Path(video_path).parent in managed_season_paths()
 
 
 def lookup(source, query=""):

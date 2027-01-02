@@ -221,3 +221,10 @@ def save_progress(file_id, seconds, duration, *, ended=False):
                 updated_at = excluded.updated_at, continue_watching = excluded.continue_watching
         """, (file_id, seconds, duration, watched, datetime.now(timezone.utc).isoformat(),
               seconds > 0 and not watched))
+
+
+def dismiss_resume(file_id):
+    with constants.WATCH_DATA_LOCK, db_connection(timeout=1) as conn:
+        return conn.execute("""
+            UPDATE library_watch_progress SET continue_watching = 0 WHERE file_id = ?
+        """, (file_id,)).rowcount > 0

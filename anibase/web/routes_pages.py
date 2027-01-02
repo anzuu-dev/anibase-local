@@ -9,11 +9,14 @@ import random
 import secrets
 import shutil
 from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlparse, unquote
 from collections import Counter
 
 from flask import render_template, redirect, url_for, request, abort, send_file, make_response
-from anibase.web.indexed_media import indexed_episode_rows, playback_path
+from werkzeug.exceptions import NotFound
+from anibase.desktop.subscriptions import uses_managed_subtitles
+from anibase.web.indexed_media import file_target, indexed_episode_rows, managed_resume_items, playback_path
 
 import anibase.constants as constants
 from anibase import library_folders
@@ -588,6 +591,26 @@ def index():
         if len(continue_watching) == 6:
             break
 
+    indexed_items = managed_resume_items(6)
+    if indexed_items:
+        indexed_paths = {(folder, episode) for _, folder, episode, *_ in indexed_items}
+        continue_watching = [
+            item for item in continue_watching
+            if item["is_movie"] or (Path(find_media_path(item["name"]) or "").resolve(), item["episode"]) not in indexed_paths
+        ]
+        for file_id, folder, episode, seconds, duration, updated in indexed_items:
+            identity = parse_episode_identity(episode)
+            continue_watching.append({
+                "history_key": file_id, "file_id": file_id, "name": folder.name,
+                "display_name": folder.name, "title_lang": get_title_language(folder.name),
+                "is_movie": False, "episode": episode, "episode_num": identity["number"],
+                "episode_display_name": identity["label"], "updated_at": updated,
+                "image_url": url_for("thumbnail", anime_name=folder.name, episode=episode, file_id=file_id),
+                "progress_percent": get_continue_progress_percent({"last_seconds": seconds, "duration": duration}),
+            })
+        continue_watching.sort(key=lambda item: _resume_timestamp(item["updated_at"]), reverse=True)
+        continue_watching = continue_watching[:6]
+
     response = make_response(render_template(
         "index.html",
         anime_list=anime_list,
@@ -606,6 +629,13 @@ def index():
 
 _DEFAULT_GET_EPISODE_CACHE = get_episode_cache
 _DEFAULT_GET_EPISODE_WATCH_STATUS = get_episode_watch_status
+
+
+def _resume_timestamp(value):
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return 0
 
 
 def _episode_page_data(anime_name, folder, season, files, *, movie_catalog=False, indexed=None):
@@ -843,6 +873,16 @@ def player(anime_name, episode):
     )
 
     indexed = indexed_episode_rows(episode_dir, file_id) if file_id else None
+    if indexed is None and uses_managed_subtitles(current_video_path):
+        candidates = indexed_episode_rows(episode_dir, None)
+        candidate = candidates.get(current_file)
+        if candidate and (candidate[1]["current_seconds"] or candidate[1]["watched"]):
+            try:
+                root, relative = file_target(candidate[0])
+                if Path(root, relative) == Path(current_video_path):
+                    file_id, indexed = candidate[0], candidates
+            except NotFound:
+                pass
     if indexed is not None and (current_file not in indexed or indexed[current_file][0] != file_id):
         abort(404)
     if anime_name == "Movies":
