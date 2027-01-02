@@ -63,8 +63,13 @@
         if (data.state === 'adding') return 'Preparing subscription';
         if (data.state === 'removing') return 'Stopping subscription';
         if (data.state === 'needs_attention') return 'Monitoring is off';
-        if (data.feed_issue && ['available', 'waiting'].includes(imported?.state)) {
-            return data.feed_issue === 'rate_limited' ? 'Release source is limiting requests' : 'Release feed unavailable';
+        if (data.feed_issue && ['available', 'waiting', 'unavailable'].includes(imported?.state)) {
+            const messages = {
+                rate_limited: 'Release source is limiting requests',
+                matching_failed: 'Could not match the feed against Sonarr subscriptions',
+                unavailable: 'Release feed unavailable',
+            };
+            return messages[data.feed_issue] || messages.unavailable;
         }
         switch (imported?.state) {
             case 'available': return `Episode ${imported.episode} is ready to play`;

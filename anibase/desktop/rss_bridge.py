@@ -38,8 +38,10 @@ def last_issue(profile, options):
     server = _server
     if server is None or server.profile != profile:
         return None
-    source, issue = server.last_check
-    return issue if source and source == source_for(options) else None
+    source, library, issue = server.last_check
+    if source and source == source_for(options) and (issue != "matching_failed" or library == options.get("library_path")):
+        return issue
+    return None
 
 
 def _path(key, source):
@@ -76,6 +78,14 @@ class _RateLimited(Exception):
         self.delay = max(900, seconds)
 
 
+class _SourceUnavailable(Exception):
+    pass
+
+
+class _SubscriptionsChanged(Exception):
+    pass
+
+
 class _Feed(HTTPServer):
     allow_reuse_address = os.name != "nt"
 
@@ -86,7 +96,8 @@ class _Feed(HTTPServer):
         self.cache = {}
         self.retry = 0
         self.retry_source = None
-        self.last_check = (None, None)
+        self.retry_issue = None
+        self.last_check = (None, None, None)
         super().__init__(("127.0.0.1", _PORT), _Handler)
 
     def get_request(self):
@@ -106,30 +117,34 @@ class _Feed(HTTPServer):
             return source_for(options), options.get("library_path")
         return None, None
 
+    def read_items(self, source, adapter):
+        now = time.monotonic()
+        expires, items = self.cache.get(source, (0, None))
+        if now < expires:
+            return items
+        if source == self.retry_source and now < self.retry:
+            raise _SourceUnavailable(self.retry_issue)
+        try:
+            items = adapter.read_items(_download(source.url))
+        except _RateLimited as error:
+            self.retry_source, self.retry_issue = source, "rate_limited"
+            self.retry = time.monotonic() + error.delay
+            raise _SourceUnavailable(self.retry_issue) from error
+        except Exception as error:
+            self.retry_source, self.retry_issue = source, "unavailable"
+            self.retry = time.monotonic() + 60
+            raise _SourceUnavailable(self.retry_issue) from error
+        if self.retry_source == source:
+            self.retry = 0
+        self.cache = {source: (time.monotonic() + 300, items)}
+        return items
+
     def render(self, source, library_path):
         from anibase.desktop import custom_rss, rss_matching, subscriptions
 
         is_preset = source in rss_sources.MANUAL_PRESETS
         adapter = rss_matching if is_preset else custom_rss
-        now = time.monotonic()
-        expires, items = self.cache.get(source, (0, None))
-        if now >= expires:
-            if source == self.retry_source and now < self.retry:
-                raise ValueError("RSS temporarily unavailable.")
-            self.retry_source = source
-            self.retry = now + 60
-            try:
-                items = adapter.read_items(_download(source.url))
-            except _RateLimited as error:
-                self.last_check = (source, "rate_limited")
-                self.retry = now + error.delay
-                raise
-            except Exception:
-                self.last_check = (source, "unavailable")
-                raise
-            self.last_check = (source, None)
-            self.cache = {source: (now + 300, items)}
-            self.retry = 0
+        items = self.read_items(source, adapter)
         library = Path(library_path or "")
         eligible = subscriptions.active_in_library(self.profile, library)
         if not eligible:
@@ -143,7 +158,7 @@ class _Feed(HTTPServer):
             else:
                 data = custom_rss.render(items, eligible, call)
         if subscriptions.active_in_library(self.profile, library) != eligible:
-            raise ValueError("Subscriptions changed during the feed check.")
+            raise _SubscriptionsChanged
         if matches:
             remember_matches(self.profile, source, matches)
         return data
@@ -160,13 +175,26 @@ class _Handler(BaseHTTPRequestHandler):
                     or not hmac.compare_digest(self.path.encode(), _path(self.server.key, source).encode())):
                 self.send_error(404)
                 return
+        except Exception:
+            self.send_error(503)
+            return
+        try:
             data = self.server.render(source, library_path)
             if self.server.selected() != (source, library_path):
                 self.send_error(404)
                 return
-        except Exception:
+        except _SubscriptionsChanged:
             self.send_error(503)
             return
+        except _SourceUnavailable as error:
+            self.server.last_check = (source, library_path, error.args[0])
+            self.send_error(503)
+            return
+        except Exception:
+            self.server.last_check = (source, library_path, "matching_failed")
+            self.send_error(503)
+            return
+        self.server.last_check = (source, library_path, None)
         self.send_response(200)
         self.send_header("Content-Type", "application/rss+xml")
         self.send_header("Content-Length", str(len(data)))

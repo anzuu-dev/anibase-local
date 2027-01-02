@@ -182,11 +182,14 @@
                 play.textContent = `Play Episode ${playable.episode}`;
                 play.hidden = false;
             }
-            if (data.feed_issue && ['waiting', 'available'].includes(imported?.state)) {
+            if (data.feed_issue && ['waiting', 'available', 'unavailable'].includes(imported?.state)) {
                 manage.hidden = false;
-                announce(data.feed_issue === 'rate_limited'
-                    ? 'The release source is limiting requests. Sonarr will retry automatically.'
-                    : 'Could not read the release feed. Check your connection or review the release source in Settings.', true);
+                const messages = {
+                    rate_limited: 'The release source is limiting requests. Sonarr will retry automatically.',
+                    matching_failed: 'AniBase could not check releases against your Sonarr subscriptions. Sonarr will retry automatically.',
+                    unavailable: 'Could not read the release feed. Check your connection or review the release source in Settings.',
+                };
+                announce(messages[data.feed_issue] || messages.unavailable, true);
             } else if (imported?.state === 'available') {
                 announce(`Episode ${imported.episode} is ready to play.`);
             } else if (imported?.state === 'downloading') {

@@ -232,6 +232,11 @@ class SubscriptionFlowTests(unittest.TestCase):
             with patch.object(subscriptions.rss_bridge, "last_issue", return_value="rate_limited"):
                 self.assertEqual(subscriptions.status(source(), include_import=True)["feed_issue"], "rate_limited")
                 self.assertNotIn("feed_issue", subscriptions.status(source()))
+            with patch.object(subscriptions.rss_bridge, "last_issue", return_value="matching_failed"), \
+                 patch.object(subscriptions, "queue_records", side_effect=SonarrDiagnosticError("sonarr_unreachable")):
+                result = subscriptions.status(source(), include_import=True)
+                self.assertEqual(result["import_status"], {"state": "unavailable"})
+                self.assertEqual(result["feed_issue"], "matching_failed")
             with patch.dict(self.episodes[3], monitored=False):
                 self.assertEqual(read_status(), {"state": "waiting"})
             self.queue.append({"seriesId": 8, "episodeId": 12, "sizeleft": 8})
@@ -970,7 +975,8 @@ class SubscriptionBrowserTests(unittest.TestCase):
                         {state: 'available', episode: 3, play_url: '/episode-3'},
                     ];
                     const imported = imports[Math.min(calls - 1, imports.length - 1)];
-                    return {ok: true, json: async () => ({ ok: true, state: 'active', import_status: imported })};
+                    return {ok: true, json: async () => ({ ok: true, state: 'active', import_status: imported,
+                        feed_issue: calls === 5 ? 'matching_failed' : undefined })};
                 };
             }""")
             page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/subscriptions.js"))
@@ -984,6 +990,12 @@ class SubscriptionBrowserTests(unittest.TestCase):
             expect(play).to_have_attribute("href", "/episode-2")
             page.clock.fast_forward(8000)
             expect(play).to_have_attribute("href", "/episode-3")
+            check = page.get_by_role("button", name="Check Status")
+            check.click()
+            expect(message).to_contain_text("could not check releases against your Sonarr subscriptions")
+            expect(play).to_have_attribute("href", "/episode-3")
+            check.click()
+            expect(message).to_contain_text("Episode 3 is ready to play")
 
     def test_polling_recovers_without_resubscribing_or_dismissing_confirmation(self):
         from playwright.sync_api import expect, sync_playwright

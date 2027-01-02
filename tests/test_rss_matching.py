@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 from anibase.desktop import download_configuration as config, rss_bridge, rss_matching, rss_sources, subscriptions
+from anibase.integrations.sonarr import SonarrDiagnosticError
 
 
 def feed(*names):
@@ -272,6 +273,29 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(self.request()[0], 200)
             self.assertIsNone(rss_bridge.last_issue(self.profile, self.options))
             self.assertEqual(fetch.call_count, 2)
+
+    def test_sonarr_failure_is_visible_until_a_successful_cached_feed_check(self):
+        library = self.profile / "Library"
+        library.mkdir()
+        options = {**self.options, "library_path": str(library)}
+        config._write_state(self.profile, {"schema": 1, "options": options})
+        subscriptions._save(self.profile, [dict(
+            phase="active", series_id=1, tvdb_id=1, season=1, title="Example",
+            keys=["anilist:1"], path=str(library / "Example"), since="2026-12-01T00:00:00+00:00",
+        )])
+        timeout = SonarrDiagnosticError("sonarr_setup_timeout")
+        with patch.object(rss_bridge, "_download", return_value=feed("Example - 02 (720p)")) as fetch, \
+             patch.object(rss_bridge, "series_api", side_effect=[timeout, nullcontext(lambda *_: [])]):
+            status, body = self.request()
+            self.assertEqual(status, 503)
+            self.assertNotIn(str(timeout).encode(), body)
+            self.assertEqual(rss_bridge.last_issue(self.profile, options), "matching_failed")
+            self.assertIsNone(rss_bridge.last_issue(self.profile, {**options, "library_path": str(self.profile)}))
+            self.assertEqual(self.request("?invalid=1")[0], 404)
+            self.assertEqual(rss_bridge.last_issue(self.profile, options), "matching_failed")
+            self.assertEqual(self.request()[0], 200)
+            self.assertIsNone(rss_bridge.last_issue(self.profile, options))
+            fetch.assert_called_once_with(self.source.url)
 
     def test_upgrade_existing_preset_once(self):
         config._write_state(self.profile, {"schema": 1, "options": self.options, "configured": True,

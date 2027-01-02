@@ -558,10 +558,10 @@ def _read_active_status(call, link, current, config, include_import):
         if isinstance(library_path, str) and library_path and link.get("since"):
             try:
                 result["import_status"] = _import_status(call, link, identifier, library_path)
-                if issue := rss_bridge.last_issue(current, config["options"]):
-                    result["feed_issue"] = issue
             except (SubscriptionError, SonarrDiagnosticError, OSError, ValueError, RuntimeError, sqlite3.Error):
                 result["import_status"] = {"state": "unavailable"}
+            if issue := rss_bridge.last_issue(current, config["options"]):
+                result["feed_issue"] = issue
     return result
 
 
