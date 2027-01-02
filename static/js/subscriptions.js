@@ -160,8 +160,9 @@
         settings.hidden = true;
         manage.hidden = true;
         setup.hidden = true;
-        progress.hidden = !['active', 'adding', 'removing', 'needs_attention'].includes(state);
+        progress.hidden = !['active', 'adding', 'removing', 'needs_attention', 'inactive'].includes(state);
         progress.textContent = state === 'removing' ? 'Retry Unsubscribe'
+            : state === 'inactive' ? 'Resubscribe'
             : ['adding', 'needs_attention'].includes(state) ? 'Retry Subscribe' : 'Check Status';
         remove.hidden = !['active', 'adding', 'needs_attention'].includes(state);
         play.hidden = true;
@@ -228,6 +229,7 @@
                 announce('Subscribed. Waiting for a matching release. You can close this window.');
             }
         } else if (state === 'inactive') {
+            search.hidden = false;
             announce(data.same_season ? 'Unsubscribed. Another subscription still monitors this season.'
                 : data.also_monitored ? 'Unsubscribed. Other subscribed seasons are still monitored.'
                 : 'Unsubscribed. Existing downloads and library files are kept.');
@@ -308,7 +310,7 @@
     async function refreshSetup(current, attempts = 40) {
         const data = await checkStatus(current);
         if (!data) return;
-        if (['idle', 'inactive'].includes(data.state)) {
+        if (data.state === 'idle') {
             await lookup('', current);
         } else if (data.state === 'disabled' && ['setting_up', 'starting', 'pausing'].includes(setupState)) {
             if (attempts > 0) {

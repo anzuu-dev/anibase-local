@@ -73,6 +73,8 @@ def _save(profile, links):
 
 
 def _link_for(links, source):
+    # Keep replaced links for ownership checks and previously imported files.
+    links = [row for row in links if not row.get("superseded")]
     # A local season folder wins over a provider alias shared with another folder.
     local_key = next((key for key in source["keys"] if key.startswith("local:")), None)
     local_links = [row for row in links if local_key and local_key in row["keys"]]
@@ -592,8 +594,11 @@ def subscribe(source, choice):
             raise SubscriptionError("Download settings changed. Look up the series again.")
         if link and link["phase"] == "removing":
             raise SubscriptionError("Finish unsubscribing before starting a new subscription.")
+        replaced = None
         if link and choice and (link["tvdb_id"], link["season"]) != (choice["tvdb_id"], choice["season"]):
-            raise SubscriptionError("This page already has a saved series and season.")
+            if link["phase"] != "inactive":
+                raise SubscriptionError("Unsubscribe before choosing a different series or season.")
+            replaced, link = link, None
         if link:
             tvdb, season = link["tvdb_id"], link["season"]
         elif choice:
@@ -610,7 +615,9 @@ def subscribe(source, choice):
             raise SubscriptionError("Complete the Sonarr quality profile setup in Settings.")
 
         series = _existing(call, tvdb)
-        owner = next((row for row in links if row["tvdb_id"] == tvdb and row.get("series_id") is not None), None)
+        owners = [row for row in links if row["tvdb_id"] == tvdb and row.get("series_id") is not None]
+        owner = next((row for row in owners if series and row["series_id"] == series.get("id")),
+                     owners[0] if owners else None)
         if series and not (link or owner):
             raise SubscriptionError("This series already exists in Sonarr outside AniBase subscriptions.")
         if series and owner:
@@ -620,10 +627,10 @@ def subscribe(source, choice):
 
         if link is None or not series:
             target = next((row for row in lookup_series(call, f"tvdb:{tvdb}") if row["tvdbId"] == tvdb), None)
-            if not target or season not in seasons(target):
-                raise SubscriptionError("Sonarr could not verify the selected series and season.")
         else:
             target = series
+        if not target or season not in seasons(target):
+            raise SubscriptionError("Sonarr could not verify the selected series and season.")
 
         local_path = _series_path(root, source, target, season) if source["local_name"] else None
         if link is None:
@@ -640,6 +647,13 @@ def subscribe(source, choice):
             raise SubscriptionError("Check the series and season folders before subscribing.")
         if local_path is not None and local_path != path:
             raise SubscriptionError("This subscription uses a different local folder.")
+        if replaced and local_path is not None:
+            previous_ids = {row["tvdb_id"] for row in links
+                            if row["tvdb_id"] != tvdb and Path(row["path"]) == path}
+            for previous_id in sorted(previous_ids):
+                previous = _existing(call, previous_id)
+                if previous and Path(previous.get("path") or "").resolve() == path:
+                    raise SubscriptionError("A different Sonarr series still uses this folder. Choose a different series.")
         if link.get("phase") != "adding":
             if link.get("phase") == "active" and series and series.get("monitored") and _season_flags(series).get(season):
                 _owned(series, link)
@@ -651,6 +665,8 @@ def subscribe(source, choice):
             else:
                 link["since"] = datetime.now(timezone.utc).isoformat()
             link.update(phase="adding", revision=config["revision"])
+            if replaced:
+                replaced["superseded"] = True
             _save(profile, links)
         elif link.get("revision") != config["revision"]:
             link["revision"] = config["revision"]

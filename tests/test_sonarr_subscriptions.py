@@ -149,7 +149,7 @@ class SubscriptionFlowTests(unittest.TestCase):
         if endpoint == "series/lookup":
             return [candidate()]
         if endpoint == "series" and method == "GET":
-            return [copy.deepcopy(self.show)] if self.show else []
+            return [copy.deepcopy(self.show)] if self.show and self.show["tvdbId"] == query["tvdbId"] else []
         if endpoint == "series" and method == "POST":
             assert data is not None
             self.posts += 1
@@ -539,6 +539,57 @@ class SubscriptionFlowTests(unittest.TestCase):
         self.assertEqual(subscriptions._read(self.profile)[0]["series_id"], 8)
         self.assertEqual(self.posts, 1)
 
+    def test_confirmed_season_replacement_keeps_old_files_and_recovers_original_mapping(self):
+        page, sibling = source(41), source(42)
+        first = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        second = {**first, "season": 2}
+        subscriptions.subscribe(page, first)
+        subscriptions.subscribe(sibling, first)
+        with self.assertRaisesRegex(subscriptions.SubscriptionError, "Unsubscribe"):
+            subscriptions.subscribe(page, second)
+        old, other = subscriptions._read(self.profile)
+        path = Path(old["path"]) / "Season 01" / "Example Show - S01E01.mkv"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"keep")
+
+        subscriptions.unsubscribe(page)
+        with self.assertRaisesRegex(subscriptions.SubscriptionError, "verify"):
+            subscriptions.subscribe(page, {**second, "season": 99})
+        self.assertEqual(subscriptions.lookup(page)["saved"]["season"], 1)
+        self.assertEqual(subscriptions.subscribe(page, second)["season"], 2)
+        self.assertEqual(subscriptions.lookup(page)["saved"]["season"], 2)
+        self.assertEqual(self.monitored(), [12, 22])
+        self.assertEqual(subscriptions._read(self.profile)[:2], [
+            {**old, "phase": "inactive", "superseded": True}, other,
+        ])
+
+        subscriptions.unsubscribe(page)
+        self.assertEqual(subscriptions.subscribe(page, first)["season"], 1)
+        self.assertEqual(subscriptions.lookup(page)["saved"]["season"], 1)
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+        self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_subscribe_can_replace_an_inactive_tvdb_mapping(self):
+        page, sibling = source(41), source(42)
+        choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
+        subscriptions.subscribe(sibling, choice)
+        owner, = subscriptions._read(self.profile)
+        previous = {**owner, "tvdb_id": 42002, "series_id": 9, "keys": page["keys"],
+                    "path": str(self.library / "Previous Show"), "phase": "inactive"}
+        subscriptions._save(self.profile, [owner, previous])
+        old_reference = subscriptions.link_reference(previous)
+
+        self.assertEqual(subscriptions.subscribe(page, choice)["tvdb_id"], 42001)
+        self.assertEqual(subscriptions.lookup(page)["saved"]["tvdb_id"], 42001)
+        current_owner, retired, replacement = subscriptions._read(self.profile)
+        self.assertEqual(current_owner, owner)
+        self.assertEqual(retired, {**previous, "superseded": True})
+        self.assertEqual(replacement["series_id"], owner["series_id"])
+        self.assertEqual(subscriptions.unsubscribe_saved(old_reference)["state"], "inactive")
+        self.assertEqual(self.monitored(), [12])
+        self.assertEqual(self.posts, 1)
+
     def test_settings_manages_the_exact_saved_subscription_and_rejects_stale_choices(self):
         choice = {"revision": 3, "tvdb_id": 42001, "season": 1}
         subscriptions.subscribe(source(41), choice)
@@ -764,6 +815,49 @@ class SubscriptionRoutesTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("ANIBASE_BROWSER_TESTS") == "1", "Opt-in browser test")
 class SubscriptionBrowserTests(unittest.TestCase):
+    def test_inactive_subscription_waits_for_resubscribe_or_manual_correction(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with create_app().test_request_context():
+            html = render_template("_anime_subscription.html", subscription_title="Fixture Show",
+                                   subscription_detail="fixture", action_token="host-token")
+        launch = {"headless": True}
+        if executable := os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH"):
+            launch["executable_path"] = executable
+        elif channel := os.environ.get("PLAYWRIGHT_CHANNEL"):
+            launch["channel"] = channel
+        with sync_playwright() as pw, pw.chromium.launch(**launch) as browser:
+            page = browser.new_page(viewport={"width": 390, "height": 800})
+            page.set_content(html)
+            page.evaluate("""() => {
+                window.actions = [];
+                let saved = {state: 'inactive', title: 'Fixture Show', season: 1};
+                window.fetch = async (url, request) => {
+                    const action = url.split('/').pop();
+                    const body = JSON.parse(request.body);
+                    if (action !== 'status') actions.push([action, body]);
+                    if (action === 'subscribe') saved = {...saved, state: 'active', season: body.season};
+                    const data = action === 'lookup' ? {
+                        candidates: [{tvdb_id: 9, title: 'Fixture Show', seasons: [1, 2],
+                                      suggested_season: null, choice: 'signed'}],
+                    } : saved;
+                    return {ok: true, json: async () => ({ok: true, ...data})};
+                };
+            }""")
+            page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/js/subscriptions.js"))
+            page.locator("[data-subscription-open]").click()
+            expect(page.get_by_role("button", name="Resubscribe")).to_be_enabled()
+            self.assertEqual(page.evaluate("actions"), [])
+            page.get_by_label("Search by title or TVDB ID").fill("9")
+            page.get_by_role("button", name="Search", exact=True).click()
+            page.get_by_label("TVDB season").select_option("2")
+            page.get_by_role("dialog").get_by_role("button", name="Subscribe", exact=True).click()
+            expect(page.locator("[data-subscription-label]")).to_have_text("Subscribed")
+            self.assertEqual(page.evaluate("actions"), [
+                ["lookup", {"detail": "fixture", "query": "9"}],
+                ["subscribe", {"detail": "fixture", "choice": "signed", "season": 2}],
+            ])
+
     def test_settings_subscription_can_check_play_and_confirm_unsubscribe(self):
         from playwright.sync_api import expect, sync_playwright
 
