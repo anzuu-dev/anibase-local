@@ -536,6 +536,12 @@ def index():
         key=lambda entry: str(entry[1].get("updated_at") or ""),
         reverse=True,
     )
+    legacy_episodes = {
+        (data.get("media_name", name), data["episode"])
+        for name, data in recent_items
+        if name in valid_anime_names and isinstance(data.get("episode"), str)
+    }
+    indexed_items, superseded = managed_resume_items(6, legacy_episodes)
     for history_key, data in recent_items:
         episode = data.get("episode")
         if not episode:
@@ -561,6 +567,8 @@ def index():
             continue
 
         media_name = "Movies" if is_movie else data.get("media_name", history_key)
+        if not is_movie and (media_name, episode) in superseded:
+            continue
         display_name = (
             data.get("display_name")
             or get_watch_history_display_name(media_name, episode)
@@ -591,13 +599,7 @@ def index():
         if len(continue_watching) == 6:
             break
 
-    indexed_items = managed_resume_items(6)
     if indexed_items:
-        indexed_paths = {(folder, episode) for _, folder, episode, *_ in indexed_items}
-        continue_watching = [
-            item for item in continue_watching
-            if item["is_movie"] or (Path(find_media_path(item["name"]) or "").resolve(), item["episode"]) not in indexed_paths
-        ]
         for file_id, folder, episode, seconds, duration, updated in indexed_items:
             identity = parse_episode_identity(episode)
             continue_watching.append({

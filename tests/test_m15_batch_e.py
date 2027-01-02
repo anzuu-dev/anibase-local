@@ -4,7 +4,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -13,6 +13,104 @@ from anibase.desktop import subscriptions
 from anibase.web import create_app, routes_api, routes_pages
 from anibase.web.subscription_detail import detail_context
 from tests import test_data_sync_b3
+
+
+class ManagedHomeResumeTests(test_data_sync_b3._IsolatedScannerBase):
+    anime = "Managed Show"
+    episode = "Season 01/01.mkv"
+    legacy_anime = "Legacy Show"
+    legacy_episode = "01.mkv"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(scanner.clear_media_path_cache)
+        self.make_anime(self.library_b, f"{self.anime}/Season 01", "01.mkv")
+        self.make_anime(self.library_a, self.legacy_anime, self.legacy_episode)
+        profile = Path(self.root, "complete")
+        profile.mkdir()
+        subscriptions._save(profile, [dict(
+            keys=["anilist:41"], path=str(Path(self.library_b, self.anime)), title=self.anime,
+            phase="active", tvdb_id=42001, series_id=8, season=1, since="2026-01-01T00:00:00Z",
+        )])
+        self.enterContext(patch.object(subscriptions, "get_user_data_dir", return_value=self.root))
+        self.enterContext(patch("anibase.web.helpers.is_setup_complete", return_value=True))
+        self.enterContext(patch("anibase.settings.get_action_token", return_value="host-token"))
+        self.client = create_app().test_client()
+        self.headers = {"X-Action-Token": "host-token"}
+        for name, episode in ((self.anime, self.episode), (self.legacy_anime, self.legacy_episode)):
+            watch.db_save_watch_history_entry(name, {"episode": episode, "last_seconds": 25, "duration": 80})
+
+    def scan(self, *roots):
+        constants.ANIME_PATHS = list(roots)
+        self.assertTrue(scanner.sync_all_library(enrich_metadata=False)["ok"])
+        with db.db_connection() as conn:
+            self.file_id = conn.execute(
+                "SELECT id FROM library_files WHERE root = ? AND relative_path = ? AND available = 1",
+                (str(Path(self.library_b).resolve()), f"{self.anime}/{self.episode}"),
+            ).fetchone()[0]
+
+    def save_progress(self, seconds, *, ended=False):
+        response = self.client.post(f"/library/file/{self.file_id}/progress", headers=self.headers,
+                                    json={"seconds": seconds, "duration": 80, "ended": ended})
+        self.assertEqual(response.status_code, 200, response.data)
+
+    def remove_resume(self):
+        response = self.client.post("/api/watch-history/remove", headers=self.headers,
+                                    json={"file_id": self.file_id})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.json, {"ok": True, "removed": True})
+
+    def assert_home(self, *, indexed, legacy_duplicate):
+        with self.client.get("/") as response:
+            self.assertEqual(response.status_code, 200)
+            html = response.get_data(as_text=True)
+        legacy_url = quote(f"/player/{self.anime}/{self.episode}")
+        if indexed:
+            self.assertIn(f'href="{legacy_url}?file_id={self.file_id}" class="home-resume-link"', html)
+        else:
+            self.assertNotIn(f'file_id={self.file_id}', html)
+        legacy_link = f'href="{legacy_url}" class="home-resume-link"'
+        if legacy_duplicate:
+            self.assertIn(legacy_link, html)
+        else:
+            self.assertNotIn(legacy_link, html)
+        self.assertIn('href="/player/Legacy%20Show/01.mkv" class="home-resume-link"', html)
+
+    def test_remove_preserves_progress_and_hides_legacy_duplicate_without_import(self):
+        self.scan(self.library_a, self.library_b)
+        self.assert_home(indexed=False, legacy_duplicate=True)
+        self.save_progress(40)
+        self.assert_home(indexed=True, legacy_duplicate=False)
+        self.remove_resume()
+        self.assert_home(indexed=False, legacy_duplicate=False)
+        with db.db_connection() as conn:
+            self.assertEqual(conn.execute("""
+                SELECT current_seconds, continue_watching FROM library_watch_progress WHERE file_id = ?
+            """, (self.file_id,)).fetchone(), (40, 0))
+        self.assertEqual(watch.load_history_data()[self.anime]["last_seconds"], 25)
+
+    def test_completion_hides_legacy_duplicate_after_import(self):
+        self.scan(self.library_a, self.library_b)
+        result = scanner.sync_all_library(enrich_metadata=False, import_watch_history=True)
+        self.assertEqual(result["imported"], 2)
+        self.scan(self.library_a, self.library_b)
+        self.save_progress(40)
+        self.assert_home(indexed=True, legacy_duplicate=False)
+        self.save_progress(80, ended=True)
+        self.assert_home(indexed=False, legacy_duplicate=False)
+
+    def test_same_title_and_episode_in_another_root_keeps_legacy_card(self):
+        self.make_anime(self.library_a, f"{self.anime}/Season 01", "01.mkv")
+        Path(self.library_a, self.anime, self.episode).write_bytes(b"Different physical video")
+        self.scan(self.library_a, self.library_b)
+        self.assertEqual(Path(scanner.find_media_path(self.anime)), Path(self.library_a, self.anime))
+        self.save_progress(40)
+        self.assert_home(indexed=True, legacy_duplicate=True)
+        self.remove_resume()
+        self.assert_home(indexed=False, legacy_duplicate=True)
+        self.scan(self.library_b, self.library_a)
+        self.assertEqual(Path(scanner.find_media_path(self.anime)), Path(self.library_b, self.anime))
+        self.assert_home(indexed=False, legacy_duplicate=False)
 
 
 @skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe are required for the media fixture")

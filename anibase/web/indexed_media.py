@@ -10,7 +10,7 @@ from anibase import constants, library_folders
 from anibase.db import db_connection
 from anibase.desktop.subscriptions import managed_season_paths
 from anibase.library_identity import matches_indexed_file
-from anibase.scanner import get_valid_anime_paths
+from anibase.scanner import find_media_path, get_valid_anime_paths
 from anibase.utils import normalize_library_path
 
 
@@ -76,34 +76,45 @@ def playback_path(find_media_path, anime_name, episode):
     return indexed_anime_path(file_id, anime_name, episode)
 
 
-def managed_resume_items(limit):
+def managed_resume_items(limit, legacy_episodes):
+    """Return visible managed resumes and legacy entries superseded by indexed progress."""
     seasons = managed_season_paths()
     if not seasons:
-        return []
+        return [], set()
     with db_connection() as conn:
         rows = conn.execute("""
-            SELECT f.id, f.root, f.relative_path, w.current_seconds, w.duration, w.updated_at
+            SELECT f.id, f.root, f.relative_path, w.current_seconds, w.duration, w.updated_at, w.continue_watching
             FROM library_watch_progress w JOIN library_files f ON f.id = w.file_id
-            WHERE w.continue_watching = 1 AND w.current_seconds > 0 AND f.available = 1 AND f.retired = 0
+            WHERE f.available = 1 AND f.retired = 0
             ORDER BY w.updated_at DESC, f.id
         """).fetchall()
     items = []
     shown = set()
-    for file_id, root, relative, seconds, duration, updated in rows:
+    superseded = set()
+    for file_id, root, relative, seconds, duration, updated, continuing in rows:
         path = Path(root, relative)
+        if path.parent not in seasons:
+            continue
         folder = path.parent.parent
-        if path.parent not in seasons or folder in shown:
+        episode = path.relative_to(folder).as_posix()
+        legacy_key = (folder.name, episode)
+        show = continuing and seconds > 0 and folder not in shown and len(items) < limit
+        # The legacy URL can resolve to a copy of this title in a different root.
+        legacy_path = find_media_path(folder.name) if legacy_key in legacy_episodes else None
+        supersedes_legacy = legacy_path is not None and Path(legacy_path) == folder
+        if not (show or supersedes_legacy):
             continue
         try:
             if file_target(file_id) != (root, relative):
                 continue
         except NotFound:
             continue
-        shown.add(folder)
-        items.append((file_id, folder, path.relative_to(folder).as_posix(), seconds, duration, updated))
-        if len(items) == limit:
-            break
-    return items
+        if supersedes_legacy:
+            superseded.add(legacy_key)
+        if show:
+            shown.add(folder)
+            items.append((file_id, folder, episode, seconds, duration, updated))
+    return items, superseded
 
 
 def indexed_episode_rows(episode_dir, current_id):
