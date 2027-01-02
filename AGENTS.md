@@ -10,6 +10,8 @@ AniBase is a **local-first personal anime library** (local files, LAN streaming,
 
 - **Stack:** Python 3.10+ for development (Linux release builder targets 3.12.x, Windows portable bundles 3.12.x) + Flask (`create_app()` in `anibase/web/__init__.py`, re-exported by `anibase/__init__.py`), Jinja2 (`templates/`), SQLite + FTS5 (`anibase/db.py`), Vanilla ES6+ JS & CSS (`static/`), Plyr (`static/js/plyr.js`), media pipeline (`anibase/ffmpeg.py`, `anibase/thumbnails.py`, `anibase/subtitles.py`).
 - **Distribution:** Ship one AniBase Local package per platform. Always bundle managed Sonarr and qBittorrent in `tools/companions/`. Automatic Downloads requires explicit opt-in before either service runs. Keep existing user profiles and subscription IDs on upgrade. Keep companion administration on loopback and subscription actions host-only with an action token. Sonarr imports into the library, and Watchdog indexes the result. Keep the managed working folder separate from Auto Import. [M15](docs/m15-sonarr-integration-plan.md)
+- **Episode search:** The active RSS feed monitors future episodes. On-demand downloads require an explicitly configured loopback Torznab adapter. The built-in snapshot adapter, archive setup in Settings, and M17 release filters are planned work. [M15.2](docs/m15-sonarr-integration-plan.md#m152) · [M17](docs/m17-archive-search-plan.md)
+- **Library identity:** Library Sources indexes media and watch progress by file ID alongside the name-based catalog. Revalidate indexed file targets before playback and preserve existing progress and bookmarks. [Library Identity](docs/m0-library-identity-audit.md)
 - **Layout:**
   - `main.py` (web server) · `tray_ui.py` (tray app) · `anibase/desktop/` (desktop shell helpers) · `scripts/` (build, release check, dev setup).
   - `anibase/` core services: `constants.py`, `db.py`, `scanner.py`, `metadata.py`, `media.py`, `player.py`, `watch.py`, `watcher.py`, `settings.py`, `utils.py`, `crypto.py`.
@@ -99,8 +101,9 @@ The four theme labels in Setup and Settings are **Cobalt Blue** (`:root`, defaul
 
 | Surface | Templates | CSS / JS | Backend |
 | --- | --- | --- | --- |
-| Automatic Downloads settings | `settings.html` (`#settings-automatic-downloads`) | `settings.css`, `settings.js` | `POST /api/subscriptions/{status,preflight,enable,retry,disable}`, `api/subscription_routes.py`, `anibase/desktop/download_configuration.py` |
+| Automatic Downloads settings and subscription management | `settings.html` (`#settings-automatic-downloads`), `_settings_subscriptions.html` | `settings.css`, `settings.js`, `rss-sources.js`, `settings-subscriptions.js` | `POST /api/subscriptions/{status,list,preflight,enable,retry,disable,subscribe,unsubscribe}`, `api/subscription_routes.py`, `anibase/desktop/download_configuration.py` |
 | Anime subscriptions and import status | `_anime_subscription.html` on local and external anime detail | `subscriptions.css`, `subscriptions.js` | `POST /api/subscriptions/{status,lookup,subscribe,unsubscribe}`, `api/subscription_routes.py`, `subscription_detail.py`, `anibase/desktop/subscriptions.py` |
+| Missing Episodes | `_anime_subscription.html` on local and external anime detail | `subscriptions.css`, `subscriptions.js` | `POST /api/subscriptions/episodes`, `POST /api/subscriptions/episode-downloads` with `/status` and `/retry` subroutes, `anibase/desktop/subscription_episodes.py`, `anibase/desktop/episode_downloads.py` |
 
 ### Remaining v1 Surfaces — open for v2 redesign
 
@@ -120,3 +123,9 @@ For any UI redesign, polish, or review, read `.agents/skills/design-taste-fronte
 2. **Clean separation:** when redesigning a v1 surface, delete obsolete CSS instead of layering overrides; keep all IDs, `name`s, `data-*`, endpoints, and test-asserted text intact.
 3. **Verify:** 4-theme parity (Blue, Green, Orange, Crimson Rose), `node --check` on touched JS, CSS brace balance, bumped cache-busters, and relevant targeted tests. Move a surface to Locked only after the user confirms it visually.
 4. **Git hygiene:** stage explicit task files only; never stage unrelated changes or pre-existing deletions unless asked.
+
+## 8. Documentation
+
+- Update affected documents when behavior, routes, build commands, or release requirements change. Describe the behavior verified in source and identify pending work and historical results. Record package or platform validation when it has been performed.
+- Use the [documentation template](docs/README.md) for Markdown files in `docs/`. Keep the visible metadata table aligned with YAML fields `type`, `status`, `date`, `reviewed_on` and `reviewed_against`.
+- Use the documented types `audit`, `guide` and `plan`, and statuses `reference`, `planned`, `in-progress` and `completed`. Put implementation and verification details in the body. Retain the original document date and update the review date and commit when rechecking against code.
