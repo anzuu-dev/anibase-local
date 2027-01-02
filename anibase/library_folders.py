@@ -65,8 +65,19 @@ def _linked(path):
     )
 
 
-def usable_directory(path):
-    return not ignored(os.path.basename(path)) and os.path.isdir(path) and not _linked(path)
+def usable_directory(path, *, strict=False):
+    if ignored(os.path.basename(path)):
+        return False
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        if strict:
+            raise
+        return False
+    return (stat.S_ISDIR(info.st_mode)
+            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def video_files(folder, names):
@@ -121,7 +132,7 @@ def discover_branch(branch, movie_path, errors, *, deadline=None, inventory=None
     counts = {}
     containers = set()
     try:
-        if not usable_directory(branch) or os.path.normcase(branch) == movie_path:
+        if os.path.normcase(branch) == movie_path or not usable_directory(branch, strict=True):
             return {}
         for folder, dirs, files in os.walk(branch, onerror=record_error, followlinks=False):
             if is_shutdown_requested():

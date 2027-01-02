@@ -1406,9 +1406,13 @@ def _rekey_grouped_watch_data(conn, inventories, selected_paths):
     changed = set()
     if not paths_by_season:
         return changed
-    retired_paths = {os.path.normcase(os.path.join(root, relative)) for root, relative in conn.execute(
-        "SELECT root, relative_path FROM library_files WHERE retired = 1"
-    )}
+    indexed_paths = set()
+    retired_paths = set()
+    for root, relative, retired in conn.execute("SELECT root, relative_path, retired FROM library_files"):
+        path = os.path.normpath(os.path.normcase(os.path.join(root, relative)))
+        indexed_paths.add(path)
+        if retired:
+            retired_paths.add(path)
     for (owner, season), paths in paths_by_season.items():
         title = os.path.basename(owner)
         season_path = os.path.join(owner, season)
@@ -1417,8 +1421,15 @@ def _rekey_grouped_watch_data(conn, inventories, selected_paths):
         if (owner in selected_paths
                 and sources[os.path.normcase(season)] <= {owner, season_path}
                 and sources[os.path.normcase(title)] <= {owner, season_path, os.path.join(owner, title)}):
-            verified = {old: new for old, new in paths.items()
-                        if os.path.normcase(os.path.join(owner, new)) not in retired_paths}
+            verified = {}
+            same_watch_key = os.path.normcase(season) == os.path.normcase(title)
+            for old, new in paths.items():
+                new_path = os.path.normpath(os.path.normcase(os.path.join(owner, new)))
+                # A same-named season shares the legacy key with the parent.
+                # Keep progress at the old path even if that file is offline.
+                old_path = os.path.normpath(os.path.normcase(os.path.join(owner, old)))
+                if new_path not in retired_paths and not (same_watch_key and old_path in indexed_paths):
+                    verified[old] = new
             if verified:
                 changed.update(rekey_named_season_watch_data(conn, title, season, verified))
     return changed

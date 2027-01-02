@@ -135,10 +135,11 @@ def _migration_plan(conn):
             unresolved[(name, episode)].append(entry)
             continue
         file_id = next(iter(found))
-        if file_id in imported:
-            continue
-        matched[file_id].append(entry)
+        # Preserve the legacy association in backups even when the indexed
+        # progress already exists and takes precedence.
         origins[origin] = file_id
+        if file_id not in imported:
+            matched[file_id].append(entry)
     plan = [(file_id, *summarize_progress(rows)) for file_id, rows in matched.items()]
     return plan, origins, unresolved
 
@@ -193,7 +194,7 @@ def migrate_history():
     with constants.WATCH_DATA_LOCK, db_connection() as conn:
         plan, origins, unresolved = _migration_plan(conn)
         skipped = sum(len(rows) for rows in unresolved.values())
-        if not plan or is_shutdown_requested():
+        if not origins or is_shutdown_requested():
             return {"imported": 0, "unresolved": skipped}
         backup = _backup_legacy(conn)
         if is_shutdown_requested():

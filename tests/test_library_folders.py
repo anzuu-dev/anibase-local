@@ -1,5 +1,7 @@
 """Synthetic folder trees only. Never scan the user's configured library."""
 
+import errno
+import os
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -140,6 +142,62 @@ class FolderDiscoveryTests(_IsolatedScannerBase):
         self.assertEqual(scanner.find_anime_path("Clannad After Story"), str(standalone.parent))
         self.assertEqual(watch.get_episode_watch_status("Clannad After Story", standalone.name)["current_seconds"], 45)
         self.assertEqual(watch.get_episode_watch_status("Clannad", f"Clannad After Story/{standalone.name}"), {})
+
+    def test_same_named_season_keeps_history_for_existing_loose_episode(self):
+        loose = self.add("Clannad/01.mkv")
+        nested = self.add("Clannad/Clannad/01.mkv")
+        nested.write_bytes(b"different video")
+        watch.db_save_watch_history_entry("Clannad", {
+            "episode": loose.name, "last_seconds": 23, "duration": 80,
+        })
+        watch.db_save_episode_watch_status("Clannad", loose.name, {"current_seconds": 23})
+        for old_file_present in (True, False):
+            if not old_file_present:
+                loose.unlink()
+            self.assertTrue(self.scan()["ok"])
+            self.assertEqual(watch.load_history_data()["Clannad"]["episode"], loose.name)
+            self.assertEqual(watch.get_episode_watch_status("Clannad", loose.name)["current_seconds"], 23)
+            self.assertEqual(watch.get_episode_watch_status("Clannad", "Clannad/01.mkv"), {})
+
+    def test_folder_io_error_preserves_catalog_fts_and_file_inventory(self):
+        video = self.add("Show/01.mkv")
+        self.add("Other/01.mkv")
+        self.assertTrue(self.scan()["ok"])
+        branches = [(str(self.root_dir.resolve()), "Show")]
+        real_stat, real_lstat = os.stat, os.lstat
+
+        def fail_for_show(stat_file):
+            def read(path, *args, **kwargs):
+                if path == str(video.parent):
+                    raise OSError(errno.EIO, "I/O error", path)
+                return stat_file(path, *args, **kwargs)
+            return read
+
+        def assert_index(available):
+            names = {"Other", "Show"} if available else {"Other"}
+            self.assertEqual(self.db_names(), names)
+            self.assertEqual(self.fts_names(), names)
+            with db.db_connection() as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT available FROM library_files WHERE relative_path = 'Show/01.mkv'"
+                ).fetchone(), (available,))
+
+        with patch.object(os, "stat", side_effect=fail_for_show(real_stat)), \
+             patch.object(os, "lstat", side_effect=fail_for_show(real_lstat)):
+            branch_result = scanner.sync_library_branches(branches)
+            self.assertFalse(branch_result["ok"])
+            self.assertEqual(branch_result["scan_errors"][0]["path"], str(video.parent))
+            assert_index(1)
+            full_result = self.scan()
+            self.assertTrue(full_result["stale_cleanup_skipped"])
+            self.assertEqual(full_result["scan_errors"][0]["path"], str(video.parent))
+            assert_index(1)
+
+        self.assertTrue(self.scan()["ok"])
+        video.unlink()
+        video.parent.rmdir()
+        self.assertTrue(scanner.sync_library_branches(branches)["ok"])
+        assert_index(0)
 
     def test_last_episode_removed_without_an_observer(self):
         path = self.add("A/AS1/01.mp4")
